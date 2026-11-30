@@ -1,0 +1,13 @@
+{
+  "example": true,
+  "name": "Plain language in US government (example)",
+  "topic": "Example archive shipped with the template: the law and guidance behind plain writing in US federal agencies.",
+  "themes": [
+    {"name": "Law and policy", "slug": "law"},
+    {"name": "Guidance and practice", "slug": "guidance"}
+  ],
+  "types": ["government", "academic", "industry", "practitioner", "press"],
+  "flags": ["own-measurement", "vendor", "draft", "offline"],
+  "origins": [{"name": "government", "host_suffixes": [".gov", ".mil"]}],
+  "tables": []
+}

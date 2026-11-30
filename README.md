@@ -1,0 +1,74 @@
+# Research archive template
+
+A template for a long-running research archive that people and AI agents maintain together: saved copies of sources, one record per source, a facts sheet where every claim cites a verified source and a verification-log row, and a full-text database rebuilt from plain files. Standard-library Python and `curl`; nothing to install.
+
+It ships with a small working example (plain writing in US federal agencies) so every command below runs on a fresh clone.
+
+## Requirements
+
+- Python 3.9 or later with SQLite FTS5, `curl`, `git`.
+- PDF text: `pdftotext` (Poppler) on any system, or Swift on macOS (built in). Without either, PDFs are saved but not searchable.
+
+## Try the example
+
+```bash
+tools/check.sh
+```
+
+```bash
+tools/q search "plain writing deadline" --md
+```
+
+```bash
+tools/q facts regulation
+```
+
+## Start your own archive
+
+```bash
+python3 -I tools/init.py --name "My topic" --topic "One sentence on what the archive covers" --theme "First theme" --theme "Second theme"
+```
+
+This removes the example, writes `archive.json`, `GOAL.md` and a new `README.md`, and leaves the tools in place. Then fill in `GOAL.md` and read [METHOD.md](METHOD.md).
+
+## How it works
+
+| Layer | Files | Rule |
+|---|---|---|
+| Saved copies | `sources/<theme>--<id>/` | Fetched once, never edited, git-ignored, hashed in `data/captures.jsonl` |
+| Records | `data/sources.jsonl`, `data/facts.jsonl` | The source of truth; edited by hand or by an agent, one line each |
+| Notes | `notes/` | Research notes and verification logs, one file per round |
+| Generated | `INDEX.md`, `index/`, `data/sources.csv`, `reports/facts-sheet.md`, `data/archive.db` | Rebuilt from the layers above; never edited |
+| Instructions | [AGENTS.md](AGENTS.md), `GOAL.md`, [METHOD.md](METHOD.md), `archive.json` | What agents may do, what the archive is for, how research rounds run, allowed values |
+
+## Commands
+
+| Command | Does |
+|---|---|
+| `python3 -I tools/add_source.py <url> --theme "..." --type ...` | One request, saves the copy, appends an `unreviewed` record |
+| `python3 -I tools/recapture.py <id>` | Fetches again and reports whether the page changed |
+| `python3 -I tools/captures.py update` | Adds new saved files to the manifest |
+| `tools/q search\|source\|facts\|sql\|saved\|schema\|stats` | Queries the database (rebuilt automatically) |
+| `python3 -I tools/facts.py build` | Writes the facts sheet from `data/facts.jsonl` |
+| `python3 -I tools/link_check.py` | Checks source URLs; on request only |
+| `tools/check.sh` | Runs every check; commit only on `check.sh: OK` |
+
+## Design decisions
+
+- **Files are the truth; the database is disposable.** `data/archive.db` is rebuilt from text files and is never edited.
+- **Saved copies are untrusted data.** Tools parse them and never run them; Python that reads `sources/` runs with `-I`; agents are told to treat their text as quotation, not instruction.
+- **Polite fetching.** One request per page with curl's own User-Agent. A refusal (403, block page, login wall) is recorded as link only and not worked around.
+- **A fact needs a verified source and a logged check.** `tools/facts.py check` enforces both.
+- **Copies stay local.** Git holds records, hashes, notes and your own datasets (`sources/own--*/`), not other people's pages. Back up `sources/` yourself.
+
+## Sharing an archive
+
+Saved copies remain under their owners' terms; do not publish them unless the licence allows it. The example's three copies are works of the US federal government (17 U.S.C. 105). Before publishing a repository, put names and other private terms in `private/terms.txt` and read the `personal hits` count from `tools/check.sh`.
+
+## Related work
+
+The layout follows the raw sources / maintained pages / schema pattern described in Andrej Karpathy's "LLM Wiki" note (April 2026). This template adds structured records, an integrity manifest, and a facts sheet with enforced verification.
+
+## Licence
+
+MIT: [LICENSE](LICENSE).

@@ -1,0 +1,18 @@
+HTTP/2 200 
+content-type: text/html; charset=utf-8
+content-length: 25650
+date: Mon, 30 Nov 2026 21:39:25 GMT
+x-frame-options: DENY
+accept-ranges: bytes
+cache-control: max-age=60
+last-modified: Mon, 30 Nov 2026 20:08:59 GMT
+strict-transport-security: max-age=31536000; includeSubDomains; preload
+x-content-type-options: nosniff
+x-vcap-request-id: c03b9df2-8976-4fb1-630d-ab5fe504004a
+etag: "ebb32db71e89bea2ece2b5286cde1807"
+vary: Accept-Encoding
+x-cache: Miss from cloudfront
+via: 1.1 a19665f18a5aa6d5d880b02630196f3e.cloudfront.net (CloudFront)
+x-amz-cf-pop: IAD55-P7
+x-amz-cf-id: mRNNgHYC6Rii0d4iJ2ap5xk7I6LcSqe5VrYh2rOdTTXc1MckKqJVWw==
+

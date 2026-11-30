@@ -1,0 +1,23 @@
+#!/bin/sh
+# Run every check and print one summary line; exit 0 only if all pass. Commit only when it prints "check.sh: OK".
+# Checks: records valid (check_records.py); saved files match data/captures.jsonl (captures.py verify); index and
+# facts sheet rebuilt; facts follow the evidence rules (facts.py check); Markdown links and tables (check_docs.py);
+# regression tests (test.sh). Personal details in tracked files are counted, not failed (privacy_scan.py).
+set -u
+cd "$(dirname "$0")/.." || exit 1
+status=OK
+num() { printf '%s\n' "$1" | sed -n "s/^$2: \([0-9]*\).*/\1/p" | tail -1; }
+
+recs=$(python3 -I tools/check_records.py 2>&1) || { status=FAIL; printf '%s\n' "$recs"; }
+caps=$(python3 -I tools/captures.py verify 2>&1) || { status=FAIL; printf '%s\n' "$caps"; }
+if [ "$status" = OK ]; then
+    idx=$(python3 -I tools/build_index.py 2>&1) || { status=FAIL; printf '%s\n' "$idx"; }
+    python3 -I tools/facts.py build >/dev/null 2>&1
+fi
+facts=$(python3 -I tools/facts.py check 2>&1) || { status=FAIL; printf '%s\n' "$facts"; }
+docs=$(python3 -I tools/check_docs.py 2>&1) || { status=FAIL; printf '%s\n' "$docs"; }
+tests=$(tools/test.sh 2>&1) || { status=FAIL; printf '%s\n' "$tests"; }
+priv=$(python3 -I tools/privacy_scan.py 2>&1)
+
+echo "check.sh: $status | record problems $(num "$recs" 'RECORD PROBLEMS') | captures $(printf '%s\n' "$caps" | sed -n 's/^CAPTURES: //p') | fact problems $(num "$facts" 'FACT PROBLEMS') | doc problems $(num "$docs" 'DOC PROBLEMS') | tests $(printf '%s\n' "$tests" | sed -n 's/^TESTS: //p') | personal hits $(num "$priv" 'PERSONAL HITS')"
+[ "$status" = OK ]

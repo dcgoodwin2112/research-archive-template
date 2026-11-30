@@ -1,0 +1,322 @@
+#!/usr/bin/env python3
+"""Regression tests for the tools. Each test runs the real tools against a throwaway tree (PROJECT_ROOT) and a
+local web server on 127.0.0.1; nothing leaves the machine and the archive itself is not touched.
+
+Usage: tools/test.sh   (python3 -I tools/test_archive.py [name-substring])
+Prints one line per failure and "TESTS: passed/total". Add a test_* function when you change a tool.
+"""
+import functools, http.server, json, os, shutil, subprocess, sys, tempfile, threading
+
+TOOLS = os.path.dirname(os.path.abspath(__file__))
+PAGE = ("<html><head><title>Test page  one</title><script>var hidden = 'scriptword';</script></head><body>"
+        "<h1>Heading</h1><p>The marmalade threshold is 42 percent.</p>" + "<p>filler text</p>" * 200 + "</body></html>")
+CONFIG = {"name": "Trial", "topic": "Trial archive.", "example": True,
+          "themes": [{"name": "Alpha theme", "slug": "alpha"}, {"name": "Beta theme", "slug": "beta"}],
+          "types": ["government", "press"], "flags": ["own-measurement", "vendor"],
+          "origins": [{"name": "government", "host_suffixes": [".gov"]}], "tables": []}
+
+
+def first_json(out):
+    """The first JSON object in a tool's output (stderr notices may follow it)."""
+    return json.JSONDecoder().raw_decode(out[out.index("{"):])[0]
+
+
+class Quiet(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+
+class Env:
+    def __init__(self):
+        self.root = tempfile.mkdtemp(prefix="archive-test-")
+        self.web = tempfile.mkdtemp(prefix="archive-web-")
+        for d in ("data", "sources", "notes", "reports", "index", "templates", "queries"):
+            os.makedirs(os.path.join(self.root, d))
+        self.write("archive.json", json.dumps(CONFIG))
+        for f in ("sources.jsonl", "facts.jsonl", "captures.jsonl"):
+            self.write("data/" + f, "")
+        self.write("templates/facts-sheet.md", "# Facts: {{name}}\n\n{{facts}}\n\n## Do not quote\n\n- Never say X.\n")
+        self.write("templates/GOAL.md", "# Goal: {{name}}\n\n{{topic}}\n\n{{themes}}\n")
+        self.write("templates/README.md", "# {{name}}\n")
+        self.write("queries/unreviewed.sql", "-- Unreviewed\nSELECT id FROM sources WHERE verification = 'unreviewed';\n")
+        self.page("page.html", PAGE)
+        self.page("small.html", "<html><title>Blocked</title></html>")
+        handler = functools.partial(Quiet, directory=self.web)
+        self.srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        self.base = f"http://127.0.0.1:{self.srv.server_address[1]}/"
+
+    def close(self):
+        self.srv.shutdown()
+        self.srv.server_close()
+        shutil.rmtree(self.root, ignore_errors=True)
+        shutil.rmtree(self.web, ignore_errors=True)
+
+    def path(self, rel):
+        return os.path.join(self.root, rel)
+
+    def write(self, rel, text):
+        os.makedirs(os.path.dirname(self.path(rel)), exist_ok=True)
+        with open(self.path(rel), "w", encoding="utf-8") as f:
+            f.write(text)
+
+    def read(self, rel):
+        with open(self.path(rel), encoding="utf-8") as f:
+            return f.read()
+
+    def page(self, name, text):
+        with open(os.path.join(self.web, name), "w", encoding="utf-8") as f:
+            f.write(text)
+
+    def run(self, tool, *args):
+        """Run a tool against the trial tree; returns (exit code, stdout + stderr)."""
+        p = subprocess.run([sys.executable, "-I", os.path.join(TOOLS, tool), *args], capture_output=True, text=True,
+                           env=dict(os.environ, PROJECT_ROOT=self.root))
+        return p.returncode, p.stdout + p.stderr
+
+    def records(self):
+        return [json.loads(l) for l in self.read("data/sources.jsonl").split("\n") if l.strip()]
+
+    def set_records(self, recs):
+        self.write("data/sources.jsonl", "".join(json.dumps(r) + "\n" for r in recs))
+
+    def add(self, name="page.html", rid="one", *extra):
+        return self.run("add_source.py", self.base + name, "--theme", "Alpha theme", "--type", "government",
+                        "--id", rid, *extra)
+
+    def add_verified(self, rid="one"):
+        self.add("page.html", rid)
+        recs = self.records()
+        recs[-1].update(verification="verified", summary="States the marmalade threshold.")
+        self.set_records(recs)
+        self.run("captures.py", "update")
+
+
+# ------------------------------------------------------------------ adding sources
+def test_add_saves_copy_and_unreviewed_record(e):
+    code, out = e.add()
+    r = e.records()[0]
+    assert code == 0 and '"user_agent": "curl/' in out, out
+    assert r["verification"] == "unreviewed" and r["title"] == "Test page one", r
+    assert r["local"] == [{"path": "sources/alpha--one/page.html"}] and os.path.isfile(e.path(r["local"][0]["path"]))
+    assert len(r["captures"][0]["sha256"]) == 64
+
+
+def test_add_refuses_duplicate_url(e):
+    e.add()
+    code, out = e.add("page.html", "two")
+    assert code != 0 and "already recorded as one" in out and len(e.records()) == 1, out
+
+
+def test_add_records_404_as_link_only(e):
+    code, _ = e.add("missing.html")
+    r = e.records()[0]
+    assert code == 0 and "HTTP 404" in r["link_only_reason"] and "local" not in r, r
+    assert not os.path.exists(e.path("sources/alpha--one"))
+
+
+def test_add_records_tiny_html_as_possible_block_page(e):
+    e.add("small.html")
+    assert "possible block page" in e.records()[0]["link_only_reason"]
+
+
+def test_add_rejects_unknown_theme(e):
+    code, out = e.run("add_source.py", e.base + "page.html", "--theme", "No such", "--type", "government")
+    assert code != 0 and "unknown theme" in out and not e.records()
+
+
+# ------------------------------------------------------------------ records and manifest
+def test_check_records_passes_then_flags_bad_values(e):
+    e.add()
+    e.run("captures.py", "update")
+    assert e.run("check_records.py")[0] == 0
+    recs = e.records()
+    recs[0].update(type="blog", link_only_reason="also this")
+    e.set_records(recs)
+    code, out = e.run("check_records.py")
+    assert code == 1 and "type 'blog'" in out and "exactly one of local and link_only_reason" in out, out
+
+
+def test_captures_verify_flags_new_changed_and_accepts(e):
+    e.add()
+    assert e.run("captures.py", "verify")[0] == 1          # new files not yet in the manifest
+    e.run("captures.py", "update")
+    assert e.run("captures.py", "verify")[0] == 0
+    with open(e.path("sources/alpha--one/page.html"), "a") as f:
+        f.write("tampered")
+    code, out = e.run("captures.py", "verify")
+    assert code == 1 and "CHANGED: sources/alpha--one/page.html" in out, out
+    e.run("captures.py", "update", "--accept-changes")
+    assert e.run("captures.py", "verify")[0] == 0
+
+
+def test_absent_source_directory_counts_as_not_downloaded(e):
+    e.add_verified()
+    shutil.rmtree(e.path("sources/alpha--one"))
+    code, out = e.run("captures.py", "verify")
+    assert code == 0 and "2 not downloaded" in out, out
+    assert e.run("check_records.py")[0] == 0
+    assert e.run("build_db.py", "--quiet")[0] == 0
+    assert '"archived": 1' in e.run("q", "source", "one")[1]
+
+
+def test_recapture_unchanged_then_changed(e):
+    e.add_verified()
+    _, out = e.run("recapture.py", "one")
+    assert '"result": "unchanged"' in out and e.records()[0].get("checked"), out
+    e.page("page.html", PAGE.replace("42 percent", "43 percent"))
+    _, out = e.run("recapture.py", "one")
+    r = e.records()[0]
+    assert '"result": "changed"' in out and len(r["captures"]) == 2, out
+    assert r["local"] == [{"path": "sources/alpha--one/page.html"}]
+
+
+# ------------------------------------------------------------------ database and query
+def test_search_finds_saved_copy_text_not_script(e):
+    e.add_verified()
+    _, out = e.run("q", "search", "marmalade threshold", "--kind", "source-copy")
+    hits = first_json(out)
+    assert hits["hits"][0]["source_id"] == "one" and "note" in hits, out
+    _, out = e.run("q", "search", "scriptword")
+    assert first_json(out)["hits"] == [], out
+
+
+def test_search_verified_filter_excludes_unreviewed(e):
+    e.add()
+    e.run("captures.py", "update")
+    _, out = e.run("q", "search", "marmalade", "--verified")
+    assert first_json(out)["hits"] == [], out
+
+
+def test_query_rebuilds_after_record_change(e):
+    e.add_verified()
+    e.run("q", "stats")
+    recs = e.records()
+    recs[0]["summary"] = "Mentions quince instead."
+    e.set_records(recs)
+    os.utime(e.path("data/sources.jsonl"), (os.path.getmtime(e.path("data/archive.db")) + 5,) * 2)
+    _, out = e.run("q", "search", "quince", "--kind", "record")
+    assert '"source_id": "one"' in out, out
+
+
+def test_sql_is_read_only(e):
+    e.add_verified()
+    code, out = e.run("q", "sql", "DELETE FROM sources")
+    assert code != 0 and "readonly" in out, out
+    assert '"n": 1' in e.run("q", "sql", "SELECT count(*) AS n FROM sources")[1]
+
+
+def test_saved_query_and_do_not_quote(e):
+    e.add()
+    e.run("captures.py", "update")
+    assert '"id": "one"' in e.run("q", "saved", "unreviewed")[1]
+    assert "Never say X." in e.run("q", "sql", "SELECT text FROM do_not_quote")[1]
+
+
+def test_notes_are_searchable_and_csv_tables_load(e):
+    e.write("notes/round-1.md", "# Round 1\n\n## Findings\n\nThe kumquat finding.\n")
+    e.write("sources/own--scan/results.csv", "host,status\na.example,200\nb.example,403\n")
+    cfg = dict(CONFIG, tables=[{"name": "scan", "glob": "sources/own--*/results.csv"}])
+    e.write("archive.json", json.dumps(cfg))
+    _, out = e.run("q", "search", "kumquat")
+    assert '"kind": "note"' in out and "Round 1 > Findings" in out, out
+    assert '"n": 1' in e.run("q", "sql", "SELECT count(*) AS n FROM scan WHERE status = 403")[1]
+
+
+# ------------------------------------------------------------------ facts
+FACT = {"id": "f001", "section": "S", "fact": "The threshold is 42 percent.", "as_of": "2026", "source_ids": ["one"],
+        "caveat": "", "check": "notes/verification.md #1"}
+LOG = "# Log\n\n| # | Claim | Source id | Copy says | Result |\n|---|---|---|---|---|\n| 1 | 42 percent | one | 42 percent | confirmed |\n"
+
+
+def test_fact_needs_verified_source_and_log_row(e):
+    e.add()                                                 # unreviewed
+    e.run("captures.py", "update")
+    e.write("data/facts.jsonl", json.dumps(FACT) + "\n")
+    e.run("facts.py", "build")
+    code, out = e.run("facts.py", "check")
+    assert code == 1 and "no verified source" in out and "no file notes/verification.md" in out, out
+    recs = e.records()
+    recs[0]["verification"] = "verified"
+    e.set_records(recs)
+    e.write("notes/verification.md", LOG)
+    assert e.run("facts.py", "check")[0] == 0
+    e.write("data/facts.jsonl", json.dumps(dict(FACT, check="notes/verification.md #7")) + "\n")
+    e.run("facts.py", "build")
+    assert "has no table row 7" in e.run("facts.py", "check")[1]
+
+
+def test_fact_sheet_out_of_step_and_fast_changing_rule(e):
+    e.add_verified()
+    e.write("notes/verification.md", LOG)
+    e.write("data/facts.jsonl", json.dumps(FACT) + "\n")
+    assert "out of step" in e.run("facts.py", "check")[1]   # sheet not built yet
+    e.run("facts.py", "build")
+    assert e.run("facts.py", "check")[0] == 0 and "# Facts: Trial" in e.read("reports/facts-sheet.md")
+    e.write("data/facts.jsonl", json.dumps(dict(FACT, fast_changing=True)) + "\n")
+    e.run("facts.py", "build")
+    assert "needs recheck_by" in e.run("facts.py", "check")[1]
+    assert '"source_ids": [' in e.run("q", "facts", "threshold")[1]
+
+
+# ------------------------------------------------------------------ index, docs, privacy, init
+def test_index_is_deterministic_and_check_detects_edits(e):
+    e.add_verified()
+    e.run("build_index.py")
+    first = e.read("INDEX.md"), e.read("index/alpha.md"), e.read("data/sources.csv")
+    e.run("build_index.py")
+    assert first == (e.read("INDEX.md"), e.read("index/alpha.md"), e.read("data/sources.csv"))
+    assert "`one`" in first[1] and e.run("build_index.py", "--check")[0] == 0
+    e.write("index/alpha.md", first[1] + "hand edit\n")
+    assert e.run("build_index.py", "--check")[0] == 1
+
+
+def test_check_docs_flags_broken_link_and_ragged_table(e):
+    e.write("notes/a.md", "# A\n\n[gone](missing.md)\n\n| a | b |\n|---|---|\n| 1 |\n\n```\n[code](not-checked.md)\n```\n")
+    code, out = e.run("check_docs.py")
+    assert code == 1 and "BROKEN notes/a.md -> missing.md" in out and "COLS" in out and "not-checked" not in out, out
+
+
+def test_privacy_scan_counts_without_printing_the_term(e):
+    home = os.path.expanduser("~")
+    e.write("notes/p.md", f"path {home}/x\n")
+    e.write("private/terms.txt", "# comment\nsecretword\nallow notes/skip.md\n")
+    e.write("notes/q.md", "has secretword twice: SECRETWORD\n")
+    e.write("notes/skip.md", "secretword\n")
+    _, out = e.run("privacy_scan.py", "notes/p.md", "notes/q.md", "notes/skip.md")
+    assert "PERSONAL HITS: 3" in out and home not in out and "secretword" not in out.lower(), out
+
+
+def test_init_replaces_example(e):
+    e.add_verified()
+    e.write("notes/old.md", "# Old\n")
+    e.write(".gitignore", "/sources/*\n# example-begin\n!/sources/alpha--one/\n# example-end\n/private/\n")
+    code, out = e.run("init.py", "--name", "New topic", "--topic", "About things.", "--theme", "First Theme!")
+    cfg = json.loads(e.read("archive.json"))
+    assert code == 0 and cfg["themes"] == [{"name": "First Theme!", "slug": "first-theme"}] and "example" not in cfg, out
+    assert not e.records() and not os.path.exists(e.path("sources/alpha--one")) and not os.path.exists(e.path("notes/old.md"))
+    assert "alpha--one" not in e.read(".gitignore") and "/private/" in e.read(".gitignore")
+    assert "# Goal: New topic" in e.read("GOAL.md") and os.path.isfile(e.path("index/first-theme.md"))
+    assert e.run("check_records.py")[0] == 0 and e.run("facts.py", "check")[0] == 0
+    assert e.run("init.py", "--name", "Again", "--topic", "t", "--theme", "T")[0] != 0   # not the example: needs --force
+
+
+def main():
+    only = sys.argv[1] if len(sys.argv) > 1 else ""
+    tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_") and only in n]
+    passed = 0
+    for name, fn in tests:
+        e = Env()
+        try:
+            fn(e)
+            passed += 1
+        except Exception as x:
+            print(f"FAIL {name}: {type(x).__name__}: {str(x)[:600]}")
+        finally:
+            e.close()
+    print(f"TESTS: {passed}/{len(tests)}")
+    sys.exit(0 if passed == len(tests) else 1)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,105 @@
+#!/usr/bin/env python3
+"""The facts sheet: data/facts.jsonl + templates/facts-sheet.md -> reports/facts-sheet.md.
+
+Usage: python3 -I tools/facts.py build      write the sheet
+       python3 -I tools/facts.py check      exit 1 if the sheet is out of step or a fact breaks a rule
+
+Fact fields: id, section, fact, as_of, source_ids (record ids), caveat, check, and optional fast_changing (true)
+with recheck_by (YYYY-MM-DD). Rules checked:
+- ids are unique; every source id is a record; at least one of them has verification "verified";
+- `check` names at least one verification-log row as "notes/<file>.md #<n>", and that file has a table row
+  whose first cell is <n>;
+- a fast-changing fact has a recheck_by date.
+The template holds the prose; the line {{facts}} is replaced by one table per section, in file order.
+"""
+import os, re, sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import lib as L
+
+REF = re.compile(r"(notes/[^\s#;,]+\.md)\s+#(\d+)")
+esc = lambda s: str(s).replace("|", "\\|").replace("\n", " ")
+
+
+def render(facts, recs):
+    by = {r["id"]: r for r in recs}
+    sections = {}
+    for f in facts:
+        src = "; ".join("[{}]({})".format(esc(by[s]["title"]).replace("[", "(").replace("]", ")"), by[s]["url"])
+                        if s in by else f"unknown source {s}" for s in f.get("source_ids", []))
+        row = [("⟳ " if f.get("fast_changing") else "") + esc(f["fact"]), esc(f["as_of"]), src,
+               esc(f.get("caveat", "")), esc(f["check"]), f.get("recheck_by") or ""]
+        sections.setdefault(f["section"], []).append("| " + " | ".join(row) + " |")
+    body = "\n\n".join(f"## {name}\n\n| Fact | As of | Source | Caveat | Check | Recheck by |\n|---|---|---|---|---|---|\n"
+                       + "\n".join(rows) for name, rows in sections.items())
+    with open(L.SHEET_TEMPLATE, encoding="utf-8") as fh:
+        tpl = fh.read()
+    assert "{{facts}}" in tpl, "templates/facts-sheet.md needs a {{facts}} line"
+    return tpl.replace("{{name}}", L.config()["name"]).replace("{{facts}}", body or "No facts recorded yet.")
+
+
+def log_rows(path, cache={}):
+    if path not in cache:
+        rows = set()
+        if os.path.isfile(L.P(path)):
+            with open(L.P(path), encoding="utf-8") as f:
+                rows = {l.split("|")[1].strip() for l in f if l.startswith("|") and l.count("|") > 2}
+        cache[path] = rows if os.path.isfile(L.P(path)) else None
+    return cache[path]
+
+
+def problems(facts, recs):
+    by = {r["id"]: r for r in recs}
+    bad, seen = [], set()
+    for f in facts:
+        fid = f.get("id", "?")
+        miss = [k for k in ("id", "section", "fact", "as_of", "source_ids", "check") if not f.get(k)]
+        if miss:
+            bad.append(f"{fid}: missing {', '.join(miss)}")
+            continue
+        if fid in seen:
+            bad.append(f"{fid}: duplicate id")
+        seen.add(fid)
+        unknown = [s for s in f["source_ids"] if s not in by]
+        if unknown:
+            bad.append(f"{fid}: unknown source id {', '.join(unknown)}")
+        elif not any(by[s]["verification"] == "verified" for s in f["source_ids"]):
+            bad.append(f"{fid}: no verified source (unreviewed, snippet and secondary sources do not support a fact alone)")
+        refs = REF.findall(f["check"])
+        if not refs:
+            bad.append(f"{fid}: check must name a verification-log row as notes/<file>.md #<n>")
+        for path, n in refs:
+            rows = log_rows(path)
+            if rows is None:
+                bad.append(f"{fid}: no file {path}")
+            elif n not in rows:
+                bad.append(f"{fid}: {path} has no table row {n}")
+        if f.get("fast_changing") and not L.DATE.match(f.get("recheck_by") or ""):
+            bad.append(f"{fid}: a fast-changing fact needs recheck_by (YYYY-MM-DD)")
+    return bad
+
+
+def main():
+    cmd = sys.argv[1] if len(sys.argv) > 1 else ""
+    if cmd not in ("build", "check"):
+        sys.exit(__doc__)
+    facts, recs = L.read_jsonl(L.FACTS), L.read_jsonl(L.RECORDS)
+    text = render(facts, recs)
+    if cmd == "build":
+        os.makedirs(os.path.dirname(L.SHEET), exist_ok=True)
+        with open(L.SHEET, "w", encoding="utf-8") as f:
+            f.write(text)
+        print(f"facts sheet written: {len(facts)} facts")
+        return
+    bad = problems(facts, recs)
+    on_disk = open(L.SHEET, encoding="utf-8").read() if os.path.isfile(L.SHEET) else None
+    if on_disk != text:
+        bad.append("reports/facts-sheet.md is out of step; run: python3 -I tools/facts.py build")
+    for b in bad:
+        print(b)
+    print(f"FACT PROBLEMS: {len(bad)} (facts {len(facts)})")
+    sys.exit(1 if bad else 0)
+
+
+if __name__ == "__main__":
+    main()

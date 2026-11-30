@@ -1,0 +1,243 @@
+#!/usr/bin/env python3
+"""Build data/archive.db (SQLite, FTS5) from the archive's text files. The database is disposable: never edit it.
+
+Usage: python3 -I tools/build_db.py [--quiet]
+Reads: archive.json, data/sources.jsonl, data/facts.jsonl, data/captures.jsonl, saved copies under sources/ (as
+data; a source directory that is not downloaded is described from the manifest and has no text), notes/**/*.md,
+reports/*.md, the root guides, and any CSV named in archive.json "tables".
+Schema and examples: tools/q schema
+"""
+import csv, datetime, glob, json, os, re, sqlite3, subprocess, sys, time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import lib as L
+import extract_text as X
+
+QUIET = "--quiet" in sys.argv
+say = (lambda *a: None) if QUIET else (lambda *a: print(*a, file=sys.stderr))
+GUIDES = ("GOAL.md", "README.md", "AGENTS.md", "METHOD.md")
+
+SCHEMA = """
+CREATE TABLE sources (
+  id TEXT PRIMARY KEY, title TEXT, url TEXT, publisher TEXT, date TEXT,
+  sort_date TEXT,                  -- YYYY-MM-DD, 00 for an unknown month or day; '' when undated
+  modified TEXT, type TEXT, verification TEXT, primary_theme TEXT,
+  themes TEXT, flags TEXT,         -- '; '-joined copies of the link tables
+  origin TEXT,                     -- own | a name from archive.json "origins" | third-party
+  archived INTEGER,                -- 1 when a saved copy exists
+  link_only_reason TEXT, added TEXT, batch TEXT, checked TEXT, credibility_note TEXT, summary TEXT);
+CREATE TABLE source_themes (source_id TEXT, theme TEXT, is_primary INTEGER);
+CREATE TABLE source_flags (source_id TEXT, flag TEXT);
+CREATE TABLE source_urls (source_id TEXT, url TEXT, label TEXT, is_primary INTEGER);
+CREATE TABLE captures (            -- one row per saved file
+  source_id TEXT, path TEXT, sha256 TEXT, bytes INTEGER,
+  fetched TEXT,                    -- from the record when stated, else the date the file entered the manifest
+  text_chars INTEGER);             -- NULL: not a text format or not downloaded; 0: no text extracted
+CREATE TABLE docs (                -- one row per searchable chunk; text is in docs_fts (same rowid)
+  id INTEGER PRIMARY KEY, kind TEXT,   -- record | source-copy | note | report | guide
+  source_id TEXT, path TEXT, heading TEXT, origin TEXT, seq INTEGER, chars INTEGER);
+CREATE VIRTUAL TABLE docs_fts USING fts5(title, heading, text, tokenize='porter unicode61');
+CREATE TABLE facts (               -- from data/facts.jsonl
+  id TEXT PRIMARY KEY, section TEXT, fact TEXT, as_of TEXT, caveat TEXT, check_ref TEXT,
+  fast_changing INTEGER,
+  recheck_by TEXT);                -- YYYY-MM-DD, or '' when no recheck is scheduled
+CREATE TABLE fact_sources (fact_id TEXT, source_id TEXT);
+CREATE TABLE do_not_quote (id INTEGER PRIMARY KEY, text TEXT);   -- bullets under "Do not quote" on the facts sheet
+CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
+CREATE INDEX i_docs_source ON docs(source_id);
+CREATE INDEX i_cap_source ON captures(source_id);
+CREATE INDEX i_st ON source_themes(theme);
+"""
+
+
+def md_sections(text):
+    """Yield (heading path, body) for a Markdown file split at headings."""
+    path, buf = [], []
+    for line in text.split("\n"):
+        m = re.match(r"^(#{1,6})\s+(.*)", line)
+        if m:
+            if "".join(buf).strip():
+                yield " > ".join(p for p in path if p), "\n".join(buf).strip()
+            buf = []
+            level = len(m.group(1))
+            path = path[:level - 1] + [""] * (level - 1 - len(path)) + [m.group(2).strip()]
+        else:
+            buf.append(line)
+    if "".join(buf).strip():
+        yield " > ".join(p for p in path if p), "\n".join(buf).strip()
+
+
+def load_csv(db, table, path, extra):
+    """Load a CSV as a table of its own columns (numbers stored as numbers), with a leading source_file column."""
+    with open(path, encoding="utf-8", newline="") as f:
+        rows = list(csv.reader(f))
+    if not rows:
+        return 0
+    cols = list(extra) + [re.sub(r"\W", "_", c.strip()) or f"col{i}" for i, c in enumerate(rows[0])]
+    have = [r[1] for r in db.execute(f'PRAGMA table_info("{table}")')]
+    if not have:
+        db.execute(f'CREATE TABLE "{table}" (' + ", ".join(f'"{c}"' for c in cols) + ")")
+        have = list(cols)
+    for c in cols:                       # files of one table can differ by a column or two: keep the union
+        if c not in have:
+            db.execute(f'ALTER TABLE "{table}" ADD COLUMN "{c}"')
+            have.append(c)
+
+    def num(v):
+        if re.fullmatch(r"-?\d+", v):
+            return int(v)
+        if re.fullmatch(r"-?\d+\.\d+", v):
+            return float(v)
+        return v
+    n = len(rows[0])
+    data = [list(extra.values()) + [num(v) for v in (r + [""] * n)[:n]] for r in rows[1:] if r]
+    db.executemany(f'INSERT INTO "{table}" (' + ", ".join(f'"{c}"' for c in cols) + ") VALUES ("
+                   + ",".join("?" * len(cols)) + ")", data)
+    return len(data)
+
+
+def main():
+    t0 = time.time()
+    cfg = L.config()
+    saved = L.Saved()
+    tmp = L.DB + ".tmp"
+    if os.path.exists(tmp):
+        os.remove(tmp)
+    db = sqlite3.connect(tmp)
+    db.executescript(SCHEMA)
+    doc_id = [0]
+
+    def add_doc(kind, source_id, path, heading, origin, seq, title, text):
+        doc_id[0] += 1
+        db.execute("INSERT INTO docs VALUES (?,?,?,?,?,?,?,?)",
+                   (doc_id[0], kind, source_id, path, heading, origin, seq, len(text)))
+        db.execute("INSERT INTO docs_fts(rowid, title, heading, text) VALUES (?,?,?,?)",
+                   (doc_id[0], title or "", heading or "", text))
+
+    # ---------------------------------------------------------------- sources
+    recs = L.read_jsonl(L.RECORDS)
+    files, origin_of, title_of = {}, {}, {}   # files: relative path -> [(source id, stated capture or None)]
+    for r in recs:
+        sid = r["id"]
+        org = origin_of[sid] = L.origin(r, cfg)
+        title_of[sid] = r["title"]
+        local = [i["path"] for i in r.get("local", [])]
+        present = [p for p in local if saved.exists(p)]
+        db.execute("INSERT INTO sources VALUES (" + ",".join("?" * 20) + ")", (
+            sid, r["title"], r["url"], r["publisher"], r["date"], r["sort_date"], r.get("modified"), r["type"],
+            r["verification"], r["themes"][0], "; ".join(r["themes"]), "; ".join(r.get("flags", [])), org,
+            int(bool(present)), r.get("link_only_reason") or "", r["added"], r.get("batch"), r.get("checked"),
+            r["credibility_note"], r["summary"]))
+        db.executemany("INSERT INTO source_themes VALUES (?,?,?)",
+                       [(sid, t, int(i == 0)) for i, t in enumerate(r["themes"])])
+        db.executemany("INSERT INTO source_flags VALUES (?,?)", [(sid, f) for f in r.get("flags", [])])
+        db.execute("INSERT INTO source_urls VALUES (?,?,?,1)", (sid, r["url"], ""))
+        db.executemany("INSERT INTO source_urls VALUES (?,?,?,0)",
+                       [(sid, u["url"], u.get("label", "")) for u in r.get("other_urls", [])])
+        add_doc("record", sid, "data/sources.jsonl", "", org, 0, r["title"],
+                f"{r['summary']}\n\n{r['credibility_note']}\n\n{r['publisher']}. {r['date']}.")
+        stated = {c["path"]: c for c in r.get("captures", [])}
+        for p in local + [c for c in stated if c not in local]:
+            for rel in saved.files(p):
+                files.setdefault(rel, []).append((sid, stated.get(rel)))
+
+    # ---------------------------------------------------------------- captures and source text
+    hashed = []
+    for rel in sorted(files):
+        full = L.P(rel)
+        if os.path.isfile(full):
+            hashed.append((rel, full, (saved.man.get(rel) or {}).get("sha256") or L.sha256(full)))
+        else:                               # not downloaded: described from the manifest, no text
+            hashed.append((rel, None, saved.man[rel]["sha256"]))
+    todo = [(full, sha) for rel, full, sha in hashed if full and X.kind(rel)]
+    say(f"sources {len(recs)} | saved files {len(files)} | extracting text from {len(todo)} (cached by hash)")
+    texts = X.extract_all(todo)
+    no_text, cut = [], 0
+    for rel, full, sha in hashed:
+        sid = files[rel][0][0]              # text is indexed under the first record that links the file
+        man = saved.man.get(rel) or {}
+        size = os.path.getsize(full) if full else man["bytes"]
+        seen = man.get("first_seen") or (datetime.date.fromtimestamp(os.path.getmtime(full)).isoformat() if full else "")
+        text = texts.get(sha, "") if (full and X.kind(rel)) else None
+        if text is not None and len(text) > X.MAX_CHARS:
+            text, cut = text[:X.MAX_CHARS], cut + 1
+        for osid, cap in files[rel]:
+            db.execute("INSERT INTO captures VALUES (?,?,?,?,?,?)",
+                       (osid, rel, sha, size, (cap or {}).get("fetched") or seen, None if text is None else len(text)))
+        if text is None:
+            continue
+        if not text.strip():
+            no_text.append(rel)
+            continue
+        for n, ch in enumerate(X.chunks(text)):
+            add_doc("source-copy", sid, rel, "", origin_of[sid], n, title_of[sid], ch)
+
+    # ---------------------------------------------------------------- notes, reports, guides
+    md = []
+    for d, _, ff in os.walk(L.P("notes")):
+        md += [(os.path.join(d, f), "note") for f in sorted(ff) if f.endswith(".md")]
+    md += [(p, "report") for p in sorted(glob.glob(L.P("reports", "*.md")))]
+    md += [(L.P(f), "guide") for f in GUIDES if os.path.isfile(L.P(f))]
+    for path, kind in md:
+        rel = os.path.relpath(path, L.ROOT)
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+        title = (re.search(r"^#\s+(.*)", text, re.M) or [None, os.path.basename(rel)])[1]
+        n = 0
+        for heading, body in md_sections(text):
+            for ch in X.chunks(body):
+                add_doc(kind, None, rel, heading, "own", n, title, ch)
+                n += 1
+
+    # ---------------------------------------------------------------- facts
+    facts = L.read_jsonl(L.FACTS)
+    for f in facts:
+        db.execute("INSERT INTO facts VALUES (?,?,?,?,?,?,?,?)",
+                   (f["id"], f["section"], f["fact"], f["as_of"], f.get("caveat", ""), f["check"],
+                    int(bool(f.get("fast_changing"))), f.get("recheck_by") or ""))
+        db.executemany("INSERT INTO fact_sources VALUES (?,?)", [(f["id"], s) for s in f["source_ids"]])
+    if os.path.isfile(L.SHEET_TEMPLATE):
+        on = False
+        with open(L.SHEET_TEMPLATE, encoding="utf-8") as fh:
+            for line in fh.read().split("\n"):
+                if line.startswith("#"):
+                    on = line.lstrip("# ").strip().lower() == "do not quote"
+                elif on and line.startswith("- "):
+                    db.execute("INSERT INTO do_not_quote(text) VALUES (?)", (line[2:],))
+
+    # ---------------------------------------------------------------- own datasets (archive.json "tables")
+    tables = {}
+    for t in cfg.get("tables", []):
+        name = re.sub(r"\W", "_", t["name"])
+        for path in sorted(glob.glob(L.P(t["glob"]))):
+            tables[name] = tables.get(name, 0) + load_csv(db, name, path, {"source_file": os.path.relpath(path, L.ROOT)})
+
+    # ---------------------------------------------------------------- meta
+    try:
+        commit = subprocess.run(["git", "-C", L.ROOT, "rev-parse", "--short", "HEAD"], capture_output=True,
+                                text=True).stdout.strip()
+    except Exception:
+        commit = ""
+    one = lambda q: db.execute(q).fetchone()[0]
+    pdfs = sum(1 for rel, full, _ in hashed if full and X.kind(rel) == "pdf")
+    meta = {
+        "built": datetime.datetime.now().strftime("%Y-%m-%d %H:%M"), "git_commit": commit,
+        "sources": len(recs), "sources_archived": one("SELECT coalesce(sum(archived), 0) FROM sources"),
+        "saved_files": len(files), "saved_files_not_downloaded": sum(1 for _, full, _ in hashed if not full),
+        "saved_files_no_text": len(no_text), "saved_files_text_cut": cut,
+        "pdf_extractor": X.pdf_tool() or ("none: PDF text is not searchable" if pdfs else "none"),
+        "docs": one("SELECT count(*) FROM docs"), "facts": len(facts), "tables": json.dumps(tables),
+        "no_text_files": json.dumps(no_text),
+    }
+    db.executemany("INSERT INTO meta VALUES (?,?)", [(k, str(v)) for k, v in meta.items()])
+    db.commit()
+    db.execute("INSERT INTO docs_fts(docs_fts) VALUES ('optimize')")
+    db.commit()
+    db.close()
+    os.replace(tmp, L.DB)
+    say(" | ".join(f"{k} {v}" for k, v in meta.items() if k != "no_text_files"))
+    say(f"built data/archive.db in {time.time() - t0:.1f} s")
+
+
+if __name__ == "__main__":
+    main()

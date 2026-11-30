@@ -1,0 +1,19 @@
+HTTP/2 200 
+content-type: application/pdf
+content-length: 275641
+accept-ranges: bytes
+date: Mon, 30 Nov 2026 21:39:25 GMT
+server: AmazonS3
+last-modified: Wed, 08 Apr 2026 11:33:35 GMT
+etag: "ab2eec9d355937e55d28e28637fa27fb"
+x-amz-version-id: 6jWs.Bn2IADPnYPcKbpusmN6bZG01p.P
+x-amz-server-side-encryption: AES256
+x-amz-storage-class: INTELLIGENT_TIERING
+x-cache: Miss from cloudfront
+via: 1.1 04d8137eba39d404a430316a46dde298.cloudfront.net (CloudFront)
+x-amz-cf-pop: IAD61-P13
+x-amz-cf-id: UDVEDxeUc3BfuT_oawiGjHeBP7dUVss1o2Gblp8NFSKbH2RmcLZhgw==
+x-frame-options: SAMEORIGIN
+x-content-type-options: nosniff
+strict-transport-security: max-age=63072000; includeSubDomains; preload
+

@@ -1,0 +1,174 @@
+"""Shared helpers: paths, config (archive.json), record files, hashing, fetching, the saved-copy view.
+
+PROJECT_ROOT in the environment points every tool at another tree (used by tools/test.sh).
+"""
+import datetime, hashlib, json, os, re, subprocess
+from urllib.parse import urlparse
+
+ROOT = os.environ.get("PROJECT_ROOT") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+TOOLS = os.path.dirname(os.path.abspath(__file__))
+TODAY = datetime.date.today().isoformat()
+
+
+def P(*parts):
+    return os.path.join(ROOT, *parts)
+
+
+CONFIG, RECORDS, FACTS, MANIFEST, DB = (P("archive.json"), P("data", "sources.jsonl"), P("data", "facts.jsonl"),
+                                         P("data", "captures.jsonl"), P("data", "archive.db"))
+SHEET, SHEET_TEMPLATE = P("reports", "facts-sheet.md"), P("templates", "facts-sheet.md")
+
+VERIFICATION = ("verified", "secondary", "snippet", "unreviewed")
+REQUIRED = ("id", "title", "url", "publisher", "date", "sort_date", "type", "verification", "themes", "added",
+            "credibility_note", "summary")
+OPTIONAL = ("other_urls", "flags", "local", "link_only_reason", "batch", "checked", "modified", "captures")
+ORDER = ("id", "title", "url", "other_urls", "publisher", "date", "sort_date", "modified", "type", "verification",
+         "themes", "flags", "added", "batch", "checked", "local", "link_only_reason", "captures", "credibility_note",
+         "summary")
+DATE = re.compile(r"^\d{4}-\d\d-\d\d$")
+ID = re.compile(r"^[a-z0-9][a-z0-9.-]*$")
+
+
+def config():
+    with open(CONFIG, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def read_jsonl(path):
+    if not os.path.isfile(path):
+        return []
+    with open(path, encoding="utf-8") as f:
+        return [json.loads(line) for line in f if line.strip()]
+
+
+def write_jsonl(path, rows):
+    with open(path, "w", encoding="utf-8") as f:
+        for r in rows:
+            f.write(json.dumps(r, ensure_ascii=False) + "\n")
+
+
+def ordered(rec):
+    """A record with keys in the standard order (one-line diffs stay stable)."""
+    return {k: rec[k] for k in ORDER if k in rec} | {k: v for k, v in rec.items() if k not in ORDER}
+
+
+def norm_url(u):
+    return re.sub(r"^https?://(www\.)?", "", u.strip().lower()).split("#")[0].rstrip("/")
+
+
+def slug(s, n=48):
+    return re.sub(r"-+", "-", re.sub(r"[^a-z0-9]+", "-", s.lower())).strip("-")[:n].strip("-")
+
+
+def sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for b in iter(lambda: f.read(1 << 20), b""):
+            h.update(b)
+    return h.hexdigest()
+
+
+def origin(rec, cfg):
+    """own (the archive's own measurement), a name from archive.json "origins" matched on host, or third-party."""
+    if "own-measurement" in rec.get("flags", []):
+        return "own"
+    host = (urlparse(rec["url"]).hostname or "").lower()
+    for o in cfg.get("origins", []):
+        if host.endswith(tuple(o["host_suffixes"])):
+            return o["name"]
+    return "third-party"
+
+
+def curl_version():
+    return subprocess.run(["curl", "--version"], capture_output=True, text=True).stdout.split("\n")[0].split()[1]
+
+
+EXT = {"text/html": ".html", "application/xhtml+xml": ".html", "application/pdf": ".pdf", "text/plain": ".txt",
+       "application/json": ".json", "text/markdown": ".md", "application/xml": ".xml", "text/xml": ".xml",
+       "text/csv": ".csv"}
+
+
+def fetch(url, dest_dir, stem="page"):
+    """One GET with curl's own User-Agent, up to 5 redirects. Returns (path or None, reason if not saved).
+
+    Nothing else is tried: a non-200 answer, a failed request or an HTML page under 2 KB (a likely block page) is
+    reported as the reason and no file is kept. Response headers are saved beside the body as <stem>.hdr.
+    """
+    os.makedirs(dest_dir, exist_ok=True)
+    body, hdr = os.path.join(dest_dir, stem + ".body"), os.path.join(dest_dir, stem + ".hdr")
+    p = subprocess.run(["curl", "-sS", "-L", "--max-redirs", "5", "--max-time", "60", "--proto", "=http,https",
+                        "-o", body, "-D", hdr, "-w", "%{http_code}\t%{content_type}", "--", url],
+                       capture_output=True, text=True)
+    status, _, ctype = p.stdout.partition("\t")
+    ctype = ctype.split(";")[0].strip().lower()
+    reason = None
+    if p.returncode != 0:
+        reason = f"request failed on {TODAY} ({p.stderr.strip()[:120]})"
+    elif status != "200":
+        reason = f"HTTP {status} on {TODAY} to curl's own User-Agent"
+    elif ctype in ("text/html", "application/xhtml+xml", "") and os.path.getsize(body) < 2048:
+        reason = f"HTTP 200 with a page under 2 KB on {TODAY} (possible block page)"
+    if reason:
+        for f in (body, hdr):
+            if os.path.exists(f):
+                os.remove(f)
+        if not os.listdir(dest_dir):
+            os.rmdir(dest_dir)
+        return None, reason
+    ext = EXT.get(ctype)
+    if not ext:
+        e = os.path.splitext(urlparse(url).path)[1].lower()
+        ext = e if re.fullmatch(r"\.[a-z0-9]{1,5}", e) else ".bin"
+    final = os.path.join(dest_dir, stem + ext)
+    os.replace(body, final)
+    return final, None
+
+
+class Saved:
+    """Saved copies under sources/: from disk when a source directory is present, from data/captures.jsonl when
+    it is not (a fresh clone has only the directories kept in git), so checks and builds give the same result."""
+
+    def __init__(self):
+        self.man = {e["path"]: e for e in read_jsonl(MANIFEST)}
+
+    @staticmethod
+    def top(rel):
+        parts = rel.split("/")
+        return parts[1] if len(parts) > 1 and parts[0] == "sources" else None
+
+    def downloaded(self, rel):
+        return os.path.isdir(P("sources", self.top(rel) or ""))
+
+    def isfile(self, rel):
+        return os.path.isfile(P(rel)) if self.downloaded(rel) else rel in self.man
+
+    def isdir(self, rel):
+        if self.downloaded(rel):
+            return os.path.isdir(P(rel))
+        pre = rel.rstrip("/") + "/"
+        return any(p.startswith(pre) for p in self.man)
+
+    def exists(self, rel):
+        return self.isdir(rel) if rel.endswith("/") else self.isfile(rel)
+
+    def files(self, rel):
+        """Files a record's local path covers: the file itself, or every file under a directory."""
+        if not rel.endswith("/"):
+            return [rel] if self.isfile(rel) else []
+        if self.downloaded(rel):
+            return sorted(os.path.relpath(os.path.join(d, f), ROOT) for d, _, ff in os.walk(P(rel)) for f in ff
+                          if f != ".DS_Store")
+        return sorted(p for p in self.man if p.startswith(rel))
+
+
+def linked_files(recs, saved=None):
+    """{relative path: stated fetch date or None} for every file in a source directory a record links to."""
+    saved = saved or Saved()
+    out = {}
+    for r in recs:
+        stated = {c["path"]: c.get("fetched") for c in r.get("captures", [])}
+        paths = [i["path"] for i in r.get("local", [])] + list(stated)
+        for d in sorted({"sources/" + saved.top(p) + "/" for p in paths if saved.top(p)}):
+            for f in saved.files(d):
+                out.setdefault(f, stated.get(f))
+    return out

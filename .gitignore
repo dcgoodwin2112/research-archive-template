@@ -1,0 +1,19 @@
+# Saved copies of other people's pages stay local. data/captures.jsonl describes them.
+/sources/*
+# The archive's own datasets are kept in git: name their directories own--<name>.
+!/sources/own--*/
+# example-begin (removed by tools/init.py)
+!/sources/law--plain-writing-act/
+!/sources/guidance--omb-m-11-15/
+!/sources/guidance--digital-gov-plain-language/
+# example-end
+
+# Build products
+/data/archive.db
+/data/archive.db.tmp
+/data/cache/
+# Owner-only: term list and report of tools/privacy_scan.py
+/private/
+.DS_Store
+__pycache__/
+*.pyc
