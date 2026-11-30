@@ -10,7 +10,7 @@ Do not grep `sources/` or read the index tables. Use the database (`data/archive
 tools/q brief "your question" --budget 1500
 ```
 
-It returns, within about that many tokens: matching facts (quotable, with caveats), then key points (each with its quotation; `UNCHECKED` ones are leads only), then source summaries, then open conflicts and open questions on the topic, then the "do not quote" list. A point marked `DISPUTED` is contradicted by another source: report the disagreement, not one side. A point marked `STALE`, or a fact marked `RECHECK BEFORE QUOTING`, rests on words the page no longer contains: say so, or settle it first. Add `--theme NAME` to limit it, or give only `--theme` for everything in a theme. Go deeper only where the brief is not enough:
+It returns, within about that many tokens: topic pages to read (written syntheses in `topics/`; if one covers the question, read it first), matching facts (quotable, with caveats), then key points (each with its quotation; `UNCHECKED` ones are leads only), then source summaries, then open conflicts and open questions on the topic, then the "do not quote" list. A point marked `DISPUTED` is contradicted by another source: report the disagreement, not one side. A point marked `STALE`, or a fact marked `RECHECK BEFORE QUOTING`, rests on words the page no longer contains: say so, or settle it first. Add `--theme NAME` to limit it, or give only `--theme` for everything in a theme. Go deeper only where the brief is not enough:
 
 ```bash
 tools/q search "words" --verified
@@ -24,7 +24,7 @@ tools/q search "words" --verified
 - `tools/q facts [words] [--fast] [--stale]`: facts with their source ids; `--stale` lists facts whose recheck date has passed.
 - `tools/q sql "SELECT ..."`: read-only SQL. `tools/q schema` prints tables, values in use and example queries.
 - `tools/q saved [name]`: saved queries in `queries/`.
-- Search filters: `--kind record|source-copy|point|fact|question|note|report|guide`, `--origin`, `--theme`, `--type`, `--flag`, `--since YYYY-MM`, `--limit N`, `--sort date`, `--title`, `--phrase`, `--exclude "words"`.
+- Search filters: `--kind record|source-copy|point|fact|question|topic|note|report|guide`, `--origin`, `--theme`, `--type`, `--flag`, `--since YYYY-MM`, `--limit N`, `--sort date`, `--title`, `--phrase`, `--exclude "words"`.
 - Search matches all words, with stemming; question words such as "what" and "is" are ignored. A source-text hit names its section in `heading`. Read the summary before treating a hit as on topic.
 - When a search you expected to work returns the wrong thing, add the question and the expected id to `queries/eval.jsonl`; `python3 -I tools/eval_search.py` lists the misses.
 
@@ -37,6 +37,7 @@ A clone without `sources/` still works: records, notes and facts are searchable,
 | `data/sources.jsonl` (one source per line) | `INDEX.md`, `index/*`, `data/sources.csv` | `python3 -I tools/build_index.py` |
 | `data/points.jsonl`, `data/conflicts.jsonl` (through `tools/points.py`) | | |
 | `data/questions.jsonl` (through `tools/questions.py`) | `index/open.md` | `python3 -I tools/build_index.py` |
+| `topics/*.md` (prose; every paragraph cites ids) | | checked by `python3 -I tools/topics.py check` |
 | `data/facts.jsonl`, `templates/facts-sheet.md` | `reports/facts-sheet.md` | `python3 -I tools/facts.py build` |
 | the files above, `notes/`, `reports/` | `data/archive.db` | automatic, or `python3 -I tools/build_db.py` |
 
@@ -86,6 +87,20 @@ python3 -I tools/questions.py add --question "..." --would-settle "the evidence 
 - **An answer:** `python3 -I tools/questions.py answer <id> --answer "..." --fact f004` (or `--point`, checked points only). An answer with no fact or checked point behind it is refused.
 - **A disagreement:** when two points cannot both be right, link them: `python3 -I tools/points.py conflict p003 p010 --about "what differs"`. Resolve with `tools/points.py resolve <id> --resolution "..."`; add `--not-a-conflict` when the difference is only dates, scope or wording.
 - At the start of a round, read `tools/q questions --status open`: these are the round's candidates.
+
+## Write or revise a topic page
+
+A topic page (`topics/<slug>.md`) says what the sources add up to on one subject. Write one when a theme has enough checked points and facts to say something a reader would otherwise assemble from a brief.
+
+```bash
+python3 -I tools/topics.py draft <slug> --title "..." --theme "<theme name>"
+```
+
+- The draft lists the available facts and checked points in a comment. Write prose from them and delete the comment.
+- End every paragraph and list item with the ids it rests on: `[f003]`, `[p012]`, `[f003, p012]`. Use `[q004]` or `[c002]` where the text is about a gap or a disagreement. A paragraph with no citation fails the check.
+- Write only what the cited items say. If you need a claim that no point supports, record the point from the source first (`tools/points.py add`), then cite it. Never cite a source directly and never write from memory.
+- `tools/topics.py check` warns when a page's evidence has shifted (a cited point is unchecked, stale or disputed; a cited fact is due a recheck). Revise the paragraph or settle the evidence; do not just delete the citation.
+- `python3 -I tools/topics.py show <slug>` prints a page with the text of everything it cites.
 
 ## Before committing
 

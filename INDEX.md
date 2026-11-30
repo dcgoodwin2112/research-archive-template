@@ -16,6 +16,12 @@ Example archive shipped with the template: the law and guidance behind plain wri
 | [Law and policy](index/law.md) | 1 | 2 |
 | [Guidance and practice](index/guidance.md) | 3 | 3 |
 
+## Topic pages
+
+Written syntheses in which every paragraph cites facts or key points.
+
+- [What US federal law requires on plain writing](topics/plain-writing-requirements.md)
+
 ## By type
 
 | Type | Sources |

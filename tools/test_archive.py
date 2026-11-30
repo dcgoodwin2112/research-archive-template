@@ -618,6 +618,63 @@ def test_recheck_command_and_rejected_points(e):
     assert "STALE POINTS: 0" in e.run("points.py", "check")[1]
 
 
+# ------------------------------------------------------------------ topic pages
+def topic_setup(e):
+    stale_setup(e)                                           # f001 (from checked p001) and unchecked p002
+    e.run("questions.py", "add", "--question", "Is the threshold enforced?", "--would-settle", "A record.")
+
+
+def test_topic_page_needs_a_citation_per_paragraph(e):
+    topic_setup(e)
+    e.write("topics/threshold.md", "# The threshold\n\nThe threshold is 42 percent [f001].\n\nIt is widely respected.\n\n"
+            "- A list item without support.\n- A supported one [f001, p001].\n\n<!-- nocite --> See also the index.\n\n"
+            "| Table | Row |\n|---|---|\n| exempt | yes |\n\n```\ncode is exempt\n```\n\n<!--\nA multi-line comment\nis exempt.\n-->\n\n"
+            "A link is not a citation [f001](https://example.org).\n\nEnforcement is unknown [q001].\n")
+    code, out = e.run("topics.py", "check")
+    assert code == 1 and "TOPIC PROBLEMS: 3 (pages 1)" in out, out
+    for frag in ('no citation: "It is widely respected."', 'no citation: "- A list item without support."', 'no citation: "A link is not a citation'):
+        assert frag in out, (frag, out)
+    for frag in ("See also", "exempt", "comment"):
+        assert frag not in out, (frag, out)
+
+
+def test_topic_page_rejects_unknown_ids_and_warns_when_evidence_shifts(e):
+    topic_setup(e)
+    e.write("topics/threshold.md", "# The threshold\n\nThe threshold is 42 percent [f001].\n\nThe page has a heading [p002].\n\nMore [p099, f777].\n")
+    code, out = e.run("topics.py", "check")
+    assert code == 1 and "cites p099, which does not exist" in out and "cites f777, which does not exist" in out, out
+    assert "warning: topics/threshold.md: p002 is not checked yet" in out and "TOPIC WARNINGS: 1" in out
+    e.write("topics/threshold.md", "# The threshold\n\nThe threshold is 42 percent [f001].\n\nThe page has a heading [p002].\n")
+    assert e.run("topics.py", "check")[0] == 0
+    e.page("page.html", PAGE.replace("42 percent", "45 percent"))    # the page changes: f001's point goes stale
+    e.run("recapture.py", "one")
+    code, out = e.run("topics.py", "check")
+    assert code == 0 and "f001 rests on stale point p001" in out and "TOPIC WARNINGS: 2" in out, out   # and p002 is still unchecked
+    e.run("points.py", "review", "p002", "--status", "rejected", "--by", "reader-c")
+    code, out = e.run("topics.py", "check")
+    assert code == 1 and "cites p002, a rejected point" in out, out
+
+
+def test_topic_draft_show_and_brief(e):
+    topic_setup(e)
+    e.run("points.py", "review", "p002", "--status", "checked", "--by", "reader-b")
+    code, out = e.run("topics.py", "draft", "threshold", "--title", "The marmalade threshold", "--theme", "Alpha")
+    page = e.read("topics/threshold.md")
+    assert code == 0 and "1 facts and 1 points listed" in out and "f001: The threshold is 42 percent." in page, out + page
+    assert "p002 [one]" in page and "p001" not in page            # p001 is already promoted to f001
+    assert e.run("topics.py", "check")[0] == 0                    # a draft holds only a heading and a comment
+    assert e.run("topics.py", "draft", "threshold", "--title", "Again")[0] != 0
+    e.write("topics/threshold.md", "# The marmalade threshold\n\nThe threshold is 42 percent [f001], under a heading [p002].\n")
+    out = e.run("topics.py", "show", "threshold")[1]
+    assert "## Evidence cited" in out and "- f001 (fact): The threshold is 42 percent." in out and '- p002 (checked point, one)' in out, out
+    out = e.run("q", "brief", "marmalade threshold")[1]
+    assert out.index("## Topic pages (1)") < out.index("## Facts") and "- topics/threshold.md: The marmalade threshold (about" in out, out
+    assert "2 citations" in out and first_json(e.run("q", "search", "heading", "--kind", "topic")[1])["hits"][0]["path"] == "topics/threshold.md"
+    assert first_json(e.run("q", "source", "one")[1])["topics"] == ["topics/threshold.md"]
+    e.run("facts.py", "build"); e.run("build_index.py")
+    assert "- [The marmalade threshold](topics/threshold.md)" in e.read("INDEX.md") and e.run("check_docs.py")[0] == 0
+
+
 # ------------------------------------------------------------------ open questions and conflicts
 def test_question_lifecycle_and_rules(e):
     e.add_verified()
@@ -738,6 +795,7 @@ def test_init_replaces_example(e):
     e.add_verified()
     point(e)
     e.run("questions.py", "add", "--question", "Old question?", "--would-settle", "x")
+    e.write("topics/old.md", "# Old\n")
     e.write("notes/old.md", "# Old\n")
     e.write(".gitignore", "/sources/*\n# example-begin\n!/sources/alpha--one/\n# example-end\n/private/\n")
     code, out = e.run("init.py", "--name", "New topic", "--topic", "About things.", "--theme", "First Theme!")
@@ -746,6 +804,7 @@ def test_init_replaces_example(e):
     assert not e.records() and not os.path.exists(e.path("sources/alpha--one")) and not os.path.exists(e.path("notes/old.md"))
     assert e.read("data/points.jsonl") == "" and e.run("points.py", "check")[0] == 0
     assert e.read("queries/eval.jsonl") == "" and "questions 0" in e.run("eval_search.py")[1]
+    assert not os.path.exists(e.path("topics/old.md")) and e.run("topics.py", "check")[0] == 0
     assert e.read("data/questions.jsonl") == "" and e.read("data/conflicts.jsonl") == "" and e.run("questions.py", "check")[0] == 0
     assert "alpha--one" not in e.read(".gitignore") and "/private/" in e.read(".gitignore")
     assert "# Goal: New topic" in e.read("GOAL.md") and os.path.isfile(e.path("index/first-theme.md"))

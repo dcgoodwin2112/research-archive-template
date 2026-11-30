@@ -13,8 +13,9 @@ Work proceeds in rounds. Each round has one question, one batch name and one or 
 5. **Note.** Write `notes/<round>-<subject>.md`: numbered findings, each naming its source or point ids. Record gaps as questions (`tools/questions.py add`) and disagreements between sources as conflicts (`tools/points.py conflict`).
 6. **Verify.** A different reader, human or agent, without the note author's context, rereads each point and claim in the saved copy, marks points `checked` or `rejected`, and writes a verification log.
 7. **Promote.** Checked points that a report will rely on become facts in `data/facts.jsonl`, with caveats and `point_ids`. Claims that fail go to the sheet's "Do not quote" list when they are tempting.
-8. **Write.** Reports in `reports/` take numbers, dates and quotations only from the facts sheet.
-9. **Maintain.** Recapture pages that matter (`tools/recapture.py`) and settle the stale points it reports. Recheck facts listed by `tools/q facts --stale`: those past their date and those promoted from a stale point.
+8. **Synthesise.** When a theme has enough checked points and facts, write or revise its topic page in `topics/`: prose in which every paragraph cites the ids it rests on.
+9. **Write.** Reports in `reports/` take numbers, dates and quotations only from the facts sheet.
+10. **Maintain.** Recapture pages that matter (`tools/recapture.py`) and settle the stale points it reports. Recheck facts listed by `tools/q facts --stale`: those past their date and those promoted from a stale point.
 
 Step 6 is the step most often skipped and the one that catches the most errors: wrong dates, paraphrases presented as quotations, and claims taken from a search snippet.
 
@@ -85,6 +86,17 @@ Pages change. `tools/recapture.py` keeps a new copy when a page's text differs f
 | The page says it in other words | `points.py requote <id> --quote "..."` | New quote, tested against the newest copy; status returns to `extracted` |
 | The page dropped it; the point records what it used to say | `points.py keep <id> --reason "..."` | Marked `historical`; no longer counted as stale |
 | It is no longer true or useful | `points.py review <id> --status rejected --by <name>` | Leaves briefs and search |
+
+## Topic pages (`topics/<slug>.md`)
+
+The most consolidated layer: what the sources add up to on one subject, in prose. Read order for a person or agent: topic page, then facts, then key points, then source text.
+
+- **Citations:** ids in square brackets after the sentence or paragraph they support: `[f003]`, `[p012]`, `[f003, p012]`; `[q004]` and `[c002]` for gaps and disagreements. Sources are never cited directly: record a key point and cite that.
+- **Check (fails):** a paragraph or list item without a citation; an id that does not exist; a rejected point. Headings, tables, code blocks and HTML comments are exempt, and so is a paragraph containing `<!-- nocite -->`.
+- **Warnings (do not fail):** a cited point that is unchecked, stale or in an open conflict; a cited fact that rests on a stale point or is past its recheck date. These say the prose may no longer match the evidence.
+- **Why this shape:** a synthesis written from other syntheses drifts from its sources. Here each paragraph points at an item that is itself tied to a quotation in a saved copy, so drift shows up as a warning on the page.
+
+The check proves a paragraph names its evidence, not that the paragraph says what the evidence says. `tools/topics.py show <slug>` prints the page with the cited text for a reader to compare.
 
 ## Open questions (`data/questions.jsonl`)
 

@@ -41,6 +41,7 @@ This removes the example, writes `archive.json`, `GOAL.md` and a new `README.md`
 |---|---|---|
 | Saved copies | `sources/<theme>--<id>/` | Fetched once, never edited, git-ignored, hashed in `data/captures.jsonl` |
 | Records | `data/sources.jsonl`, `data/points.jsonl`, `data/facts.jsonl`, `data/questions.jsonl`, `data/conflicts.jsonl` | The source of truth, one line each: what exists, what each source says (with an exact quotation), what may be quoted, what is not known, and where sources disagree |
+| Topic pages | `topics/` | Written syntheses; every paragraph cites the facts and key points it rests on |
 | Notes | `notes/` | Research notes and verification logs, one file per round |
 | Generated | `INDEX.md`, `index/` (themes, open questions and conflicts), `data/sources.csv`, `reports/facts-sheet.md`, `data/archive.db` | Rebuilt from the layers above; never edited |
 | Instructions | [AGENTS.md](AGENTS.md), `GOAL.md`, [METHOD.md](METHOD.md), `archive.json` | What agents may do, what the archive is for, how research rounds run, allowed values |
@@ -54,6 +55,7 @@ This removes the example, writes `archive.json`, `GOAL.md` and a new `README.md`
 | `python3 -I tools/points.py add <id> --point "..." --quote "..."` | Records one key point; refuses a quote that is not in the saved copy |
 | `python3 -I tools/questions.py add --question "..." --would-settle "..."` | Records an open question; `answer` needs a fact or checked point |
 | `python3 -I tools/points.py conflict p003 p010 --about "..."` | Links points that disagree; `resolve` closes it |
+| `python3 -I tools/topics.py draft <slug> --title "..."` | Starts a topic page from the available evidence; `check` enforces citations, `show` prints the cited text |
 | `tools/q brief "question" --budget 1500` | Context pack: facts, key points, source summaries, within a token budget |
 | `python3 -I tools/recapture.py <id>` | Fetches again, keeps a new copy if the text changed, and marks key points whose quotation is gone |
 | `tools/q search\|source\|text\|points\|facts\|questions\|conflicts\|sql\|saved\|schema\|stats` | Queries the database (rebuilt automatically) |
@@ -67,7 +69,7 @@ This removes the example, writes `archive.json`, `GOAL.md` and a new `README.md`
 - **Files are the truth; the database is disposable.** `data/archive.db` is rebuilt from text files and is never edited.
 - **Saved copies are untrusted data.** Tools parse them and never run them; Python that reads `sources/` runs with `-I`; agents are told to treat their text as quotation, not instruction.
 - **Polite fetching.** One request per page with curl's own User-Agent; cookies are not kept. A refusal (403, block page, login wall) is recorded as link only and not worked around. Many sites refuse, so a person can save the page in their own browser and attach it.
-- **Three levels of consolidation.** A summary per source, key points anchored to exact quotations, and facts that passed an independent check. `tools/q brief` returns them in reverse order, most reliable first, so an agent loads a few hundred tokens instead of whole documents.
+- **Four levels of consolidation.** A summary per source, key points anchored to exact quotations, facts that passed an independent check, and topic pages whose every paragraph cites those. `tools/q brief` returns them most consolidated first, so an agent loads a few hundred tokens instead of whole documents.
 - **Gaps and disagreements are records.** Open questions say what would settle them; conflicts link the points that disagree. Briefs show both, so an agent sees where the evidence stops instead of filling the gap.
 - **A fact needs a verified source and a logged check.** `tools/facts.py check` enforces both, and rejects a fact supported only by a weak source type such as an encyclopedia.
 - **Clean, sectioned text.** Menus, sidebars and footers are stripped from HTML; headings and PDF pages become sections that search hits and key points cite.

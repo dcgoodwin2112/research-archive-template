@@ -2,7 +2,7 @@
 """Check Markdown files: relative links resolve; consecutive table rows have the header's column count.
 
 Usage: python3 -I tools/check_docs.py [FILE...] ; prints one line per problem and "DOC PROBLEMS: n".
-With no FILE: the root *.md files, index/, reports/, notes/ and templates/.
+With no FILE: the root *.md files, index/, reports/, notes/, topics/ and templates/.
 A link into a source directory that is not downloaded resolves when data/captures.jsonl lists it.
 """
 import glob, os, re, sys
@@ -51,7 +51,7 @@ def check(path):
 files = sys.argv[1:]
 if not files:
     files = sorted(glob.glob(L.P("*.md")))
-    for top in ("index", "reports", "notes", "templates"):
+    for top in ("index", "reports", "notes", "topics", "templates"):
         files += sorted(glob.glob(L.P(top, "**", "*.md"), recursive=True))
 total = sum(check(p) for p in files)
 print(f"DOC PROBLEMS: {total} (files {len(files)})")

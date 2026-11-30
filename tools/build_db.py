@@ -5,7 +5,7 @@ Usage: python3 -I tools/build_db.py [--quiet]
 Reads: archive.json, data/sources.jsonl, data/facts.jsonl, data/points.jsonl, data/questions.jsonl,
 data/conflicts.jsonl, data/captures.jsonl, saved copies under sources/ (as
 data; a source directory that is not downloaded is described from the manifest and has no text), notes/**/*.md,
-reports/*.md, the root guides, and any CSV named in archive.json "tables".
+topics/*.md, reports/*.md, the root guides, and any CSV named in archive.json "tables".
 Schema and examples: tools/q schema
 """
 import csv, datetime, glob, json, os, re, sqlite3, subprocess, sys, time
@@ -35,7 +35,7 @@ CREATE TABLE captures (            -- one row per saved file
   fetched TEXT,                    -- from the record when stated, else the date the file entered the manifest
   text_chars INTEGER);             -- NULL: not a text format or not downloaded; 0: no text extracted
 CREATE TABLE docs (                -- one row per searchable chunk; text is in docs_fts (same rowid)
-  id INTEGER PRIMARY KEY, kind TEXT,   -- record | source-copy | point | fact | question | note | report | guide
+  id INTEGER PRIMARY KEY, kind TEXT,   -- record | source-copy | point | fact | question | topic | note | report | guide
   source_id TEXT, path TEXT, heading TEXT, origin TEXT, seq INTEGER, chars INTEGER);
 CREATE VIRTUAL TABLE docs_fts USING fts5(title, heading, text,
   context,                         -- for source text: publisher, date and summary, so a chunk carries what it is from
@@ -64,6 +64,8 @@ CREATE TABLE conflicts (           -- from data/conflicts.jsonl: points that can
   id TEXT PRIMARY KEY, about TEXT, status TEXT,       -- open | resolved | not-a-conflict
   resolution TEXT, added TEXT, closed TEXT);
 CREATE TABLE conflict_points (conflict_id TEXT, point_id TEXT);
+CREATE TABLE topics (path TEXT PRIMARY KEY, title TEXT, chars INTEGER);   -- topics/*.md: cited syntheses
+CREATE TABLE topic_cites (path TEXT, ref_id TEXT);                        -- the fact, point, question or conflict ids a page cites
 CREATE TABLE do_not_quote (id INTEGER PRIMARY KEY, text TEXT);   -- bullets under "Do not quote" on the facts sheet
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
 CREATE INDEX i_docs_source ON docs(source_id);
@@ -186,12 +188,19 @@ def main():
     for d, _, ff in os.walk(L.P("notes")):
         md += [(os.path.join(d, f), "note") for f in sorted(ff) if f.endswith(".md")]
     md += [(p, "report") for p in sorted(glob.glob(L.P("reports", "*.md")))]
+    md += [(p, "topic") for p in sorted(glob.glob(L.P("topics", "*.md"))) if os.path.basename(p) != "README.md"]
     md += [(L.P(f), "guide") for f in GUIDES if os.path.isfile(L.P(f))]
     for path, kind in md:
         rel = os.path.relpath(path, L.ROOT)
         with open(path, encoding="utf-8") as f:
             text = f.read()
         title = (re.search(r"^#\s+(.*)", text, re.M) or [None, os.path.basename(rel)])[1]
+        if kind == "topic":
+            text = re.sub(r"<!--.*?-->", "", text, flags=re.S)
+            db.execute("INSERT INTO topics VALUES (?,?,?)", (rel, title, len(text)))
+            ids = dict.fromkeys(i.strip() for m in re.finditer(r"\[((?:[fpqc]\d{3,})(?:\s*,\s*[fpqc]\d{3,})*)\](?!\()", text)
+                                for i in m.group(1).split(","))
+            db.executemany("INSERT INTO topic_cites VALUES (?,?)", [(rel, i) for i in ids])
         n = 0
         for heading, body in X.md_sections(text):
             for ch in X.chunks(body):

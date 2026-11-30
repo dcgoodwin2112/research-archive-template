@@ -6,7 +6,7 @@ Usage: python3 -I tools/build_index.py [--check]
 --check writes nothing and exits 1 if a generated file on disk differs. Output depends only on the record files
 and archive.json (no timestamps), so a rebuild with no record change leaves git clean. Never hand-edit the output.
 """
-import csv, io, os, sys
+import csv, io, os, re, sys
 from collections import Counter
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -58,6 +58,14 @@ def build():
     for t in cfg["themes"]:
         hub.append(f"| [{esc(t['name'])}](index/{t['slug']}.md) | {sum(r['themes'][0] == t['name'] for r in recs)} | "
                    f"{sum(t['name'] in r['themes'] for r in recs)} |")
+    topic_pages = sorted(f for f in (os.listdir(L.P("topics")) if os.path.isdir(L.P("topics")) else [])
+                         if f.endswith(".md") and f != "README.md")
+    if topic_pages:
+        hub += ["\n## Topic pages\n", "Written syntheses in which every paragraph cites facts or key points.\n"]
+        for f in topic_pages:
+            with open(L.P("topics", f), encoding="utf-8") as fh:
+                m = re.search(r"^#\s+(.*)", fh.read(), re.M)
+            hub.append(f"- [{esc(m.group(1) if m else f)}](topics/{f})")
     hub += ["\n## By type\n", count_table("Type", Counter(r["type"] for r in recs)),
             "## By verification\n", count_table("Verification", Counter(r["verification"] for r in recs))]
     out["INDEX.md"] = "\n".join(hub)
