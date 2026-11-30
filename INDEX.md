@@ -6,7 +6,8 @@ Example archive shipped with the template: the law and guidance behind plain wri
 
 - **Sources:** 4 (3 with a saved copy, 1 link only)
 - **Verified:** 3; **unreviewed:** 0
-- **Search:** `tools/q search "words"`; a number to quote: [reports/facts-sheet.md](reports/facts-sheet.md)
+- **Open:** 2 questions, 0 conflicts: [index/open.md](index/open.md)
+- **Search:** `tools/q brief "question"`; a number to quote: [reports/facts-sheet.md](reports/facts-sheet.md)
 
 ## Themes
 

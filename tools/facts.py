@@ -11,7 +11,8 @@ with recheck_by (YYYY-MM-DD). Rules checked:
 - `check` names at least one verification-log row as "notes/<file>.md #<n>", and that file has a table row
   whose first cell is <n>;
 - a fast-changing fact has a recheck_by date;
-- optional point_ids (data/points.jsonl): each must exist, be checked, and belong to one of the fact's sources.
+- optional point_ids (data/points.jsonl): each must exist, be checked, belong to one of the fact's sources,
+  and not be part of an open conflict (data/conflicts.jsonl).
 The template holds the prose; the line {{facts}} is replaced by one table per section, in file order.
 """
 import os, re, sys
@@ -54,6 +55,11 @@ def problems(facts, recs):
     by = {r["id"]: r for r in recs}
     weak = set(L.config().get("weak_types", []))
     points = {p["id"]: p for p in L.read_jsonl(L.POINTS)}
+    disputed = {}
+    for c in L.read_jsonl(L.CONFLICTS):
+        if c.get("status") == "open":
+            for i in c.get("point_ids", []):
+                disputed.setdefault(i, []).append(c["id"])
     bad, seen = [], set()
     for f in facts:
         fid = f.get("id", "?")
@@ -86,6 +92,8 @@ def problems(facts, recs):
                 bad.append(f"{fid}: unknown point {pid}")
             elif pt["status"] != "checked" or pt["source_id"] not in f["source_ids"]:
                 bad.append(f"{fid}: point {pid} must be checked and belong to one of the fact's sources")
+            elif pid in disputed:
+                bad.append(f"{fid}: point {pid} is in open conflict {', '.join(disputed[pid])}; resolve it first")
         if f.get("fast_changing") and not L.DATE.match(f.get("recheck_by") or ""):
             bad.append(f"{fid}: a fast-changing fact needs recheck_by (YYYY-MM-DD)")
     return bad

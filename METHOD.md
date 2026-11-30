@@ -6,11 +6,11 @@ How research is done in this archive and what each file holds. Tooling: `README.
 
 Work proceeds in rounds. Each round has one question, one batch name and one or more notes files.
 
-1. **Scope.** Write the question and what is out of scope in `GOAL.md` or at the top of the round's note.
+1. **Scope.** Pick the round's question, usually from the open questions (`tools/q questions --status open`), and write what is out of scope in `GOAL.md` or at the top of the round's note.
 2. **Collect.** Add each source with `tools/add_source.py --batch <round>`. A page that refuses the request becomes a link-only record with the reason; see "Refused pages".
 3. **Read and record.** Read each saved copy (`tools/q text <id>`). Update its record with `tools/review.py`: a summary of what it says, a credibility note (who wrote it, why it can or cannot be trusted, what was not read), dates, and `verification`.
 4. **Extract key points.** For each source the round relies on, record what it says with `tools/points.py add`: one statement per point, each with the exact supporting words from the copy.
-5. **Note.** Write `notes/<round>-<subject>.md`: numbered findings, each naming its source or point ids, then gaps.
+5. **Note.** Write `notes/<round>-<subject>.md`: numbered findings, each naming its source or point ids. Record gaps as questions (`tools/questions.py add`) and disagreements between sources as conflicts (`tools/points.py conflict`).
 6. **Verify.** A different reader, human or agent, without the note author's context, rereads each point and claim in the saved copy, marks points `checked` or `rejected`, and writes a verification log.
 7. **Promote.** Checked points that a report will rely on become facts in `data/facts.jsonl`, with caveats and `point_ids`. Claims that fail go to the sheet's "Do not quote" list when they are tempting.
 8. **Write.** Reports in `reports/` take numbers, dates and quotations only from the facts sheet.
@@ -75,6 +75,32 @@ What the quote check does and does not show: the words are in the copy, so the p
 
 Extract on demand, not for every source: start with the sources a round's findings rest on.
 
+## Open questions (`data/questions.jsonl`)
+
+What the archive does not know. Generated view: `index/open.md`.
+
+| Field | Content |
+|---|---|
+| `id` | `q001`, ... assigned by `tools/questions.py add` |
+| `question`, `why` | The question; why it matters to the goal |
+| `would_settle` | The evidence that would answer it; required while open |
+| `theme`, `source_ids` | Optional theme; records that are leads, not answers |
+| `status` | `open`, `answered` or `dropped` |
+| `answer`, `fact_ids`, `point_ids` | The answer and what it rests on (a fact or a checked point is required); for a dropped question, the reason |
+
+## Conflicts (`data/conflicts.jsonl`)
+
+Two or more key points that cannot all be right, or that give different figures for the same thing.
+
+| Field | Content |
+|---|---|
+| `id` | `c001`, ... assigned by `tools/points.py conflict` |
+| `point_ids`, `about` | The points; what they disagree on |
+| `status` | `open`, `resolved`, or `not-a-conflict` (the points differ only in date, scope, definition or wording) |
+| `resolution` | Which reading holds and why; required once closed |
+
+While a conflict is open, briefs mark its points `DISPUTED` and no fact may be promoted from them. Look for conflicts whenever two sources give a number, date or definition for the same thing.
+
 ## Facts (`data/facts.jsonl`)
 
 | Field | Content |
@@ -86,7 +112,7 @@ Extract on demand, not for every source: start with the sources a round's findin
 | `source_ids` | Record ids; at least one must be `verified` and not of a weak type |
 | `caveat` | What the fact does not show |
 | `check` | Verification-log row, as `notes/<file>.md #<n>` |
-| `point_ids` | Optional: the checked points this fact was promoted from |
+| `point_ids` | Optional: the checked points this fact was promoted from; none may be in an open conflict |
 | `fast_changing`, `recheck_by` | `true` and a date for facts that go stale |
 
 ## Verification logs (`notes/verification-<date>.md`)

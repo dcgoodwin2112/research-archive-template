@@ -13,5 +13,4 @@ Example research note. Question: what does US federal law require on plain writi
 
 ## Gaps
 
-- No source on how many agencies publish the annual compliance report.
-- The four Digital.gov guides behind the landing page are not saved.
+Recorded as open questions `q001` and `q002` (see [index/open.md](../index/open.md)). The difference between the Act's and OMB's wording of the definition is conflict `c001`, closed as not a conflict.

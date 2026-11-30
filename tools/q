@@ -2,7 +2,7 @@
 """Query the archive database (data/archive.db, read-only). JSON by default; --md prints a table for people.
 
   tools/q search "words" [--theme NAME] [--type T] [--flag F] [--verified] [--since 2026-06]
-                 [--kind record|source-copy|point|fact|note|report|guide] [--origin NAME] [--limit 10] [--sort date]
+                 [--kind record|source-copy|point|fact|question|note|report|guide] [--origin NAME] [--limit 10] [--sort date]
                  [--title] [--phrase] [--exclude "words"] [--compact | --json]   (compact is the default above --limit 20)
   tools/q source <id>            full record, saved files, facts that cite it
   tools/q text <id> [--grep "words"] [--max 20000] [--offset 0]   extracted text of the saved copies (plain text)
@@ -10,6 +10,8 @@
                                  a context pack in Markdown: matching facts, then key points, then source summaries,
                                  cut to about --budget tokens. Start here; drill down with `text` and `source`.
   tools/q points [words] [--source ID] [--status extracted|checked|rejected]   key points with their quotations
+  tools/q questions [words] [--status open|answered|dropped] [--theme NAME]   what is not known, and what would settle it
+  tools/q conflicts [--status open|resolved|not-a-conflict]   points that disagree, with both quotations
   tools/q facts [words] [--fast] [--stale]   words match fact, caveat, section and source id; --stale: recheck date reached
   tools/q sql "SELECT ..."       any read-only SQL
   tools/q saved [name]           list or run the saved queries in queries/*.sql
@@ -42,7 +44,7 @@ SELECT f.id, f.fact, group_concat(x.source_id, ', ') FROM facts f JOIN fact_sour
 
 def inputs():
     """Files and folders whose change means tools/build_db.py must run again (folders: a file added or removed)."""
-    out = [L.CONFIG, L.RECORDS, L.FACTS, L.POINTS, L.MANIFEST, L.SHEET_TEMPLATE, L.P("sources"),
+    out = [L.CONFIG, L.RECORDS, L.FACTS, L.POINTS, L.QUESTIONS, L.CONFLICTS, L.MANIFEST, L.SHEET_TEMPLATE, L.P("sources"),
            os.path.join(L.TOOLS, "build_db.py"), os.path.join(L.TOOLS, "extract_text.py")]
     out += [L.P(f) for f in ("GOAL.md", "README.md", "AGENTS.md", "METHOD.md")]
     for top in ("notes", "reports"):
@@ -134,7 +136,7 @@ def search(db, a):
         rows = sorted(rows, key=lambda r: r["sort_date"] or "", reverse=True)
     hits, seen = [], {}
     for r in rows:                         # best chunk per source, per fact or point, or per notes file
-        key = r["heading"] if r["kind"] in ("fact", "point") else (r["source_id"] or r["path"])
+        key = r["heading"] if r["kind"] in ("fact", "point", "question") else (r["source_id"] or r["path"])
         if key in seen:
             seen[key]["more_chunks"] += 1
             continue
@@ -219,6 +221,37 @@ def points(db, a):
     return {"rows": [{k: r[k] for k in r.keys() if r[k] not in ("", None)} for r in rows]}
 
 
+def questions(db, a):
+    where, args = [], []
+    if a.status:
+        where.append("status = ?"); args.append(a.status)
+    if a.theme:
+        where.append("theme LIKE ?"); args.append(f"%{a.theme}%")
+    for w in (a.words or "").split():
+        where.append("(question LIKE ? OR would_settle LIKE ? OR answer LIKE ? OR id = ?)"); args += [f"%{w}%"] * 3 + [w]
+    res = []
+    for r in db.execute("SELECT * FROM questions" + (" WHERE " + " AND ".join(where) if where else "") + " ORDER BY id", args):
+        d = {k: r[k] for k in r.keys() if r[k] not in ("", None)}
+        for kind in ("source", "fact", "point"):
+            ids = [x[0] for x in db.execute("SELECT ref_id FROM question_links WHERE question_id = ? AND kind = ?", (r["id"], kind))]
+            if ids:
+                d[kind + "_ids"] = ids
+        res.append(d)
+    return {"rows": res}
+
+
+def conflicts(db, a):
+    res = []
+    for r in db.execute("SELECT * FROM conflicts" + (" WHERE status = ?" if a.status else "") + " ORDER BY id",
+                        [a.status] if a.status else []):
+        d = {k: r[k] for k in r.keys() if r[k] not in ("", None)}
+        d["points"] = [dict(x) for x in db.execute(
+            "SELECT p.id, p.source_id, p.status, p.point, p.quote FROM conflict_points c JOIN points p ON p.id = c.point_id "
+            "WHERE c.conflict_id = ? ORDER BY p.id", (r["id"],))]
+        res.append(d)
+    return {"rows": res}
+
+
 def ranked(db, kind, words, theme, limit=60):
     """Ids of facts or points (docs.heading) or sources (docs.source_id) matching the words, best first."""
     col = "d.source_id" if kind == "record" else "d.heading"
@@ -247,11 +280,16 @@ def brief(db, a):
         fact_src.setdefault(r[0], []).append(r[1])
     all_facts = {r["id"]: r for r in db.execute("SELECT * FROM facts")}
     all_points = {r["id"]: r for r in db.execute("SELECT * FROM points WHERE status <> 'rejected'")}
+    all_q = {r["id"]: r for r in db.execute("SELECT * FROM questions WHERE status = 'open'")}
+    disputed = {}                           # point id -> open conflict ids
+    for r in db.execute("SELECT c.id, x.point_id FROM conflicts c JOIN conflict_points x ON x.conflict_id = c.id WHERE c.status = 'open'"):
+        disputed.setdefault(r[1], []).append(r[0])
     if a.words:
-        f_ids, p_ids, s_ids = (ranked(db, k, a.words, a.theme) for k in ("fact", "point", "record"))
+        f_ids, p_ids, s_ids, q_ids = (ranked(db, k, a.words, a.theme) for k in ("fact", "point", "record", "question"))
     else:                                   # theme only: everything in the theme, newest sources first
         s_ids = sorted(in_theme, key=lambda s: src[s]["sort_date"] or "", reverse=True)
-        f_ids, p_ids = sorted(all_facts), sorted(all_points)
+        f_ids, p_ids, q_ids = sorted(all_facts), sorted(all_points), sorted(all_q)
+    q_ids = [q for q in q_ids if q in all_q and (not a.theme or a.theme.lower() in (all_q[q]["theme"] or "").lower())]
     f_ids = [f for f in f_ids if f in all_facts and (in_theme is None or set(fact_src.get(f, [])) & in_theme)]
     p_ids = [p for p in p_ids if p in all_points and (in_theme is None or all_points[p]["source_id"] in in_theme)
              and (not a.checked or all_points[p]["status"] == "checked")]
@@ -268,7 +306,9 @@ def brief(db, a):
     def point_line(p):
         r = all_points[p]
         at = f", {r['location'][-40:]}" if r["location"] else ""
-        return f"- {p} {'checked' if r['status'] == 'checked' else 'UNCHECKED'} [{r['source_id']}{at}]: {r['point']} \"{r['quote']}\""
+        flag = f" DISPUTED ({', '.join(disputed[p])})" if p in disputed else ""
+        return (f"- {p} {'checked' if r['status'] == 'checked' else 'UNCHECKED'}{flag} [{r['source_id']}{at}]: "
+                f"{r['point']} \"{r['quote']}\"")
 
     def source_line(s):
         r = src[s]
@@ -301,6 +341,16 @@ def brief(db, a):
         lines += ["", f"## {title} ({len(shown)} of {len(ids)})", note] + (shown or ["- none found"])
         if len(shown) < len(ids):
             lines.append(f"- ... {len(ids) - len(shown)} more: raise --budget or narrow the question")
+    c_ids = sorted({c for p in p_ids for c in disputed.get(p, [])})
+    if c_ids:
+        lines += ["", f"## Open conflicts ({len(c_ids)})", "Sources disagree here. Do not state either side as settled."]
+        for c in c_ids:
+            r = db.execute("SELECT about FROM conflicts WHERE id = ?", (c,)).fetchone()
+            pts = [x[0] for x in db.execute("SELECT point_id FROM conflict_points WHERE conflict_id = ?", (c,))]
+            lines.append(f"- {c}: {' vs '.join(pts)}: {r['about']}")
+    if q_ids:
+        lines += ["", f"## Open questions ({min(len(q_ids), 5)} of {len(q_ids)})", "Not known yet. Do not fill these gaps from memory."]
+        lines += [f"- {q}: {all_q[q]['question']} Would settle it: {all_q[q]['would_settle']}" for q in q_ids[:5]]
     dnq = [r[0] for r in db.execute("SELECT text FROM do_not_quote")]
     words = [w.lower() for w in (a.words or "").split() if len(w) > 3]
     dnq.sort(key=lambda d: not any(w in d.lower() for w in words))   # matching items first; never filtered out
@@ -356,7 +406,7 @@ def main():
     s = sub.add_parser("search"); s.add_argument("words")
     for f in ("theme", "type", "flag", "origin"):
         s.add_argument("--" + f)
-    s.add_argument("--kind", choices=("record", "source-copy", "point", "fact", "note", "report", "guide"))
+    s.add_argument("--kind", choices=("record", "source-copy", "point", "fact", "question", "note", "report", "guide"))
     s.add_argument("--since", type=since, help="YYYY-MM or YYYY-MM-DD")
     s.add_argument("--verified", action="store_true"); s.add_argument("--limit", type=int, default=10)
     s.add_argument("--sort", choices=("rank", "date"), default="rank")
@@ -369,6 +419,9 @@ def main():
     s = sub.add_parser("text"); s.add_argument("id"); s.add_argument("--grep")
     s.add_argument("--max", type=int, default=20000); s.add_argument("--offset", type=int, default=0)
     s = sub.add_parser("facts"); s.add_argument("words", nargs="?"); s.add_argument("--fast", action="store_true"); s.add_argument("--stale", action="store_true")
+    s = sub.add_parser("questions"); s.add_argument("words", nargs="?"); s.add_argument("--theme")
+    s.add_argument("--status", choices=("open", "answered", "dropped"))
+    s = sub.add_parser("conflicts"); s.add_argument("--status", choices=("open", "resolved", "not-a-conflict"))
     s = sub.add_parser("points"); s.add_argument("words", nargs="?"); s.add_argument("--source")
     s.add_argument("--status", choices=("extracted", "checked", "rejected"))
     s = sub.add_parser("brief"); s.add_argument("words", nargs="?"); s.add_argument("--theme")
@@ -396,6 +449,10 @@ def main():
         out(facts(db, a), a.md)
     elif a.cmd == "points":
         out(points(db, a), a.md)
+    elif a.cmd == "questions":
+        out(questions(db, a), a.md)
+    elif a.cmd == "conflicts":
+        out(conflicts(db, a))
     elif a.cmd == "brief":
         brief(db, a)
     elif a.cmd == "sql":

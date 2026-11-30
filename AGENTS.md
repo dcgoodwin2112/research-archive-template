@@ -10,7 +10,7 @@ Do not grep `sources/` or read the index tables. Use the database (`data/archive
 tools/q brief "your question" --budget 1500
 ```
 
-It returns, within about that many tokens: matching facts (quotable, with caveats), then key points (each with its quotation; `UNCHECKED` ones are leads only), then source summaries, then the "do not quote" list. Add `--theme NAME` to limit it, or give only `--theme` for everything in a theme. Go deeper only where the brief is not enough:
+It returns, within about that many tokens: matching facts (quotable, with caveats), then key points (each with its quotation; `UNCHECKED` ones are leads only), then source summaries, then open conflicts and open questions on the topic, then the "do not quote" list. A point marked `DISPUTED` is contradicted by another source: report the disagreement, not one side. Add `--theme NAME` to limit it, or give only `--theme` for everything in a theme. Go deeper only where the brief is not enough:
 
 ```bash
 tools/q search "words" --verified
@@ -20,10 +20,11 @@ tools/q search "words" --verified
 - `tools/q source <id>`: full record, saved files, facts citing it.
 - `tools/q text <id> [--grep "words"]`: the extracted text of a source's saved copies, by section (page headings; `Page N` for PDFs), without menus and footers. Read sources this way, not as raw HTML.
 - `tools/q points [words] [--source ID] [--status checked]`: key points with their quotations.
+- `tools/q questions [words] [--status open]` and `tools/q conflicts [--status open]`: what is not known, and where sources disagree.
 - `tools/q facts [words] [--fast] [--stale]`: facts with their source ids; `--stale` lists facts whose recheck date has passed.
 - `tools/q sql "SELECT ..."`: read-only SQL. `tools/q schema` prints tables, values in use and example queries.
 - `tools/q saved [name]`: saved queries in `queries/`.
-- Search filters: `--kind record|source-copy|point|fact|note|report|guide`, `--origin`, `--theme`, `--type`, `--flag`, `--since YYYY-MM`, `--limit N`, `--sort date`, `--title`, `--phrase`, `--exclude "words"`.
+- Search filters: `--kind record|source-copy|point|fact|question|note|report|guide`, `--origin`, `--theme`, `--type`, `--flag`, `--since YYYY-MM`, `--limit N`, `--sort date`, `--title`, `--phrase`, `--exclude "words"`.
 - Search matches all words, with stemming; question words such as "what" and "is" are ignored. A source-text hit names its section in `heading`. Read the summary before treating a hit as on topic.
 - When a search you expected to work returns the wrong thing, add the question and the expected id to `queries/eval.jsonl`; `python3 -I tools/eval_search.py` lists the misses.
 
@@ -34,7 +35,8 @@ A clone without `sources/` still works: records, notes and facts are searchable,
 | Edit this | Never edit (generated) | Rebuild with |
 |---|---|---|
 | `data/sources.jsonl` (one source per line) | `INDEX.md`, `index/*`, `data/sources.csv` | `python3 -I tools/build_index.py` |
-| `data/points.jsonl` (through `tools/points.py`) | | |
+| `data/points.jsonl`, `data/conflicts.jsonl` (through `tools/points.py`) | | |
+| `data/questions.jsonl` (through `tools/questions.py`) | `index/open.md` | `python3 -I tools/build_index.py` |
 | `data/facts.jsonl`, `templates/facts-sheet.md` | `reports/facts-sheet.md` | `python3 -I tools/facts.py build` |
 | the files above, `notes/`, `reports/` | `data/archive.db` | automatic, or `python3 -I tools/build_db.py` |
 
@@ -69,6 +71,18 @@ Key points are how the archive remembers what a source says. Extract them for ev
 - `python3 -I tools/link_check.py` runs only when a person asks.
 - Run `python3 -I tools/captures.py update` only after placing files under `sources/` by hand.
 
+## Record what is missing or disputed
+
+- **A gap:** when the sources do not answer something the goal needs, record it instead of leaving it in a note:
+
+```bash
+python3 -I tools/questions.py add --question "..." --would-settle "the evidence that would answer it" --theme "<theme name>"
+```
+
+- **An answer:** `python3 -I tools/questions.py answer <id> --answer "..." --fact f004` (or `--point`, checked points only). An answer with no fact or checked point behind it is refused.
+- **A disagreement:** when two points cannot both be right, link them: `python3 -I tools/points.py conflict p003 p010 --about "what differs"`. Resolve with `tools/points.py resolve <id> --resolution "..."`; add `--not-a-conflict` when the difference is only dates, scope or wording.
+- At the start of a round, read `tools/q questions --status open`: these are the round's candidates.
+
 ## Before committing
 
 ```bash
@@ -83,6 +97,7 @@ Commit only when it prints `check.sh: OK`. When you change a tool, add a case to
 - **Fetching:** one request per page, curl's own User-Agent, stated in the output. A refusal (403, challenge page, login wall, paywall) is recorded as link only; do not work around it. Ask before any run of more than a few requests.
 - **Claims:** a number, date or quotation in a report must be on the facts sheet, with its caveat. `unreviewed`, `snippet` and `secondary` sources do not support a fact on their own, and neither does a source whose type is in `archive.json` `weak_types`.
 - **Points quote, they do not paraphrase the quote.** The `quote` is copied from the saved copy; the `point` is your one-sentence reading of it. A real quotation can still be misread, so an unchecked point is a lead, not evidence.
+- **Say what is not known.** Do not fill a gap or settle a disagreement from memory. An open question or open conflict is the correct state until a source settles it; a fact cannot rest on a point in an open conflict.
 - **Verification is independent.** Check a claim against the saved copy, not against the note that made it, and log the check in `notes/` (format in `METHOD.md`).
 - **Measurements name the client.** A result from the archive's own scan or probe states what was sent, from where and when; it is not a statement about other clients.
 - **Outside requests** carry no personal, employer or project detail.

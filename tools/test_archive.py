@@ -39,7 +39,7 @@ class Env:
         for d in ("data", "sources", "notes", "reports", "index", "templates", "queries"):
             os.makedirs(os.path.join(self.root, d))
         self.write("archive.json", json.dumps(CONFIG))
-        for f in ("sources.jsonl", "facts.jsonl", "points.jsonl", "captures.jsonl"):
+        for f in ("sources.jsonl", "facts.jsonl", "points.jsonl", "questions.jsonl", "conflicts.jsonl", "captures.jsonl"):
             self.write("data/" + f, "")
         self.write("templates/facts-sheet.md", "# Facts: {{name}}\n\n{{facts}}\n\n## Do not quote\n\n- Never say X.\n")
         self.write("templates/GOAL.md", "# Goal: {{name}}\n\n{{topic}}\n\n{{themes}}\n")
@@ -528,6 +528,94 @@ def test_brief_cuts_to_budget_and_says_what_is_left(e):
     assert "more: raise --budget" in small and "Key points (12 of 12)" in large and len(small) < len(large) / 2, small
 
 
+# ------------------------------------------------------------------ open questions and conflicts
+def test_question_lifecycle_and_rules(e):
+    e.add_verified()
+    code, out = e.run("questions.py", "add", "--question", "Is the threshold enforced?", "--would-settle",
+                      "An enforcement record.", "--theme", "Alpha theme", "--source", "one")
+    assert code == 0 and first_json(out)["id"] == "q001" and first_json(out)["status"] == "open", out
+    assert e.run("questions.py", "add", "--question", "is the threshold enforced?", "--would-settle", "x")[0] != 0   # duplicate
+    assert e.run("questions.py", "add", "--question", "Other?", "--would-settle", "x", "--theme", "No such")[0] != 0
+    assert e.run("questions.py", "add", "--question", "Other?", "--would-settle", "x", "--source", "nope")[0] != 0
+    code, out = e.run("questions.py", "answer", "q001", "--answer", "Yes, I think so.")
+    assert code != 0 and "resting on a fact or a checked point" in out, out
+    point(e)                                                                    # p001, unchecked
+    assert e.run("questions.py", "answer", "q001", "--answer", "Yes.", "--point", "p001")[0] != 0
+    e.run("points.py", "review", "p001", "--status", "checked", "--by", "reader-b")
+    code, out = e.run("questions.py", "answer", "q001", "--answer", "Yes.", "--point", "p001")
+    assert code == 0 and first_json(out)["status"] == "answered" and first_json(out)["closed"], out
+    assert first_json(e.run("questions.py", "reopen", "q001")[1]).get("answer") is None
+    assert first_json(e.run("questions.py", "drop", "q001", "--reason", "Out of scope.")[1])["status"] == "dropped"
+    assert "QUESTION PROBLEMS: 0 (questions 1, open 0)" in e.run("questions.py", "check")[1]
+    e.write("data/questions.jsonl", json.dumps({"id": "q001", "question": "Q?", "status": "open", "added": "2026-01-01"}) + "\n")
+    code, out = e.run("questions.py", "check")
+    assert code == 1 and "needs would_settle" in out, out
+
+
+def two_disagreeing_points(e):
+    e.add_verified()
+    e.page("second.html", PAGE.replace("Test page", "Second page").replace("42 percent", "40 percent"))
+    e.add("second.html", "two")
+    e.run("review.py", "two", "--verification", "verified")
+    point(e)                                                                                    # p001: 42 percent
+    point(e, quote="The marmalade threshold is 40 percent.", text="The threshold is 40 percent.", sid="two")   # p002
+
+
+def test_conflict_links_points_and_blocks_facts_until_resolved(e):
+    two_disagreeing_points(e)
+    assert e.run("points.py", "conflict", "p001", "--about", "x")[0] != 0                       # needs two points
+    assert e.run("points.py", "conflict", "p001", "p009", "--about", "x")[0] != 0               # unknown point
+    code, out = e.run("points.py", "conflict", "p001", "p002", "--about", "The threshold: 42 or 40 percent")
+    assert code == 0 and first_json(out)["id"] == "c001", out
+    assert e.run("points.py", "conflict", "p002", "p001", "--about", "again")[0] != 0           # already linked
+    assert "conflicts 1, open 1" in e.run("points.py", "check")[1]
+    e.run("points.py", "review", "p001", "--status", "checked", "--by", "reader-b")
+    e.write("notes/verification.md", LOG)
+    e.write("data/facts.jsonl", json.dumps(dict(FACT, point_ids=["p001"])) + "\n")
+    e.run("facts.py", "build")
+    code, out = e.run("facts.py", "check")
+    assert code == 1 and "point p001 is in open conflict c001" in out, out
+    code, out = e.run("points.py", "resolve", "c001", "--resolution", "Source two is a draft; 42 is the adopted figure.")
+    assert code == 0 and first_json(out)["status"] == "resolved", out
+    assert e.run("facts.py", "check")[0] == 0 and "conflicts 1, open 0" in e.run("points.py", "check")[1]
+    assert first_json(e.run("points.py", "resolve", "c001", "--resolution", "Different years.", "--not-a-conflict")[1])["status"] == "not-a-conflict"
+
+
+def test_brief_shows_disputes_and_open_questions(e):
+    two_disagreeing_points(e)
+    e.run("points.py", "conflict", "p001", "p002", "--about", "The threshold: 42 or 40 percent")
+    e.run("questions.py", "add", "--question", "Which marmalade threshold is in force?", "--would-settle",
+          "The adopted rule text.", "--theme", "Alpha theme")
+    e.run("questions.py", "add", "--question", "Is the marmalade threshold old?", "--would-settle", "x")
+    e.run("questions.py", "drop", "q002", "--reason", "Not needed.")
+    out = e.run("q", "brief", "marmalade threshold")[1]
+    assert "p001 UNCHECKED DISPUTED (c001)" in out and "p002 UNCHECKED DISPUTED (c001)" in out, out
+    assert "## Open conflicts (1)" in out and "- c001: p001 vs p002: The threshold: 42 or 40 percent" in out
+    assert "## Open questions (1 of 1)" in out and "- q001: Which marmalade threshold is in force? Would settle it: The adopted rule text." in out
+    assert "q002" not in out
+    e.run("points.py", "resolve", "c001", "--resolution", "42 adopted.")
+    out = e.run("q", "brief", "marmalade threshold")[1]
+    assert "DISPUTED" not in out and "Open conflicts" not in out, out
+    assert "- q001" in e.run("q", "brief", "--theme", "Alpha")[1] and "- q001" not in e.run("q", "brief", "--theme", "Beta")[1]
+
+
+def test_questions_and_conflicts_are_queryable_and_indexed(e):
+    two_disagreeing_points(e)
+    e.run("points.py", "conflict", "p001", "p002", "--about", "Threshold figure")
+    e.run("questions.py", "add", "--question", "Which kumquat rule applies?", "--would-settle", "The rule.", "--source", "one")
+    res = first_json(e.run("q", "questions", "--status", "open")[1])["rows"]
+    assert res[0]["id"] == "q001" and res[0]["source_ids"] == ["one"], res
+    res = first_json(e.run("q", "conflicts", "--status", "open")[1])["rows"]
+    assert [p["id"] for p in res[0]["points"]] == ["p001", "p002"] and "40 percent" in res[0]["points"][1]["quote"], res
+    assert first_json(e.run("q", "search", "kumquat", "--kind", "question")[1])["hits"][0]["heading"] == "q001"
+    e.run("build_index.py")
+    page = e.read("index/open.md")
+    assert "| q001 |" in page and "### c001: Threshold figure" in page and "`p002` (`two`)" in page, page
+    assert "- **Open:** 1 questions, 1 conflicts" in e.read("INDEX.md") and e.run("build_index.py", "--check")[0] == 0
+    e.run("facts.py", "build")
+    assert e.run("check_docs.py")[0] == 0
+
+
 # ------------------------------------------------------------------ index, docs, privacy, init
 def test_index_is_deterministic_and_check_detects_edits(e):
     e.add_verified()
@@ -559,6 +647,7 @@ def test_privacy_scan_counts_without_printing_the_term(e):
 def test_init_replaces_example(e):
     e.add_verified()
     point(e)
+    e.run("questions.py", "add", "--question", "Old question?", "--would-settle", "x")
     e.write("notes/old.md", "# Old\n")
     e.write(".gitignore", "/sources/*\n# example-begin\n!/sources/alpha--one/\n# example-end\n/private/\n")
     code, out = e.run("init.py", "--name", "New topic", "--topic", "About things.", "--theme", "First Theme!")
@@ -567,6 +656,7 @@ def test_init_replaces_example(e):
     assert not e.records() and not os.path.exists(e.path("sources/alpha--one")) and not os.path.exists(e.path("notes/old.md"))
     assert e.read("data/points.jsonl") == "" and e.run("points.py", "check")[0] == 0
     assert e.read("queries/eval.jsonl") == "" and "questions 0" in e.run("eval_search.py")[1]
+    assert e.read("data/questions.jsonl") == "" and e.read("data/conflicts.jsonl") == "" and e.run("questions.py", "check")[0] == 0
     assert "alpha--one" not in e.read(".gitignore") and "/private/" in e.read(".gitignore")
     assert "# Goal: New topic" in e.read("GOAL.md") and os.path.isfile(e.path("index/first-theme.md"))
     assert e.run("check_records.py")[0] == 0 and e.run("facts.py", "check")[0] == 0

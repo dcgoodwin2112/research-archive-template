@@ -6,6 +6,9 @@ Usage: python3 -I tools/points.py add <source-id> --point "One statement." --quo
                                       [--kind finding|number|date|definition|quotation|recommendation|limitation]
                                       [--by NAME]
        python3 -I tools/points.py review <point-id> --status checked|rejected --by NAME [--check "notes/x.md #3"]
+       python3 -I tools/points.py conflict <point-id> <point-id> [...] --about "what the sources disagree on"
+       python3 -I tools/points.py resolve <conflict-id> --resolution "which reading holds, and why"
+                                          [--not-a-conflict]
        python3 -I tools/points.py check
 
 Rules (add refuses, check reports):
@@ -17,6 +20,10 @@ Rules (add refuses, check reports):
   extracted_by: the reader who checks a point is not the one who wrote it.
 - When the copy is not downloaded, or no text could be extracted from it, the quote is reported as not
   checkable and does not fail the check.
+- A conflict (data/conflicts.jsonl) links two or more points that cannot all be right, or that give different
+  figures for the same thing. It is open until resolved with a stated resolution; --not-a-conflict records that
+  the points only looked contradictory (different dates, scopes or definitions). A fact may not rest on a
+  point in an open conflict (tools/facts.py check).
 Because the quote is tested against the saved copy on every check, a copy that is replaced or edited shows up as
 a point whose quote is gone.
 """
@@ -104,6 +111,71 @@ def problems(points, recs):
     return bad, verified, unchecked
 
 
+C_ORDER = ("id", "point_ids", "about", "status", "resolution", "added", "closed")
+C_STATUS = ("open", "resolved", "not-a-conflict")
+
+
+def conflict_problems(conflicts, points):
+    by = {p["id"]: p for p in points}
+    bad, seen = [], set()
+    for c in conflicts:
+        cid = c.get("id", "?")
+        miss = [k for k in ("id", "point_ids", "about", "status", "added") if not c.get(k)]
+        if miss:
+            bad.append(f"{cid}: missing {', '.join(miss)}")
+            continue
+        if not re.fullmatch(r"c\d{3,}", cid) or cid in seen:
+            bad.append(f"{cid}: id must be unique and look like c001")
+        seen.add(cid)
+        if c["status"] not in C_STATUS or any(k not in C_ORDER for k in c):
+            bad.append(f"{cid}: status or key not allowed")
+        ids = c["point_ids"]
+        if len(set(ids)) < 2 or len(set(ids)) != len(ids):
+            bad.append(f"{cid}: a conflict links two or more different points")
+        for i in ids:
+            if i not in by:
+                bad.append(f"{cid}: unknown point {i}")
+            elif by[i]["status"] == "rejected" and c["status"] == "open":
+                bad.append(f"{cid}: point {i} is rejected; resolve the conflict")
+        if c["status"] != "open" and not c.get("resolution"):
+            bad.append(f"{cid}: a closed conflict needs its resolution")
+    return bad
+
+
+def open_conflicts(conflicts=None):
+    """{point id: [conflict ids]} for conflicts still open."""
+    out = {}
+    for c in (L.read_jsonl(L.CONFLICTS) if conflicts is None else conflicts):
+        if c.get("status") == "open":
+            for i in c.get("point_ids", []):
+                out.setdefault(i, []).append(c["id"])
+    return out
+
+
+def cmd_conflict(a):
+    conflicts, points = L.read_jsonl(L.CONFLICTS), L.read_jsonl(L.POINTS)
+    n = max([int(c["id"][1:]) for c in conflicts if re.fullmatch(r"c\d+", c.get("id", ""))] or [0]) + 1
+    c = {"id": f"c{n:03d}", "point_ids": a.ids, "about": a.about.strip(), "status": "open", "added": L.TODAY}
+    if any(set(x["point_ids"]) == set(a.ids) for x in conflicts):
+        sys.exit("these points are already linked by a conflict")
+    bad = conflict_problems([c], points)
+    if bad:
+        sys.exit("not saved: " + "; ".join(bad))
+    with open(L.CONFLICTS, "a", encoding="utf-8") as f:
+        f.write(json.dumps(c, ensure_ascii=False) + "\n")
+    print(json.dumps(c, ensure_ascii=False, indent=1))
+
+
+def cmd_resolve(a):
+    conflicts = L.read_jsonl(L.CONFLICTS)
+    c = next((x for x in conflicts if x["id"] == a.id), None)
+    if not c:
+        sys.exit(f"no conflict {a.id!r}")
+    c.update(status="not-a-conflict" if a.not_a_conflict else "resolved", resolution=a.resolution.strip(), closed=L.TODAY)
+    L.write_jsonl(L.CONFLICTS, [{k: x[k] for k in C_ORDER if k in x} for x in conflicts])
+    print(json.dumps(c, ensure_ascii=False, indent=1))
+
+
 def cmd_add(a):
     recs, points = L.read_jsonl(L.RECORDS), L.read_jsonl(L.POINTS)
     r = next((x for x in recs if x["id"] == a.source_id), None)
@@ -158,18 +230,27 @@ def main():
     s = sub.add_parser("review"); s.add_argument("id")
     s.add_argument("--status", required=True, choices=("checked", "rejected")); s.add_argument("--by", required=True)
     s.add_argument("--check")
+    s = sub.add_parser("conflict"); s.add_argument("ids", nargs="+"); s.add_argument("--about", required=True)
+    s = sub.add_parser("resolve"); s.add_argument("id"); s.add_argument("--resolution", required=True)
+    s.add_argument("--not-a-conflict", action="store_true")
     sub.add_parser("check")
     a = ap.parse_args()
     if a.cmd == "add":
         cmd_add(a)
     elif a.cmd == "review":
         cmd_review(a)
+    elif a.cmd == "conflict":
+        cmd_conflict(a)
+    elif a.cmd == "resolve":
+        cmd_resolve(a)
     else:
-        points = L.read_jsonl(L.POINTS)
+        points, conflicts = L.read_jsonl(L.POINTS), L.read_jsonl(L.CONFLICTS)
         bad, verified, unchecked = problems(points, L.read_jsonl(L.RECORDS))
+        bad += conflict_problems(conflicts, points)
         for b in bad:
             print(b)
-        print(f"POINT PROBLEMS: {len(bad)} (points {len(points)}, quotes found {verified}, not checkable {unchecked})")
+        print(f"POINT PROBLEMS: {len(bad)} (points {len(points)}, quotes found {verified}, not checkable {unchecked}, "
+              f"conflicts {len(conflicts)}, open {sum(c.get('status') == 'open' for c in conflicts)})")
         sys.exit(1 if bad else 0)
 
 

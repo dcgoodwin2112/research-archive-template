@@ -2,7 +2,8 @@
 """Build data/archive.db (SQLite, FTS5) from the archive's text files. The database is disposable: never edit it.
 
 Usage: python3 -I tools/build_db.py [--quiet]
-Reads: archive.json, data/sources.jsonl, data/facts.jsonl, data/points.jsonl, data/captures.jsonl, saved copies under sources/ (as
+Reads: archive.json, data/sources.jsonl, data/facts.jsonl, data/points.jsonl, data/questions.jsonl,
+data/conflicts.jsonl, data/captures.jsonl, saved copies under sources/ (as
 data; a source directory that is not downloaded is described from the manifest and has no text), notes/**/*.md,
 reports/*.md, the root guides, and any CSV named in archive.json "tables".
 Schema and examples: tools/q schema
@@ -34,7 +35,7 @@ CREATE TABLE captures (            -- one row per saved file
   fetched TEXT,                    -- from the record when stated, else the date the file entered the manifest
   text_chars INTEGER);             -- NULL: not a text format or not downloaded; 0: no text extracted
 CREATE TABLE docs (                -- one row per searchable chunk; text is in docs_fts (same rowid)
-  id INTEGER PRIMARY KEY, kind TEXT,   -- record | source-copy | point | fact | note | report | guide
+  id INTEGER PRIMARY KEY, kind TEXT,   -- record | source-copy | point | fact | question | note | report | guide
   source_id TEXT, path TEXT, heading TEXT, origin TEXT, seq INTEGER, chars INTEGER);
 CREATE VIRTUAL TABLE docs_fts USING fts5(title, heading, text,
   context,                         -- for source text: publisher, date and summary, so a chunk carries what it is from
@@ -52,6 +53,14 @@ CREATE TABLE points (              -- from data/points.jsonl: one statement per 
   location TEXT,                   -- section heading or "Page N" where the quote sits; '' when unknown
   extracted_by TEXT, checked_by TEXT, check_ref TEXT, added TEXT);
 CREATE INDEX i_points_source ON points(source_id);
+CREATE TABLE questions (           -- from data/questions.jsonl: what the archive does not know yet
+  id TEXT PRIMARY KEY, question TEXT, status TEXT,   -- open | answered | dropped
+  theme TEXT, why TEXT, would_settle TEXT, answer TEXT, added TEXT, closed TEXT);
+CREATE TABLE question_links (question_id TEXT, kind TEXT, ref_id TEXT);   -- kind: source (a lead) | fact | point
+CREATE TABLE conflicts (           -- from data/conflicts.jsonl: points that cannot all be right
+  id TEXT PRIMARY KEY, about TEXT, status TEXT,       -- open | resolved | not-a-conflict
+  resolution TEXT, added TEXT, closed TEXT);
+CREATE TABLE conflict_points (conflict_id TEXT, point_id TEXT);
 CREATE TABLE do_not_quote (id INTEGER PRIMARY KEY, text TEXT);   -- bullets under "Do not quote" on the facts sheet
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
 CREATE INDEX i_docs_source ON docs(source_id);
@@ -204,6 +213,19 @@ def main():
         if x["status"] != "rejected" and x["source_id"] in title_of:
             add_doc("point", x["source_id"], "data/points.jsonl", x["id"], origin_of[x["source_id"]], 0,
                     title_of[x["source_id"]], f"{x['point']}\n\n{x['quote']}")
+    questions, conflicts = L.read_jsonl(L.QUESTIONS), L.read_jsonl(L.CONFLICTS)
+    for x in questions:
+        db.execute("INSERT INTO questions VALUES (?,?,?,?,?,?,?,?,?)",
+                   (x["id"], x["question"], x["status"], x.get("theme", ""), x.get("why", ""), x.get("would_settle", ""),
+                    x.get("answer", ""), x.get("added"), x.get("closed", "")))
+        for kind, key in (("source", "source_ids"), ("fact", "fact_ids"), ("point", "point_ids")):
+            db.executemany("INSERT INTO question_links VALUES (?,?,?)", [(x["id"], kind, r) for r in x.get(key, [])])
+        add_doc("question", None, "data/questions.jsonl", x["id"], "own", 0, x["status"] + " question",
+                "\n\n".join(t for t in (x["question"], x.get("why"), x.get("would_settle"), x.get("answer")) if t))
+    for x in conflicts:
+        db.execute("INSERT INTO conflicts VALUES (?,?,?,?,?,?)",
+                   (x["id"], x["about"], x["status"], x.get("resolution", ""), x.get("added"), x.get("closed", "")))
+        db.executemany("INSERT INTO conflict_points VALUES (?,?)", [(x["id"], i) for i in x["point_ids"]])
     if os.path.isfile(L.SHEET_TEMPLATE):
         on = False
         with open(L.SHEET_TEMPLATE, encoding="utf-8") as fh:
@@ -235,7 +257,9 @@ def main():
         "saved_files_no_text": len(no_text), "saved_files_text_cut": cut,
         "extract_version": X.VERSION, "pdf_extractor": X.pdf_tool() or ("none: PDF text is not searchable" if pdfs else "none"),
         "docs": one("SELECT count(*) FROM docs"), "facts": len(facts), "points": len(points),
-        "points_checked": sum(x["status"] == "checked" for x in points), "tables": json.dumps(tables),
+        "points_checked": sum(x["status"] == "checked" for x in points),
+        "questions_open": sum(x["status"] == "open" for x in questions),
+        "conflicts_open": sum(x["status"] == "open" for x in conflicts), "tables": json.dumps(tables),
         "no_text_files": json.dumps(no_text),
     }
     db.executemany("INSERT INTO meta VALUES (?,?)", [(k, str(v)) for k, v in meta.items()])

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Write the browsable index from data/sources.jsonl: INDEX.md, index/<theme>.md and data/sources.csv.
+"""Write the browsable index: INDEX.md, index/<theme>.md, index/open.md (open questions and conflicts, from
+data/questions.jsonl and data/conflicts.jsonl) and data/sources.csv.
 
 Usage: python3 -I tools/build_index.py [--check]
 --check writes nothing and exits 1 if a generated file on disk differs. Output depends only on the record files
@@ -50,7 +51,9 @@ def build():
            f"- **Sources:** {len(recs)} ({n_arch} with a saved copy, {len(recs) - n_arch} link only)",
            f"- **Verified:** {sum(r['verification'] == 'verified' for r in recs)}; "
            f"**unreviewed:** {sum(r['verification'] == 'unreviewed' for r in recs)}",
-           "- **Search:** `tools/q search \"words\"`; a number to quote: [reports/facts-sheet.md](reports/facts-sheet.md)\n",
+           f"- **Open:** {sum(q['status'] == 'open' for q in L.read_jsonl(L.QUESTIONS))} questions, "
+           f"{sum(c['status'] == 'open' for c in L.read_jsonl(L.CONFLICTS))} conflicts: [index/open.md](index/open.md)",
+           "- **Search:** `tools/q brief \"question\"`; a number to quote: [reports/facts-sheet.md](reports/facts-sheet.md)\n",
            "## Themes\n", "| Theme | Sources (primary) | Sources (any) |\n|---|---|---|"]
     for t in cfg["themes"]:
         hub.append(f"| [{esc(t['name'])}](index/{t['slug']}.md) | {sum(r['themes'][0] == t['name'] for r in recs)} | "
@@ -58,6 +61,34 @@ def build():
     hub += ["\n## By type\n", count_table("Type", Counter(r["type"] for r in recs)),
             "## By verification\n", count_table("Verification", Counter(r["verification"] for r in recs))]
     out["INDEX.md"] = "\n".join(hub)
+
+    qs, cs = L.read_jsonl(L.QUESTIONS), L.read_jsonl(L.CONFLICTS)
+    pts = {x["id"]: x for x in L.read_jsonl(L.POINTS)}
+    page = [HEAD, "# Open questions and conflicts\n",
+            "What the archive does not know yet, and where its sources disagree. Back to [INDEX.md](../INDEX.md). "
+            "Edit with `tools/questions.py` and `tools/points.py conflict`.\n", "## Open questions\n"]
+    open_q = [q for q in qs if q["status"] == "open"]
+    if open_q:
+        page.append("| Id | Theme | Question | Why it matters | What would settle it | Leads |\n|---|---|---|---|---|---|")
+        page += [f"| {q['id']} | {esc(q.get('theme', ''))} | {esc(q['question'])} | {esc(q.get('why', ''))} | "
+                 f"{esc(q.get('would_settle', ''))} | {', '.join('`' + s + '`' for s in q.get('source_ids', []))} |" for q in open_q]
+    else:
+        page.append("None recorded.")
+    page.append("\n## Open conflicts\n")
+    open_c = [c for c in cs if c["status"] == "open"]
+    for c in open_c:
+        page.append(f"### {c['id']}: {esc(c['about'])}\n")
+        page += [f"- `{i}` (`{pts[i]['source_id']}`): {pts[i]['point']} \"{pts[i]['quote']}\"" for i in c["point_ids"] if i in pts]
+        page.append("")
+    if not open_c:
+        page.append("None recorded.")
+    closed = [q for q in qs if q["status"] != "open"] + [c for c in cs if c["status"] != "open"]
+    if closed:
+        page.append("\n## Closed\n")
+        page.append("| Id | Was | Outcome | Closed |\n|---|---|---|---|")
+        page += [f"| {x['id']} | {esc(x.get('question') or x.get('about'))} | {x['status']}: "
+                 f"{esc(x.get('answer') or x.get('resolution', ''))} | {x.get('closed', '')} |" for x in closed]
+    out["index/open.md"] = "\n".join(page) + "\n"
 
     buf = io.StringIO()
     w = csv.writer(buf, lineterminator="\n")
@@ -67,7 +98,7 @@ def build():
                    archived=int(archived[r["id"]]))
         w.writerow([row.get(c, "") or "" if c != "archived" else row[c] for c in CSV_COLS])
     out["data/sources.csv"] = buf.getvalue()
-    return out, {t["slug"] + ".md" for t in cfg["themes"]}
+    return out, {t["slug"] + ".md" for t in cfg["themes"]} | {"open.md"}
 
 
 def main():
@@ -88,7 +119,7 @@ def main():
     for p, text in out.items():
         with open(L.P(p), "w", encoding="utf-8") as f:
             f.write(text)
-    print(f"index written: {len(out) - 2} theme pages, INDEX.md, data/sources.csv")
+    print(f"index written: {len(out) - 3} theme pages, index/open.md, INDEX.md, data/sources.csv")
 
 
 if __name__ == "__main__":
