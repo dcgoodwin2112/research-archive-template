@@ -2,7 +2,7 @@
 # Run every check and print one summary line; exit 0 only if all pass. Commit only when it prints "check.sh: OK".
 # Checks: records valid (check_records.py); saved files match data/captures.jsonl (captures.py verify); index and
 # facts sheet rebuilt; key points quote their saved copy word for word (points.py check); facts follow the evidence rules (facts.py check); Markdown links and tables (check_docs.py);
-# regression tests (test.sh). Personal details in tracked files are counted, not failed (privacy_scan.py).
+# regression tests (test.sh). Search is measured against queries/eval.jsonl (eval_search.py). Personal details in tracked files are counted, not failed (privacy_scan.py).
 set -u
 cd "$(dirname "$0")/.." || exit 1
 status=OK
@@ -19,6 +19,7 @@ facts=$(python3 -I tools/facts.py check 2>&1) || { status=FAIL; printf '%s\n' "$
 docs=$(python3 -I tools/check_docs.py 2>&1) || { status=FAIL; printf '%s\n' "$docs"; }
 tests=$(tools/test.sh 2>&1) || { status=FAIL; printf '%s\n' "$tests"; }
 priv=$(python3 -I tools/privacy_scan.py 2>&1)
+evalr=$(python3 -I tools/eval_search.py --quiet 2>/dev/null | sed -n 's/^SEARCH EVAL: //p')   # a measurement, never a failure
 
-echo "check.sh: $status | record problems $(num "$recs" 'RECORD PROBLEMS') | captures $(printf '%s\n' "$caps" | sed -n 's/^CAPTURES: //p') | point problems $(num "$points" 'POINT PROBLEMS') | fact problems $(num "$facts" 'FACT PROBLEMS') | doc problems $(num "$docs" 'DOC PROBLEMS') | tests $(printf '%s\n' "$tests" | sed -n 's/^TESTS: //p') | personal hits $(num "$priv" 'PERSONAL HITS')"
+echo "check.sh: $status | record problems $(num "$recs" 'RECORD PROBLEMS') | captures $(printf '%s\n' "$caps" | sed -n 's/^CAPTURES: //p') | point problems $(num "$points" 'POINT PROBLEMS') | fact problems $(num "$facts" 'FACT PROBLEMS') | doc problems $(num "$docs" 'DOC PROBLEMS') | tests $(printf '%s\n' "$tests" | sed -n 's/^TESTS: //p') | personal hits $(num "$priv" 'PERSONAL HITS') | search eval ${evalr:-none}"
 [ "$status" = OK ]

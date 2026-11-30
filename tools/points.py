@@ -28,24 +28,34 @@ import extract_text as X
 
 KINDS = ("finding", "number", "date", "definition", "quotation", "recommendation", "limitation")
 STATUS = ("extracted", "checked", "rejected")
-ORDER = ("id", "source_id", "point", "quote", "kind", "status", "path", "extracted_by", "checked_by", "check", "added")
+ORDER = ("id", "source_id", "point", "quote", "kind", "status", "path", "where", "extracted_by", "checked_by",
+         "check", "added")
 _MAP = str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"', "–": "-", "—": "-",
                       "‑": "-", " ": " "})
 
 
 def norm(s):
+    s = X.PAGE.sub("\n", s)                              # "# Page N" lines are added by extraction, not by the source
+    s = re.sub(r"(^|\n)#{1,6} ", r"\1", s)                # so are the hashes in front of a heading
     return re.sub(r"\s+", " ", unicodedata.normalize("NFKC", s).translate(_MAP)).strip()
 
 
-def source_texts(rec, saved):
-    """{relative path: normalised text} for the source's saved text-format files that are on disk and yield text."""
+def where(quote, raw):
+    """The section (heading path or "Page N") whose text holds the quote; "" when it spans sections."""
+    q = norm(quote)
+    return next((h for h, body in X.md_sections(raw) if h and q in norm(body)), "")
+
+
+def source_texts(rec, saved, raw=False):
+    """{relative path: text} for the source's saved text-format files that are on disk and yield text; normalised
+    for quote matching unless raw."""
     todo = []
     for i in rec.get("local", []):
         for rel in saved.files(i["path"]):
             if X.kind(rel) and os.path.isfile(L.P(rel)):
                 todo.append((rel, L.sha256(L.P(rel))))   # the file as it is now, not as the manifest recorded it
     texts = X.extract_all([(L.P(rel), sha) for rel, sha in todo])
-    return {rel: norm(texts[sha]) for rel, sha in todo if texts.get(sha, "").strip()}
+    return {rel: texts[sha] if raw else norm(texts[sha]) for rel, sha in todo if texts.get(sha, "").strip()}
 
 
 def locate(quote, texts):
@@ -103,7 +113,8 @@ def cmd_add(a):
         sys.exit(f"{a.source_id} is link only; a point needs a saved copy (tools/review.py --attach)")
     if not 12 <= len(norm(a.quote)) <= 600:
         sys.exit("quote must be 12 to 600 characters")
-    texts = source_texts(r, L.Saved())
+    raws = source_texts(r, L.Saved(), raw=True)
+    texts = {rel: norm(t) for rel, t in raws.items()}
     if not texts:
         sys.exit(f"no extracted text for {a.source_id}: not downloaded, or not a text format")
     path = locate(a.quote, texts)
@@ -115,7 +126,10 @@ def cmd_add(a):
         sys.exit("this point is already recorded")
     n = max([int(p["id"][1:]) for p in points if re.fullmatch(r"p\d+", p.get("id", ""))] or [0]) + 1
     p = {"id": f"p{n:03d}", "source_id": a.source_id, "point": a.point.strip(), "quote": a.quote.strip(),
-         "kind": a.kind, "status": "extracted", "path": path, "extracted_by": a.by, "added": L.TODAY}
+         "kind": a.kind, "status": "extracted", "path": path, "where": where(a.quote, raws[path]),
+         "extracted_by": a.by, "added": L.TODAY}
+    if not p["where"]:
+        del p["where"]
     with open(L.POINTS, "a", encoding="utf-8") as f:
         f.write(json.dumps(p, ensure_ascii=False) + "\n")
     print(json.dumps(p, ensure_ascii=False, indent=1))

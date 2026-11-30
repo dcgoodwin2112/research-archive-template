@@ -69,7 +69,7 @@ The layer between a source's full text and the facts sheet. A summary says what 
 | `kind` | `finding`, `number`, `date`, `definition`, `quotation`, `recommendation`, `limitation` |
 | `status` | `extracted`, `checked` or `rejected` |
 | `extracted_by`, `checked_by` | Who wrote it and who checked it; they must differ |
-| `check`, `path`, `added` | Verification-log row; the file the quote was found in; date |
+| `check`, `path`, `where`, `added` | Verification-log row; the file the quote was found in; its section heading or `Page N`; date |
 
 What the quote check does and does not show: the words are in the copy, so the point cannot cite a source that never said them, and a copy that later changes is flagged. It does not show the point reads the words correctly; that is what `checked` means.
 
@@ -100,6 +100,14 @@ One table; the first column is the row number that `check` cites.
 ```
 
 Results: `confirmed`, `corrected` (say how), `not supported`.
+
+## Text extraction and search
+
+- **HTML:** scripts, navigation, sidebars, buttons, and headers and footers outside the main content are dropped. When a page has a `<main>` or `<article>` with real content, only that is kept. Headings become section headings. A page that comes out nearly empty keeps everything.
+- **PDF:** each page is a section named `Page N`.
+- **Index:** text is split by section, and every chunk is indexed with its source's title, publisher, date and summary, so a search can match what a passage is from as well as what it says.
+- **Measure before changing.** `queries/eval.jsonl` holds questions with the ids that should come back (`{"q": "...", "expect": ["source-id"], "kind": "source-copy"}`; an empty `expect` means nothing should match). `python3 -I tools/eval_search.py` prints the misses and a score; `tools/check.sh` shows the score. Raise `VERSION` in `tools/extract_text.py` when extraction changes, so cached text is rebuilt.
+- A quote in `data/points.jsonl` is tested against the extracted text, so a change to extraction can orphan a point; `tools/check.sh` reports it.
 
 ## Own measurements
 

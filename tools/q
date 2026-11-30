@@ -34,7 +34,7 @@ SELECT s.id, s.date, s.title FROM sources s JOIN source_themes t ON t.source_id 
 SELECT primary_theme, verification, count(*) FROM sources GROUP BY 1, 2 ORDER BY 1, 3 DESC;
 -- Full-text search with a snippet (bm25: lower is better)
 SELECT d.source_id, d.path, snippet(docs_fts, 2, '[', ']', ' … ', 20) FROM docs_fts JOIN docs d ON d.id = docs_fts.rowid
- WHERE docs_fts MATCH '"plain language" AND agency' ORDER BY bm25(docs_fts, 5.0, 2.0, 1.0) LIMIT 10;
+ WHERE docs_fts MATCH '"plain language" AND agency' ORDER BY bm25(docs_fts, 5.0, 2.0, 1.0, 0.5) LIMIT 10;
 -- Facts with the sources behind them
 SELECT f.id, f.fact, group_concat(x.source_id, ', ') FROM facts f JOIN fact_sources x ON x.fact_id = f.id GROUP BY f.id;
 """
@@ -84,14 +84,19 @@ def out(obj, md=False):
     print(json.dumps(obj, ensure_ascii=False, indent=None if rows and len(rows) > 5 else 1))
 
 
+STOP = set("a an and are as at be been by can did do does for from had has have how in is it its of on or that the "
+           "their there these this to was were what when where which who whom why will with would must should".split())
+
+
 def fts_query(words, any_word=False, phrase=False, title=False, exclude=None):
     quote = lambda t: '"' + t.replace('"', "") + '"'
     if phrase:
         q = quote(words)
     elif re.search(r'["*()]|\b(AND|OR|NOT|NEAR)\b', words):
         q = words                          # the caller wrote FTS5 syntax
-    else:
-        q = (" OR " if any_word else " ").join(quote(t) for t in words.split())
+    else:                                  # a question typed in plain words: its function words carry no meaning
+        terms = [t for t in words.split() if t.lower().strip("?.,;:!") not in STOP] or words.split()
+        q = (" OR " if any_word else " ").join(quote(t) for t in terms)
     if title:
         q = "{title heading} : (" + q + ")"
     if exclude:
@@ -113,7 +118,7 @@ def search(db, a):
     if a.flag:
         where.append("EXISTS (SELECT 1 FROM source_flags x WHERE x.source_id = s.id AND x.flag = ?)"); args.append(a.flag)
     sql = ("SELECT d.kind, d.source_id, s.title, s.date, s.sort_date, s.type, s.verification, d.origin, d.path, d.heading, s.url, "
-           "snippet(docs_fts, 2, '[', ']', ' … ', 28) AS snippet, bm25(docs_fts, 5.0, 2.0, 1.0) AS score "
+           "snippet(docs_fts, 2, '[', ']', ' … ', 28) AS snippet, bm25(docs_fts, 5.0, 2.0, 1.0, 0.5) AS score "
            "FROM docs_fts JOIN docs d ON d.id = docs_fts.rowid LEFT JOIN sources s ON s.id = d.source_id "
            "WHERE docs_fts MATCH ?" + "".join(" AND " + w for w in where) + " ORDER BY score LIMIT ?")
     pool = a.limit * (40 if a.sort == "date" else 8)
@@ -128,8 +133,8 @@ def search(db, a):
     if a.sort == "date":                   # newest first among the best matches; undated last
         rows = sorted(rows, key=lambda r: r["sort_date"] or "", reverse=True)
     hits, seen = [], {}
-    for r in rows:                         # best chunk per source (or per file for notes and reports)
-        key = r["source_id"] or r["path"]
+    for r in rows:                         # best chunk per source, per fact or point, or per notes file
+        key = r["heading"] if r["kind"] in ("fact", "point") else (r["source_id"] or r["path"])
         if key in seen:
             seen[key]["more_chunks"] += 1
             continue
@@ -169,19 +174,28 @@ def text(db, a):
     """Print the extracted text of a source's saved copies; with --grep, only paragraphs holding every word."""
     if not db.execute("SELECT 1 FROM sources WHERE id = ?", (a.id,)).fetchone():
         sys.exit(f"no source {a.id!r}")
-    rows = db.execute("SELECT d.path, d.origin, f.text FROM docs d JOIN docs_fts f ON f.rowid = d.id "
+    rows = db.execute("SELECT d.path, d.origin, d.heading, f.text FROM docs d JOIN docs_fts f ON f.rowid = d.id "
                       "WHERE d.source_id = ? AND d.kind = 'source-copy' ORDER BY d.path, d.seq", (a.id,)).fetchall()
     if not rows:
         sys.exit(f"no extracted text for {a.id!r}: link only, not downloaded, or not a text format")
-    files = {}
-    for r in rows:
-        files.setdefault(r["path"], []).append(r["text"])
+    files, last = {}, None
+    for r in rows:                          # a section's heading is printed once, above its first chunk
+        mark = [f"### {r['heading']}"] if r["heading"] and (r["path"], r["heading"]) != last else []
+        last = (r["path"], r["heading"])
+        files.setdefault(r["path"], []).extend(mark + [r["text"]])
     words = (a.grep or "").lower().split()
     parts = []
     for path, chunks in files.items():
         body = "\n\n".join(chunks)
         if words:
-            body = "\n\n".join(p for p in body.split("\n\n") if all(w in p.lower() for w in words))
+            keep, head = [], None           # matching paragraphs, each under its section heading
+            for para in body.split("\n\n"):
+                if para.startswith("### "):
+                    head = para
+                elif all(w in para.lower() for w in words):
+                    keep += ([head] if head else []) + [para]
+                    head = None
+            body = "\n\n".join(keep)
         if body:
             parts.append(f"## {path}\n\n{body}")
     full = "\n\n".join(parts)
@@ -209,7 +223,7 @@ def ranked(db, kind, words, theme, limit=60):
     """Ids of facts or points (docs.heading) or sources (docs.source_id) matching the words, best first."""
     col = "d.source_id" if kind == "record" else "d.heading"
     sql = (f"SELECT {col} FROM docs_fts JOIN docs d ON d.id = docs_fts.rowid WHERE docs_fts MATCH ? AND d.kind = ? "
-           "ORDER BY bm25(docs_fts, 5.0, 2.0, 1.0) LIMIT ?")
+           "ORDER BY bm25(docs_fts, 5.0, 2.0, 1.0, 0.5) LIMIT ?")
     for any_word in (False, True):
         try:
             ids = [r[0] for r in db.execute(sql, (fts_query(words, any_word), kind, limit))]
@@ -253,7 +267,8 @@ def brief(db, a):
 
     def point_line(p):
         r = all_points[p]
-        return f"- {p} {'checked' if r['status'] == 'checked' else 'UNCHECKED'} [{r['source_id']}]: {r['point']} \"{r['quote']}\""
+        at = f", {r['location'][-40:]}" if r["location"] else ""
+        return f"- {p} {'checked' if r['status'] == 'checked' else 'UNCHECKED'} [{r['source_id']}{at}]: {r['point']} \"{r['quote']}\""
 
     def source_line(s):
         r = src[s]
@@ -323,7 +338,7 @@ def schema(db):
         print(f"sources.{col}: " + "; ".join(f"{r[0]} ({r[1]})" for r in db.execute(f"SELECT {col}, count(*) FROM sources GROUP BY 1 ORDER BY 2 DESC")))
     for t, c in (("source_flags", "flag"), ("docs", "kind")):
         print(f"{t}.{c}: " + "; ".join(f"{r[0]} ({r[1]})" for r in db.execute(f"SELECT {c}, count(*) FROM {t} GROUP BY 1 ORDER BY 2 DESC")))
-    print("\ndocs_fts columns: title, heading, text (rowid = docs.id). " + NOTE)
+    print("\ndocs_fts columns: title, heading, text, context (rowid = docs.id). " + NOTE)
     print("\n# Examples\n\n" + EXAMPLES)
 
 

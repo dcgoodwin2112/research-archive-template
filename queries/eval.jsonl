@@ -1,0 +1,14 @@
+{"q": "designate senior officials to oversee implementation", "expect": ["plain-writing-act", "omb-m-11-15"], "kind": "source-copy"}
+{"q": "eighteen months annual compliance report", "expect": ["omb-m-11-15"], "kind": "source-copy"}
+{"q": "official interagency working group", "expect": ["omb-m-11-15"], "kind": "source-copy"}
+{"q": "test that content is understandable", "expect": ["digital-gov-plain-language"], "kind": "source-copy"}
+{"q": "budgetary effects PAYGO", "expect": ["plain-writing-act"], "kind": "source-copy"}
+{"q": "rescinds preliminary guidance", "expect": ["omb-m-11-15"], "kind": "source-copy"}
+{"q": "General Services Administration guides adapted from the older site", "expect": ["digital-gov-plain-language"], "kind": "source-copy"}
+{"q": "Office of Management and Budget memorandum avoid jargon", "expect": ["omb-m-11-15"], "kind": "source-copy"}
+{"q": "Congress enacted text judicial review", "expect": ["plain-writing-act"], "kind": "source-copy"}
+{"q": "GPO public law covered document definition", "expect": ["plain-writing-act"], "kind": "source-copy"}
+{"q": "FOIA", "expect": [], "kind": "source-copy"}
+{"q": "blogs", "expect": [], "kind": "source-copy"}
+{"q": "when must new documents be in plain writing", "expect": ["f004", "p006"]}
+{"q": "does the law cover regulations", "expect": ["f003", "p003"]}

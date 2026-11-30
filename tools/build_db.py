@@ -36,7 +36,9 @@ CREATE TABLE captures (            -- one row per saved file
 CREATE TABLE docs (                -- one row per searchable chunk; text is in docs_fts (same rowid)
   id INTEGER PRIMARY KEY, kind TEXT,   -- record | source-copy | point | fact | note | report | guide
   source_id TEXT, path TEXT, heading TEXT, origin TEXT, seq INTEGER, chars INTEGER);
-CREATE VIRTUAL TABLE docs_fts USING fts5(title, heading, text, tokenize='porter unicode61');
+CREATE VIRTUAL TABLE docs_fts USING fts5(title, heading, text,
+  context,                         -- for source text: publisher, date and summary, so a chunk carries what it is from
+  tokenize='porter unicode61');
 CREATE TABLE facts (               -- from data/facts.jsonl
   id TEXT PRIMARY KEY, section TEXT, fact TEXT, as_of TEXT, caveat TEXT, check_ref TEXT,
   fast_changing INTEGER,
@@ -46,7 +48,9 @@ CREATE TABLE fact_points (fact_id TEXT, point_id TEXT);
 CREATE TABLE points (              -- from data/points.jsonl: one statement per row, anchored to a quotation
   id TEXT PRIMARY KEY, source_id TEXT, point TEXT, quote TEXT, kind TEXT,
   status TEXT,                     -- extracted (not yet checked) | checked | rejected
-  path TEXT, extracted_by TEXT, checked_by TEXT, check_ref TEXT, added TEXT);
+  path TEXT,
+  location TEXT,                   -- section heading or "Page N" where the quote sits; '' when unknown
+  extracted_by TEXT, checked_by TEXT, check_ref TEXT, added TEXT);
 CREATE INDEX i_points_source ON points(source_id);
 CREATE TABLE do_not_quote (id INTEGER PRIMARY KEY, text TEXT);   -- bullets under "Do not quote" on the facts sheet
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
@@ -54,23 +58,6 @@ CREATE INDEX i_docs_source ON docs(source_id);
 CREATE INDEX i_cap_source ON captures(source_id);
 CREATE INDEX i_st ON source_themes(theme);
 """
-
-
-def md_sections(text):
-    """Yield (heading path, body) for a Markdown file split at headings."""
-    path, buf = [], []
-    for line in text.split("\n"):
-        m = re.match(r"^(#{1,6})\s+(.*)", line)
-        if m:
-            if "".join(buf).strip():
-                yield " > ".join(p for p in path if p), "\n".join(buf).strip()
-            buf = []
-            level = len(m.group(1))
-            path = path[:level - 1] + [""] * (level - 1 - len(path)) + [m.group(2).strip()]
-        else:
-            buf.append(line)
-    if "".join(buf).strip():
-        yield " > ".join(p for p in path if p), "\n".join(buf).strip()
 
 
 def load_csv(db, table, path, extra):
@@ -113,20 +100,21 @@ def main():
     db.executescript(SCHEMA)
     doc_id = [0]
 
-    def add_doc(kind, source_id, path, heading, origin, seq, title, text):
+    def add_doc(kind, source_id, path, heading, origin, seq, title, text, context=""):
         doc_id[0] += 1
         db.execute("INSERT INTO docs VALUES (?,?,?,?,?,?,?,?)",
                    (doc_id[0], kind, source_id, path, heading, origin, seq, len(text)))
-        db.execute("INSERT INTO docs_fts(rowid, title, heading, text) VALUES (?,?,?,?)",
-                   (doc_id[0], title or "", heading or "", text))
+        db.execute("INSERT INTO docs_fts(rowid, title, heading, text, context) VALUES (?,?,?,?,?)",
+                   (doc_id[0], title or "", heading or "", text, context))
 
     # ---------------------------------------------------------------- sources
     recs = L.read_jsonl(L.RECORDS)
-    files, origin_of, title_of = {}, {}, {}   # files: relative path -> [(source id, stated capture or None)]
+    files, origin_of, title_of, context_of = {}, {}, {}, {}   # files: path -> [(source id, stated capture or None)]
     for r in recs:
         sid = r["id"]
         org = origin_of[sid] = L.origin(r, cfg)
         title_of[sid] = r["title"]
+        context_of[sid] = f"{r['publisher']}. {r['date']}. {r['summary']}"
         local = [i["path"] for i in r.get("local", [])]
         present = [p for p in local if saved.exists(p)]
         db.execute("INSERT INTO sources VALUES (" + ",".join("?" * 20) + ")", (
@@ -175,8 +163,11 @@ def main():
         if not text.strip():
             no_text.append(rel)
             continue
-        for n, ch in enumerate(X.chunks(text)):
-            add_doc("source-copy", sid, rel, "", origin_of[sid], n, title_of[sid], ch)
+        n = 0
+        for heading, body in X.md_sections(text):
+            for ch in X.chunks(body):
+                add_doc("source-copy", sid, rel, heading, origin_of[sid], n, title_of[sid], ch, context_of[sid])
+                n += 1
 
     # ---------------------------------------------------------------- notes, reports, guides
     md = []
@@ -190,7 +181,7 @@ def main():
             text = f.read()
         title = (re.search(r"^#\s+(.*)", text, re.M) or [None, os.path.basename(rel)])[1]
         n = 0
-        for heading, body in md_sections(text):
+        for heading, body in X.md_sections(text):
             for ch in X.chunks(body):
                 add_doc(kind, None, rel, heading, "own", n, title, ch)
                 n += 1
@@ -207,9 +198,9 @@ def main():
                 f"{f['fact']}\n\n{f.get('caveat', '')}")
     points = L.read_jsonl(L.POINTS)
     for x in points:
-        db.execute("INSERT INTO points VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+        db.execute("INSERT INTO points VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
                    (x["id"], x["source_id"], x["point"], x["quote"], x.get("kind", "finding"), x["status"],
-                    x.get("path"), x.get("extracted_by"), x.get("checked_by"), x.get("check"), x.get("added")))
+                    x.get("path"), x.get("where", ""), x.get("extracted_by"), x.get("checked_by"), x.get("check"), x.get("added")))
         if x["status"] != "rejected" and x["source_id"] in title_of:
             add_doc("point", x["source_id"], "data/points.jsonl", x["id"], origin_of[x["source_id"]], 0,
                     title_of[x["source_id"]], f"{x['point']}\n\n{x['quote']}")
@@ -242,7 +233,7 @@ def main():
         "sources": len(recs), "sources_archived": one("SELECT coalesce(sum(archived), 0) FROM sources"),
         "saved_files": len(files), "saved_files_not_downloaded": sum(1 for _, full, _ in hashed if not full),
         "saved_files_no_text": len(no_text), "saved_files_text_cut": cut,
-        "pdf_extractor": X.pdf_tool() or ("none: PDF text is not searchable" if pdfs else "none"),
+        "extract_version": X.VERSION, "pdf_extractor": X.pdf_tool() or ("none: PDF text is not searchable" if pdfs else "none"),
         "docs": one("SELECT count(*) FROM docs"), "facts": len(facts), "points": len(points),
         "points_checked": sum(x["status"] == "checked" for x in points), "tables": json.dumps(tables),
         "no_text_files": json.dumps(no_text),

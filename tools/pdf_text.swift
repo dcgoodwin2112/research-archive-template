@@ -13,7 +13,7 @@ for line in list.split(separator: "\n") {
         for i in 0..<doc.pageCount {
             pages.append(doc.page(at: i)?.string ?? "")
         }
-        text = pages.joined(separator: "\n\n")
+        text = pages.joined(separator: "\u{0C}")   // form feed between pages, as pdftotext writes
     }
     try text.write(toFile: parts[1], atomically: true, encoding: .utf8)
 }

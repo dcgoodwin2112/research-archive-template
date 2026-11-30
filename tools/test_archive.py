@@ -8,6 +8,8 @@ Prints one line per failure and "TESTS: passed/total". Add a test_* function whe
 import functools, http.server, json, os, shutil, subprocess, sys, tempfile, threading
 
 TOOLS = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, TOOLS)
+import extract_text as X        # pure functions only (html_text, pages_text, md_sections); no archive paths used
 PAGE = ("<html><head><title>Test page  one</title><script>var hidden = 'scriptword';</script></head><body>"
         "<h1>Heading</h1><p>The marmalade threshold is 42 percent.</p>" + "<p>filler text</p>" * 200 + "</body></html>")
 CONFIG = {"name": "Trial", "topic": "Trial archive.", "example": True,
@@ -353,6 +355,81 @@ def test_fact_needs_a_source_that_is_not_a_weak_type(e):
     assert e.run("facts.py", "check")[0] == 0
 
 
+# ------------------------------------------------------------------ text extraction and retrieval
+SITE = ("<html><head><title>Marmalade rules</title></head><body><header><a>Agency home</a></header>"
+        "<nav><a>Menu</a><a>Careers</a></nav><main><h1>Marmalade rules</h1><p>Intro paragraph. " + "Filler words. " * 160
+        + "</p><h2>Thresholds</h2><p>The threshold is 42 percent.</p><article><header><p>Byline kept</p></header>"
+        "<h3>Citrus share</h3><p>Citrus must be half.</p></article><aside>Related links</aside>"
+        "<div role='navigation'><div>Breadcrumb</div><div>Trail</div></div><p>After the breadcrumb.</p></main>"
+        "<footer>Privacy policy</footer></body></html>")
+
+
+def test_html_text_keeps_main_content_and_marks_headings(e):
+    t = X.html_text(SITE.encode())
+    for gone in ("Agency home", "Menu", "Careers", "Privacy policy", "Related links", "Breadcrumb", "Trail"):
+        assert gone not in t, (gone, t)
+    for kept in ("Byline kept", "After the breadcrumb.", "Intro paragraph."):
+        assert kept in t, (kept, t)
+    assert t.startswith("Marmalade rules\n\n# Marmalade rules") and "\n## Thresholds\n" in t, t[:200]
+    secs = dict(X.md_sections(t))
+    assert secs["Marmalade rules > Thresholds"].startswith("The threshold is 42 percent.") and "Marmalade rules > Thresholds > Citrus share" in secs
+
+
+def test_html_text_falls_back_when_page_is_all_furniture(e):
+    odd = "<html><body><nav><p>Everything on this page sits inside a nav element by mistake.</p></nav></body></html>"
+    assert "inside a nav element" in X.html_text(odd.encode())
+    plain = "<html><body><header>Site name</header><p>" + "Body text here. " * 30 + "</p><footer>Legal</footer></body></html>"
+    t = X.html_text(plain.encode())                          # no <main>: furniture still dropped
+    assert "Body text here." in t and "Site name" not in t and "Legal" not in t
+
+
+def test_pdf_pages_become_sections(e):
+    t = X.pages_text("First page text.\x0cSecond page\ntext.\x0c")
+    assert t == "# Page 1\n\nFirst page text.\n\n# Page 2\n\nSecond page\ntext.", repr(t)
+    assert [h for h, _ in X.md_sections(t)] == ["Page 1", "Page 2"]
+
+
+def test_source_chunks_carry_section_heading_and_context(e):
+    e.page("site.html", SITE)
+    e.add("site.html", "site")
+    e.run("review.py", "site", "--verification", "verified", "--publisher", "Preserves Board", "--summary", "Sets quince-free limits.")
+    hit = first_json(e.run("q", "search", "citrus half", "--kind", "source-copy")[1])["hits"][0]
+    assert hit["heading"] == "Marmalade rules > Thresholds > Citrus share", hit
+    # publisher and summary words are not in the page text; the chunk is still found through its context
+    assert first_json(e.run("q", "search", "Preserves Board threshold percent", "--kind", "source-copy")[1])["hits"], "context"
+    assert first_json(e.run("q", "search", "Careers", "--kind", "source-copy")[1])["hits"] == []
+    out = e.run("q", "text", "site", "--grep", "42 percent")[1]
+    assert "### Marmalade rules > Thresholds" in out and "Citrus must be half" not in out, out
+
+
+def test_search_ignores_question_words_and_lists_each_fact(e):
+    e.add_verified()
+    e.write("notes/verification.md", LOG)
+    facts = [dict(FACT), dict(FACT, id="f002", fact="The threshold was set for marmalade in 2026.")]
+    e.write("data/facts.jsonl", "".join(json.dumps(f) + "\n" for f in facts))
+    res = first_json(e.run("q", "search", "what is the threshold?", "--kind", "fact")[1])
+    assert res["match"] == "all-words" and {h["heading"] for h in res["hits"]} == {"f001", "f002"}, res
+
+
+def test_point_records_where_the_quote_sits(e):
+    e.page("site.html", SITE)
+    e.add("site.html", "site")
+    p = first_json(e.run("points.py", "add", "site", "--point", "Threshold.", "--quote", "The threshold is 42 percent.")[1])
+    assert p["where"] == "Marmalade rules > Thresholds", p
+    code, out = e.run("points.py", "add", "site", "--point", "Spans a heading.", "--quote", "Thresholds The threshold is 42")
+    assert code == 0 and "where" not in first_json(out), out
+    assert "Marmalade rules > Thresholds]" in e.run("q", "brief", "threshold percent")[1]
+
+
+def test_eval_search_reports_hits_and_misses(e):
+    e.add_verified()
+    qs = [{"q": "marmalade threshold", "expect": ["one"]}, {"q": "what is the marmalade threshold", "expect": ["nope"]},
+          {"q": "scriptword", "expect": []}]
+    e.write("queries/eval.jsonl", "".join(json.dumps(q) + "\n" for q in qs))
+    code, out = e.run("eval_search.py", "--k", "3")
+    assert code == 0 and "SEARCH EVAL: top1 2/3 | top3 2/3 | questions 3" in out and "MISS: 'what is the marmalade threshold'" in out, out
+
+
 # ------------------------------------------------------------------ key points and briefs
 def point(e, quote="The marmalade threshold is 42 percent.", text="The threshold is 42 percent.", by="reader-a", sid="one"):
     return e.run("points.py", "add", sid, "--point", text, "--quote", quote, "--by", by, "--kind", "number")
@@ -489,6 +566,7 @@ def test_init_replaces_example(e):
     assert code == 0 and cfg["themes"] == [{"name": "First Theme!", "slug": "first-theme"}] and "example" not in cfg, out
     assert not e.records() and not os.path.exists(e.path("sources/alpha--one")) and not os.path.exists(e.path("notes/old.md"))
     assert e.read("data/points.jsonl") == "" and e.run("points.py", "check")[0] == 0
+    assert e.read("queries/eval.jsonl") == "" and "questions 0" in e.run("eval_search.py")[1]
     assert "alpha--one" not in e.read(".gitignore") and "/private/" in e.read(".gitignore")
     assert "# Goal: New topic" in e.read("GOAL.md") and os.path.isfile(e.path("index/first-theme.md"))
     assert e.run("check_records.py")[0] == 0 and e.run("facts.py", "check")[0] == 0

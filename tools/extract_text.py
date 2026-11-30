@@ -1,8 +1,13 @@
 """Plain text from saved copies, cached by file hash in data/cache/text/. Imported by tools/build_db.py.
 
-HTML: standard-library parser, script/style/noscript/template/svg/iframe dropped. Text and Markdown: as is.
-PDF: `pdftotext` (Poppler) when installed, else tools/pdf_text.swift (macOS PDFKit); with neither, PDFs get no
-text and are listed by `tools/q stats`. Files are parsed as data only; nothing in them is run.
+HTML: standard-library parser. Scripts and styles are dropped; so is page furniture (nav, aside, buttons, header and
+footer outside the main content, and ARIA navigation/banner/contentinfo/search regions). When the page
+has a <main> or <article> with real content, only that is kept. Headings become Markdown heading lines, so text
+can be split and cited by section. If the result is nearly empty the furniture is kept after all.
+PDF: `pdftotext` (Poppler) when installed, else tools/pdf_text.swift (macOS PDFKit); each page starts with a
+"# Page N" line. With neither tool, PDFs get no text and are listed by `tools/q stats`.
+Text and Markdown: as is. Files are parsed as data only; nothing in them is run.
+Raise VERSION when extraction changes: cached text from an older version is ignored.
 """
 import os, re, shutil, subprocess, sys, tempfile
 from html.parser import HTMLParser
@@ -10,38 +15,89 @@ from html.parser import HTMLParser
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lib as L
 
+VERSION = 2
 CACHE = L.P("data", "cache", "text")
 TEXT_EXT = {".html": "html", ".htm": "html", ".pdf": "pdf", ".txt": "text", ".md": "text"}
 MAX_CHARS = 1_500_000   # per file; longer text is cut and counted in meta
-_SKIP = {"script", "style", "noscript", "template", "svg", "iframe"}
-_BLOCK = {"p", "div", "br", "li", "tr", "h1", "h2", "h3", "h4", "h5", "h6", "section", "article", "table", "ul", "ol",
-          "blockquote", "pre", "header", "footer", "nav", "main", "aside", "dt", "dd", "title", "td", "th"}
+_HARD = {"script", "style", "noscript", "template", "svg", "iframe"}          # never text
+_CHROME = {"nav", "aside", "button", "select"}                               # page furniture anywhere
+_OUTER = {"header", "footer"}                                                # furniture unless inside the main content
+_ROLES = {"navigation", "banner", "contentinfo", "search", "complementary"}
+_MAIN = {"main", "article"}
+_BLOCK = {"p", "div", "br", "li", "tr", "section", "article", "table", "ul", "ol", "blockquote", "pre", "header",
+          "footer", "nav", "main", "aside", "dt", "dd", "td", "th"}
+_H = {"h1": 1, "h2": 2, "h3": 3, "h4": 4, "h5": 5, "h6": 6}
+PAGE = re.compile(r"(^|\n)# Page \d+(\n|$)")
 
 
 class _Text(HTMLParser):
+    """Collects three versions of the text: legacy (everything but scripts), body (furniture dropped) and main
+    (only what sits inside <main>/<article>/role=main). html_text picks the narrowest one that has content."""
+
     def __init__(self):
         super().__init__(convert_charrefs=True)
-        self.out, self.skip = [], 0
+        self.legacy, self.body, self.main = [], [], []
+        self.skip = []          # open regions being dropped: [tag, nesting depth, hard?]
+        self.mains = []         # open main-content regions: [tag, nesting depth]
+        self.title, self.in_title = "", False
+        self.h, self.hbuf = 0, []
+
+    def put(self, s):
+        hard = any(x[2] for x in self.skip)
+        if hard:
+            return
+        self.legacy.append(s)
+        if not self.skip:
+            self.body.append(s)
+            if self.mains:
+                self.main.append(s)
 
     def handle_starttag(self, tag, attrs):
-        if tag in _SKIP:
-            self.skip += 1
+        role = (dict(attrs).get("role") or "").lower()
+        for stack in (self.skip, self.mains):
+            if stack and stack[-1][0] == tag:
+                stack[-1][1] += 1                       # same tag nested inside an open region
+        if tag == "title" and not self.title:
+            self.in_title = True
+        if tag in _HARD:
+            self.skip.append([tag, 1, True])
+        elif tag in _CHROME or role in _ROLES or (tag in _OUTER and not self.mains):
+            self.skip.append([tag, 1, False])
+        elif tag in _MAIN or role == "main":
+            self.mains.append([tag, 1])
+        if tag in _H:
+            self.h, self.hbuf = _H[tag], []
         elif tag in _BLOCK:
-            self.out.append("\n")
+            self.put("\n")
 
     def handle_endtag(self, tag):
-        if tag in _SKIP:
-            self.skip = max(0, self.skip - 1)
+        if tag == "title":
+            self.in_title = False
+        if tag in _H and self.h:
+            text = re.sub(r"\s+", " ", "".join(self.hbuf)).strip()
+            if text:
+                self.put("\n\n" + "#" * self.h + " " + text + "\n\n")
+            self.h = 0
         elif tag in _BLOCK:
-            self.out.append("\n")
+            self.put("\n")
+        for stack in (self.skip, self.mains):
+            if stack and stack[-1][0] == tag:
+                stack[-1][1] -= 1
+                if stack[-1][1] == 0:
+                    stack.pop()
 
     def handle_data(self, data):
-        if not self.skip:
-            self.out.append(data)
+        if self.in_title:
+            self.title += data
+        elif self.h:
+            if not any(x[2] for x in self.skip):
+                self.hbuf.append(data)
+        else:
+            self.put(data)
 
 
 def tidy(s):
-    s = s.replace("\x00", "").replace("\r", "\n").replace("\x0c", "\n\n")   # form feed: pdftotext page break
+    s = s.replace("\x00", "").replace("\r", "\n").replace("\x0c", "\n\n")
     s = re.sub(r"[ \t\xa0]+", " ", s)
     s = re.sub(r" ?\n ?", "\n", s)
     return re.sub(r"\n{3,}", "\n\n", s).strip()
@@ -54,7 +110,29 @@ def html_text(raw):
         p.close()
     except Exception:
         pass
-    return tidy("".join(p.out))
+    main, body, legacy = (tidy("".join(x)) for x in (p.main, p.body, p.legacy))
+    pick = main if len(main) >= 200 else body
+    if len(pick) < 200 and len(legacy) > len(pick):     # furniture-only or oddly marked-up page: keep everything
+        pick = legacy
+    title = re.sub(r"\s+", " ", p.title).strip()
+    return tidy(title + "\n\n" + pick) if title else pick
+
+
+def md_sections(text):
+    """Yield (heading path, body) for text split at Markdown heading lines."""
+    path, buf = [], []
+    for line in text.split("\n"):
+        m = re.match(r"^(#{1,6})\s+(.*)", line)
+        if m:
+            if "".join(buf).strip():
+                yield " > ".join(p for p in path if p), "\n".join(buf).strip()
+            buf = []
+            level = len(m.group(1))
+            path = path[:level - 1] + [""] * (level - 1 - len(path)) + [m.group(2).strip()]
+        else:
+            buf.append(line)
+    if "".join(buf).strip():
+        yield " > ".join(p for p in path if p), "\n".join(buf).strip()
 
 
 def kind(path):
@@ -67,6 +145,12 @@ def pdf_tool():
     if sys.platform == "darwin" and shutil.which("swift"):
         return "swift"
     return None
+
+
+def pages_text(raw):
+    """PDF text with each page as a section. Both extractors end a page with a form feed."""
+    pages = [tidy(pg) for pg in raw.split("\x0c")]
+    return "\n\n".join(f"# Page {n}\n\n{pg}" for n, pg in enumerate(pages, 1) if pg)
 
 
 def _pdfs(pairs):
@@ -88,7 +172,7 @@ def _pdfs(pairs):
     for _, c in pairs:
         if os.path.isfile(c):
             with open(c, encoding="utf-8", errors="replace") as f:
-                text = tidy(f.read())
+                text = pages_text(f.read())
             with open(c, "w", encoding="utf-8") as f:
                 f.write(text)
 
@@ -98,7 +182,7 @@ def extract_all(items):
     os.makedirs(CACHE, exist_ok=True)
     pdfs = []
     for path, sha in items:
-        c = os.path.join(CACHE, sha + ".txt")
+        c = os.path.join(CACHE, f"{sha}.v{VERSION}.txt")
         if os.path.isfile(c):
             continue
         k = kind(path)
@@ -113,7 +197,7 @@ def extract_all(items):
         _pdfs(pdfs)
     out = {}
     for path, sha in items:
-        c = os.path.join(CACHE, sha + ".txt")
+        c = os.path.join(CACHE, f"{sha}.v{VERSION}.txt")
         if os.path.isfile(c):
             with open(c, encoding="utf-8") as f:
                 out[sha] = f.read()

@@ -18,13 +18,14 @@ tools/q search "words" --verified
 
 - Output is JSON; add `--md` for a table. Pipe long output through `head`.
 - `tools/q source <id>`: full record, saved files, facts citing it.
-- `tools/q text <id> [--grep "words"]`: the extracted text of a source's saved copies. Read sources this way, not as raw HTML.
+- `tools/q text <id> [--grep "words"]`: the extracted text of a source's saved copies, by section (page headings; `Page N` for PDFs), without menus and footers. Read sources this way, not as raw HTML.
 - `tools/q points [words] [--source ID] [--status checked]`: key points with their quotations.
 - `tools/q facts [words] [--fast] [--stale]`: facts with their source ids; `--stale` lists facts whose recheck date has passed.
 - `tools/q sql "SELECT ..."`: read-only SQL. `tools/q schema` prints tables, values in use and example queries.
 - `tools/q saved [name]`: saved queries in `queries/`.
 - Search filters: `--kind record|source-copy|point|fact|note|report|guide`, `--origin`, `--theme`, `--type`, `--flag`, `--since YYYY-MM`, `--limit N`, `--sort date`, `--title`, `--phrase`, `--exclude "words"`.
-- Search matches all words, with stemming. Read the summary before treating a hit as on topic.
+- Search matches all words, with stemming; question words such as "what" and "is" are ignored. A source-text hit names its section in `heading`. Read the summary before treating a hit as on topic.
+- When a search you expected to work returns the wrong thing, add the question and the expected id to `queries/eval.jsonl`; `python3 -I tools/eval_search.py` lists the misses.
 
 A clone without `sources/` still works: records, notes and facts are searchable, the text of saved copies is not.
 
