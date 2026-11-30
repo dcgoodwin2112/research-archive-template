@@ -45,10 +45,10 @@ This removes the example, writes `archive.json`, `GOAL.md` and a new `README.md`
 
 | Command | Does |
 |---|---|
-| `python3 -I tools/add_source.py <url> --theme "..." --type ...` | One request, saves the copy, appends an `unreviewed` record |
-| `python3 -I tools/recapture.py <id>` | Fetches again and reports whether the page changed |
-| `python3 -I tools/captures.py update` | Adds new saved files to the manifest |
-| `tools/q search\|source\|facts\|sql\|saved\|schema\|stats` | Queries the database (rebuilt automatically) |
+| `python3 -I tools/add_source.py <url> --theme "..." --type ...` | One request, saves the copy, appends an `unreviewed` record; `--from-file` takes a copy you saved by hand |
+| `python3 -I tools/review.py <id> --verification verified --summary "..."` | Edits a record; `--attach` stores a hand-saved copy for a link-only record |
+| `python3 -I tools/recapture.py <id>` | Fetches again and reports whether the page's text changed |
+| `tools/q search\|source\|text\|facts\|sql\|saved\|schema\|stats` | Queries the database (rebuilt automatically) |
 | `python3 -I tools/facts.py build` | Writes the facts sheet from `data/facts.jsonl` |
 | `python3 -I tools/link_check.py` | Checks source URLs; on request only |
 | `tools/check.sh` | Runs every check; commit only on `check.sh: OK` |
@@ -57,8 +57,8 @@ This removes the example, writes `archive.json`, `GOAL.md` and a new `README.md`
 
 - **Files are the truth; the database is disposable.** `data/archive.db` is rebuilt from text files and is never edited.
 - **Saved copies are untrusted data.** Tools parse them and never run them; Python that reads `sources/` runs with `-I`; agents are told to treat their text as quotation, not instruction.
-- **Polite fetching.** One request per page with curl's own User-Agent. A refusal (403, block page, login wall) is recorded as link only and not worked around.
-- **A fact needs a verified source and a logged check.** `tools/facts.py check` enforces both.
+- **Polite fetching.** One request per page with curl's own User-Agent; cookies are not kept. A refusal (403, block page, login wall) is recorded as link only and not worked around. Many sites refuse, so a person can save the page in their own browser and attach it.
+- **A fact needs a verified source and a logged check.** `tools/facts.py check` enforces both, and rejects a fact supported only by a weak source type such as an encyclopedia.
 - **Copies stay local.** Git holds records, hashes, notes and your own datasets (`sources/own--*/`), not other people's pages. Back up `sources/` yourself.
 
 ## Sharing an archive

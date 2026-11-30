@@ -15,7 +15,7 @@ import argparse, json, os, shutil, subprocess, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lib as L
 
-TYPES = ["government", "academic", "industry", "practitioner", "press"]
+TYPES = ["government", "academic", "industry", "practitioner", "press", "reference"]
 FLAGS = ["own-measurement", "vendor", "draft", "offline"]
 SHEET_TEMPLATE = """# Verified facts sheet: {{name}}
 
@@ -87,7 +87,8 @@ def main():
             f.write("\n".join(keep))
 
     cfg = {"name": a.name, "topic": a.topic, "themes": [{"name": t, "slug": s} for t, s in zip(a.theme, slugs)],
-           "types": a.type or TYPES, "flags": FLAGS,
+           "types": a.type or TYPES, "weak_types": [t for t in ["reference"] if t in (a.type or TYPES)],
+           "flags": FLAGS,
            "origins": [{"name": "government", "host_suffixes": [".gov", ".mil"]}], "tables": []}
     with open(L.CONFIG, "w", encoding="utf-8") as f:
         json.dump(cfg, f, ensure_ascii=False, indent=2)
@@ -102,7 +103,8 @@ def main():
         subprocess.run([sys.executable, "-I", os.path.join(L.TOOLS, tool)] + ([arg] if arg else []), check=True,
                        stdout=subprocess.DEVNULL)
     print(f"archive '{a.name}' ready: {len(a.theme)} themes. Next: fill in GOAL.md, then add a source:\n"
-          f"  python3 -I tools/add_source.py <url> --theme \"{a.theme[0]}\" --type {cfg['types'][0]}")
+          f"  python3 -I tools/add_source.py <url> --theme \"{a.theme[0]}\" --type {cfg['types'][0]}\n"
+          "If this is a clone of the template, point git at your own repository before pushing (git remote -v).")
 
 
 if __name__ == "__main__":

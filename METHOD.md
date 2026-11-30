@@ -7,8 +7,8 @@ How research is done in this archive and what each file holds. Tooling: `README.
 Work proceeds in rounds. Each round has one question, one batch name and one or more notes files.
 
 1. **Scope.** Write the question and what is out of scope in `GOAL.md` or at the top of the round's note.
-2. **Collect.** Add each source with `tools/add_source.py --batch <round>`. A page that refuses the request becomes a link-only record with the reason.
-3. **Read and record.** Read each saved copy. Edit its record: a summary of what it says, a credibility note (who wrote it, why it can or cannot be trusted, what was not read), dates, and `verification`.
+2. **Collect.** Add each source with `tools/add_source.py --batch <round>`. A page that refuses the request becomes a link-only record with the reason; see "Refused pages".
+3. **Read and record.** Read each saved copy (`tools/q text <id>`). Update its record with `tools/review.py`: a summary of what it says, a credibility note (who wrote it, why it can or cannot be trusted, what was not read), dates, and `verification`.
 4. **Note.** Write `notes/<round>-<subject>.md`: numbered findings, each naming its source ids, then gaps.
 5. **Verify.** A different reader, human or agent, without the note author's context, rereads each claim in the saved copy and writes a verification log.
 6. **Promote.** Claims that pass become facts in `data/facts.jsonl`, with caveats. Claims that fail go to the sheet's "Do not quote" list when they are tempting.
@@ -26,13 +26,23 @@ Step 5 is the step most often skipped and the one that catches the most errors: 
 | `snippet` | Seen only as a search-result snippet or title | No |
 | `unreviewed` | Added, not yet read | No |
 
+`verified` describes the record, not the source: it says the record matches the copy, not that the source is right. Reliability is carried by `type` and the credibility note. Types listed in `archive.json` `weak_types` (by default `reference`, for encyclopedias and similar) are useful for leads but cannot be a fact's only verified support.
+
+## Refused pages
+
+Many sites refuse automated requests. The tools make one request and stop; they do not change User-Agent, retry or use another route. For a source that matters:
+
+1. A person opens the page in their own browser and saves it (HTML or PDF).
+2. `python3 -I tools/review.py <id> --attach <file>` stores it for a link-only record; `add_source.py <url> --from-file <file>` creates the record and stores it in one step.
+3. The capture is marked "saved by hand", so readers know the tool did not fetch it.
+
 ## Source records (`data/sources.jsonl`)
 
-One JSON object per line. `tools/check_records.py` validates against `archive.json`.
+One JSON object per line. `tools/check_records.py` validates against `archive.json`. Edit with `tools/review.py` or by hand.
 
 | Field | Required | Content |
 |---|---|---|
-| `id` | yes | Lower-case letters, digits, dots, hyphens; never reused |
+| `id` | yes | Lower-case letters, digits, dots, hyphens; never reused. Generated from the URL unless `--id` is given |
 | `title`, `url`, `publisher` | yes | As the source states them |
 | `date` | yes | Free text, for example `2026-03-04` or `undated; retrieved 2026-11-30` |
 | `sort_date` | yes | `YYYY-MM-DD`, `00` for an unknown month or day, or empty |
@@ -53,7 +63,7 @@ One JSON object per line. `tools/check_records.py` validates against `archive.js
 | `section` | Heading on the facts sheet |
 | `fact` | One checkable statement, quotations exact |
 | `as_of` | The date or version the statement holds for |
-| `source_ids` | Record ids; at least one must be `verified` |
+| `source_ids` | Record ids; at least one must be `verified` and not of a weak type |
 | `caveat` | What the fact does not show |
 | `check` | Verification-log row, as `notes/<file>.md #<n>` |
 | `fast_changing`, `recheck_by` | `true` and a date for facts that go stale |

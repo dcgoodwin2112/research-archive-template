@@ -6,7 +6,8 @@
     {"name": "Law and policy", "slug": "law"},
     {"name": "Guidance and practice", "slug": "guidance"}
   ],
-  "types": ["government", "academic", "industry", "practitioner", "press"],
+  "types": ["government", "academic", "industry", "practitioner", "press", "reference"],
+  "weak_types": ["reference"],
   "flags": ["own-measurement", "vendor", "draft", "offline"],
   "origins": [{"name": "government", "host_suffixes": [".gov", ".mil"]}],
   "tables": []

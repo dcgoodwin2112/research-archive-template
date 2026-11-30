@@ -6,7 +6,8 @@ Usage: python3 -I tools/facts.py build      write the sheet
 
 Fact fields: id, section, fact, as_of, source_ids (record ids), caveat, check, and optional fast_changing (true)
 with recheck_by (YYYY-MM-DD). Rules checked:
-- ids are unique; every source id is a record; at least one of them has verification "verified";
+- ids are unique; every source id is a record; at least one of them has verification "verified" and a type
+  that is not in archive.json "weak_types" (for example an encyclopedia: fine for leads, not as sole support);
 - `check` names at least one verification-log row as "notes/<file>.md #<n>", and that file has a table row
   whose first cell is <n>;
 - a fast-changing fact has a recheck_by date.
@@ -50,6 +51,7 @@ def log_rows(path, cache={}):
 
 def problems(facts, recs):
     by = {r["id"]: r for r in recs}
+    weak = set(L.config().get("weak_types", []))
     bad, seen = [], set()
     for f in facts:
         fid = f.get("id", "?")
@@ -65,6 +67,8 @@ def problems(facts, recs):
             bad.append(f"{fid}: unknown source id {', '.join(unknown)}")
         elif not any(by[s]["verification"] == "verified" for s in f["source_ids"]):
             bad.append(f"{fid}: no verified source (unreviewed, snippet and secondary sources do not support a fact alone)")
+        elif all(by[s]["type"] in weak for s in f["source_ids"] if by[s]["verification"] == "verified"):
+            bad.append(f"{fid}: its only verified sources have a weak type ({', '.join(sorted(weak))}); add a primary source")
         refs = REF.findall(f["check"])
         if not refs:
             bad.append(f"{fid}: check must name a verification-log row as notes/<file>.md #<n>")

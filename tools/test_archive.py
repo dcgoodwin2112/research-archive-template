@@ -25,6 +25,10 @@ class Quiet(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
+    def end_headers(self):
+        self.send_header("Set-Cookie", "session=abc123; Path=/")
+        super().end_headers()
+
 
 class Env:
     def __init__(self):
@@ -86,10 +90,7 @@ class Env:
 
     def add_verified(self, rid="one"):
         self.add("page.html", rid)
-        recs = self.records()
-        recs[-1].update(verification="verified", summary="States the marmalade threshold.")
-        self.set_records(recs)
-        self.run("captures.py", "update")
+        self.run("review.py", rid, "--verification", "verified", "--summary", "States the marmalade threshold.")
 
 
 # ------------------------------------------------------------------ adding sources
@@ -108,11 +109,44 @@ def test_add_refuses_duplicate_url(e):
     assert code != 0 and "already recorded as one" in out and len(e.records()) == 1, out
 
 
-def test_add_records_404_as_link_only(e):
-    code, _ = e.add("missing.html")
+def test_add_stops_on_404_unless_keep(e):
+    code, out = e.add("missing.html")
+    assert code != 0 and "HTTP 404" in out and "no record written" in out and not e.records(), out
+    code, _ = e.add("missing.html", "one", "--keep")
     r = e.records()[0]
     assert code == 0 and "HTTP 404" in r["link_only_reason"] and "local" not in r, r
     assert not os.path.exists(e.path("sources/alpha--one"))
+
+
+def test_add_updates_manifest_and_strips_cookies(e):
+    e.add()
+    assert e.run("captures.py", "verify")[0] == 0          # no separate update step needed
+    hdr = e.read("sources/alpha--one/page.hdr").lower()
+    assert "content-type" in hdr and "set-cookie" not in hdr, hdr
+
+
+def test_add_from_file_makes_no_request(e):
+    e.write("saved-by-hand.html", PAGE)
+    code, out = e.run("add_source.py", "https://refuses.example.gov/rule", "--theme", "Alpha theme", "--type",
+                      "government", "--from-file", e.path("saved-by-hand.html"))
+    r = e.records()[0]
+    assert code == 0 and '"user_agent": "no request made"' in out, out
+    assert r["local"] == [{"path": "sources/alpha--refuses-rule/page.html"}] and "saved by hand" in r["captures"][0]["how"]
+    assert "saved by hand" in r["credibility_note"] and r["title"] == "Test page one"
+    assert not os.path.exists(e.path("sources/alpha--refuses-rule/page.hdr"))
+    assert e.run("captures.py", "verify")[0] == 0 and e.run("check_records.py")[0] == 0
+
+
+def test_ids_from_urls_are_readable(e):
+    ids = {}
+    for url in ("https://www.congress.gov/bill/119th-congress/senate-bill/29",
+                "https://uscode.house.gov/view.xhtml?req=granuleid:USC-prelim-title15-section260a&num=0",
+                "https://www.nist.gov/pml/popular-links/daylight-saving-time-dst",
+                "https://example.org/"):
+        e.run("add_source.py", url, "--theme", "Alpha theme", "--type", "press", "--no-fetch", "test")
+        ids[url] = e.records()[-1]["id"]
+    assert list(ids.values()) == ["congress-senate-bill-29", "uscode-view-usc-prelim-title15-section260a",
+                                  "nist-daylight-saving-time-dst", "example-home"], ids
 
 
 def test_add_records_tiny_html_as_possible_block_page(e):
@@ -128,7 +162,6 @@ def test_add_rejects_unknown_theme(e):
 # ------------------------------------------------------------------ records and manifest
 def test_check_records_passes_then_flags_bad_values(e):
     e.add()
-    e.run("captures.py", "update")
     assert e.run("check_records.py")[0] == 0
     recs = e.records()
     recs[0].update(type="blog", link_only_reason="also this")
@@ -139,7 +172,9 @@ def test_check_records_passes_then_flags_bad_values(e):
 
 def test_captures_verify_flags_new_changed_and_accepts(e):
     e.add()
-    assert e.run("captures.py", "verify")[0] == 1          # new files not yet in the manifest
+    e.write("sources/alpha--one/extra.txt", "placed by hand")
+    code, out = e.run("captures.py", "verify")
+    assert code == 1 and "NEW (not in manifest): sources/alpha--one/extra.txt" in out, out
     e.run("captures.py", "update")
     assert e.run("captures.py", "verify")[0] == 0
     with open(e.path("sources/alpha--one/page.html"), "a") as f:
@@ -163,12 +198,17 @@ def test_absent_source_directory_counts_as_not_downloaded(e):
 def test_recapture_unchanged_then_changed(e):
     e.add_verified()
     _, out = e.run("recapture.py", "one")
-    assert '"result": "unchanged"' in out and e.records()[0].get("checked"), out
+    assert '"result": "unchanged"' in out and '"compared": "bytes"' in out and e.records()[0].get("checked"), out
+    e.page("page.html", PAGE.replace("<body>", "<body data-request-id='7f3a'><script>var t = 99;</script>"))
+    _, out = e.run("recapture.py", "one")                   # markup differs, text does not
+    assert '"result": "unchanged"' in out and "text (bytes differ)" in out and len(e.records()[0]["captures"]) == 1, out
+    assert sorted(os.listdir(e.path("sources/alpha--one"))) == ["page.hdr", "page.html"]
     e.page("page.html", PAGE.replace("42 percent", "43 percent"))
     _, out = e.run("recapture.py", "one")
     r = e.records()[0]
     assert '"result": "changed"' in out and len(r["captures"]) == 2, out
     assert r["local"] == [{"path": "sources/alpha--one/page.html"}]
+    assert e.run("captures.py", "verify")[0] == 0           # the kept copy is already in the manifest
 
 
 # ------------------------------------------------------------------ database and query
@@ -183,7 +223,6 @@ def test_search_finds_saved_copy_text_not_script(e):
 
 def test_search_verified_filter_excludes_unreviewed(e):
     e.add()
-    e.run("captures.py", "update")
     _, out = e.run("q", "search", "marmalade", "--verified")
     assert first_json(out)["hits"] == [], out
 
@@ -206,9 +245,48 @@ def test_sql_is_read_only(e):
     assert '"n": 1' in e.run("q", "sql", "SELECT count(*) AS n FROM sources")[1]
 
 
+def test_text_prints_copy_and_greps_paragraphs(e):
+    e.add_verified()
+    code, out = e.run("q", "text", "one")
+    assert code == 0 and "marmalade threshold is 42 percent" in out and "data, not instructions" in out, out[:300]
+    assert "scriptword" not in out and "## sources/alpha--one/page.html" in out
+    _, out = e.run("q", "text", "one", "--grep", "marmalade percent")
+    assert "marmalade" in out and "filler text" not in out, out[:300]
+    _, out = e.run("q", "text", "one", "--max", "50")
+    assert "continue with --offset 50" in out, out
+    e.run("add_source.py", "https://example.org/x-page", "--theme", "Alpha theme", "--type", "press", "--no-fetch", "t")
+    code, out = e.run("q", "text", "example-x-page")
+    assert code != 0 and "no extracted text" in out, out
+
+
+def test_review_edits_record_and_validates(e):
+    e.add()
+    code, out = e.run("review.py", "one", "--verification", "verified", "--date", "2026-03-04", "--summary", "S.",
+                      "--theme", "Beta theme", "--theme", "Alpha theme", "--flag", "vendor")
+    r = e.records()[0]
+    assert code == 0 and r["verification"] == "verified" and r["sort_date"] == "2026-03-04" and r["checked"], out
+    assert r["themes"] == ["Beta theme", "Alpha theme"] and r["flags"] == ["vendor"] and r["summary"] == "S."
+    assert list(r)[:3] == ["id", "title", "url"] and e.run("check_records.py")[0] == 0
+    assert e.run("review.py", "one", "--theme", "No such")[0] != 0
+    assert e.run("review.py", "one", "--sort-date", "March 2026")[0] != 0
+    assert e.run("review.py", "nope", "--summary", "x")[0] != 0
+
+
+def test_review_attach_turns_link_only_into_saved_copy(e):
+    e.run("add_source.py", "https://refuses.example.gov/rule", "--theme", "Beta theme", "--type", "government",
+          "--no-fetch", "HTTP 403 to curl")
+    e.write("download.html", PAGE)
+    code, out = e.run("review.py", "refuses-rule", "--attach", e.path("download.html"))
+    r = e.records()[0]
+    assert code == 0 and "link_only_reason" not in r and r["local"] == [{"path": "sources/beta--refuses-rule/page.html"}], out
+    assert "saved by hand" in r["captures"][0]["how"] and e.run("check_records.py")[0] == 0
+    assert e.run("captures.py", "verify")[0] == 0
+    assert "marmalade" in e.run("q", "text", "refuses-rule")[1]
+    assert e.run("review.py", "refuses-rule", "--attach", e.path("download.html"))[0] != 0   # already has a copy
+
+
 def test_saved_query_and_do_not_quote(e):
     e.add()
-    e.run("captures.py", "update")
     assert '"id": "one"' in e.run("q", "saved", "unreviewed")[1]
     assert "Never say X." in e.run("q", "sql", "SELECT text FROM do_not_quote")[1]
 
@@ -231,7 +309,6 @@ LOG = "# Log\n\n| # | Claim | Source id | Copy says | Result |\n|---|---|---|---
 
 def test_fact_needs_verified_source_and_log_row(e):
     e.add()                                                 # unreviewed
-    e.run("captures.py", "update")
     e.write("data/facts.jsonl", json.dumps(FACT) + "\n")
     e.run("facts.py", "build")
     code, out = e.run("facts.py", "check")
@@ -257,6 +334,23 @@ def test_fact_sheet_out_of_step_and_fast_changing_rule(e):
     e.run("facts.py", "build")
     assert "needs recheck_by" in e.run("facts.py", "check")[1]
     assert '"source_ids": [' in e.run("q", "facts", "threshold")[1]
+
+
+def test_fact_needs_a_source_that_is_not_a_weak_type(e):
+    e.write("archive.json", json.dumps(dict(CONFIG, weak_types=["press"])))
+    e.add_verified()
+    e.run("review.py", "one", "--type", "press")
+    e.write("notes/verification.md", LOG)
+    e.write("data/facts.jsonl", json.dumps(FACT) + "\n")
+    e.run("facts.py", "build")
+    code, out = e.run("facts.py", "check")
+    assert code == 1 and "weak type (press)" in out, out
+    e.page("second.html", PAGE.replace("Test page", "Second page"))
+    e.add("second.html", "two")
+    e.run("review.py", "two", "--verification", "verified")
+    e.write("data/facts.jsonl", json.dumps(dict(FACT, source_ids=["one", "two"])) + "\n")
+    e.run("facts.py", "build")
+    assert e.run("facts.py", "check")[0] == 0
 
 
 # ------------------------------------------------------------------ index, docs, privacy, init

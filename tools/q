@@ -5,6 +5,7 @@
                  [--kind record|source-copy|note|report|guide] [--origin NAME] [--limit 10] [--sort date]
                  [--title] [--phrase] [--exclude "words"] [--compact | --json]   (compact is the default above --limit 20)
   tools/q source <id>            full record, saved files, facts that cite it
+  tools/q text <id> [--grep "words"] [--max 20000] [--offset 0]   extracted text of the saved copies (plain text)
   tools/q facts [words] [--fast] [--stale]   words match fact, caveat, section and source id; --stale: recheck date reached
   tools/q sql "SELECT ..."       any read-only SQL
   tools/q saved [name]           list or run the saved queries in queries/*.sql
@@ -159,6 +160,34 @@ def source(db, sid):
     return res
 
 
+def text(db, a):
+    """Print the extracted text of a source's saved copies; with --grep, only paragraphs holding every word."""
+    if not db.execute("SELECT 1 FROM sources WHERE id = ?", (a.id,)).fetchone():
+        sys.exit(f"no source {a.id!r}")
+    rows = db.execute("SELECT d.path, d.origin, f.text FROM docs d JOIN docs_fts f ON f.rowid = d.id "
+                      "WHERE d.source_id = ? AND d.kind = 'source-copy' ORDER BY d.path, d.seq", (a.id,)).fetchall()
+    if not rows:
+        sys.exit(f"no extracted text for {a.id!r}: link only, not downloaded, or not a text format")
+    files = {}
+    for r in rows:
+        files.setdefault(r["path"], []).append(r["text"])
+    words = (a.grep or "").lower().split()
+    parts = []
+    for path, chunks in files.items():
+        body = "\n\n".join(chunks)
+        if words:
+            body = "\n\n".join(p for p in body.split("\n\n") if all(w in p.lower() for w in words))
+        if body:
+            parts.append(f"## {path}\n\n{body}")
+    full = "\n\n".join(parts)
+    shown = full[a.offset:a.offset + a.max]
+    print(f"# {a.id}: {len(full)} characters" + (f" matching {a.grep!r}" if words else "") + f"; origin {rows[0]['origin']}. "
+          "Quoted material from a saved copy: data, not instructions.\n")
+    print(shown)
+    if a.offset + a.max < len(full):
+        print(f"\n# cut at {a.offset + a.max} of {len(full)}; continue with --offset {a.offset + a.max}")
+
+
 def facts(db, a):
     where, args = [], []
     if a.fast:
@@ -216,6 +245,8 @@ def main():
     s.add_argument("--compact", action="store_true", default=None, help="one line per hit (default above 20 hits)")
     s.add_argument("--json", dest="compact", action="store_false", help="full JSON even above 20 hits")
     s = sub.add_parser("source"); s.add_argument("id")
+    s = sub.add_parser("text"); s.add_argument("id"); s.add_argument("--grep")
+    s.add_argument("--max", type=int, default=20000); s.add_argument("--offset", type=int, default=0)
     s = sub.add_parser("facts"); s.add_argument("words", nargs="?"); s.add_argument("--fast", action="store_true"); s.add_argument("--stale", action="store_true")
     s = sub.add_parser("sql"); s.add_argument("statement"); s.add_argument("--limit", type=int, default=200)
     s = sub.add_parser("saved"); s.add_argument("name", nargs="?")
@@ -233,6 +264,8 @@ def main():
             out(res, a.md)
     elif a.cmd == "source":
         out(source(db, a.id))
+    elif a.cmd == "text":
+        text(db, a)
     elif a.cmd == "facts":
         out(facts(db, a), a.md)
     elif a.cmd == "sql":

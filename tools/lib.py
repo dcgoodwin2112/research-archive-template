@@ -121,7 +121,42 @@ def fetch(url, dest_dir, stem="page"):
         ext = e if re.fullmatch(r"\.[a-z0-9]{1,5}", e) else ".bin"
     final = os.path.join(dest_dir, stem + ext)
     os.replace(body, final)
+    with open(hdr, "rb") as f:               # cookies identify a session, not the page: never keep them
+        kept = [l for l in f if not l.lower().startswith((b"set-cookie:", b"cookie:"))]
+    with open(hdr, "wb") as f:
+        f.writelines(kept)
     return final, None
+
+
+GENERIC = {"view", "index", "home", "default", "page", "pdf", "html", "document", "download", "detail", "details",
+           "show", "item", "article", "content", "main"}
+
+
+def make_id(url):
+    """A readable id from a URL: host label plus the last path segment, widened when that segment says nothing
+    (a number, a very short or generic word): the segment before it is added, or the first query value."""
+    u = urlparse(url)
+    host = (u.hostname or "").removeprefix("www.").split(".")[0]
+    segs = [os.path.splitext(s)[0] for s in u.path.split("/") if s]
+    tail = segs[-1:] or ["home"]
+    if tail[0].isdigit() or len(tail[0]) < 4 or tail[0].lower() in GENERIC:
+        if len(segs) > 1:
+            tail = segs[-2:]
+        if u.query:
+            tail.append(u.query.split("&")[0].split("=")[-1].split(":")[-1][-32:])
+    return slug(host + "-" + "-".join(tail), 48)
+
+
+def copy_in(src, dest_dir, stem="page"):
+    """Copy a file a person saved by hand into a source directory (bytes only; nothing in it is run)."""
+    e = os.path.splitext(src)[1].lower()
+    ext = e if re.fullmatch(r"\.[a-z0-9]{1,5}", e) else ".bin"
+    os.makedirs(dest_dir, exist_ok=True)
+    final = os.path.join(dest_dir, stem + ext)
+    with open(src, "rb") as a, open(final, "wb") as b:
+        for chunk in iter(lambda: a.read(1 << 20), b""):
+            b.write(chunk)
+    return final
 
 
 class Saved:

@@ -3,14 +3,18 @@
 
 Usage: python3 -I tools/add_source.py <url> --theme "<theme name>" [--theme ...] --type <type>
          [--title ...] [--publisher ...] [--date YYYY-MM-DD] [--summary ...] [--id my-id] [--batch name]
-         [--flag name ...] [--no-fetch "reason"]
+         [--flag name ...] [--no-fetch "reason" | --from-file PATH] [--keep]
 
 - One GET with curl's own User-Agent (tools/lib.py, fetch). A refusal (HTTP 4xx/5xx, a block page, a login wall)
   is recorded as a link-only record with the reason; nothing else is tried.
+- HTTP 404 or 410 usually means a wrong address: no record is written unless --keep is given.
+- --from-file PATH: no request; PATH is a copy a person saved by hand (for example from their own browser after
+  the site refused this tool). The record says so.
+- The id comes from the URL (tools/lib.py, make_id); pass --id when it reads badly.
 - The record is written with verification "unreviewed" and a placeholder summary. Read the saved copy, then edit
   the record's summary, credibility_note, date, sort_date and verification in data/sources.jsonl.
 - The saved copy is untrusted data: it is parsed for its <title> only and never run.
-Prints the new record as JSON. Then run: python3 -I tools/captures.py update && tools/check.sh
+Prints the new record as JSON and adds the saved files to data/captures.jsonl.
 """
 import argparse, json, os, re, sys
 from html.parser import HTMLParser
@@ -18,6 +22,7 @@ from urllib.parse import urlparse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lib as L
+import captures
 
 
 class _Title(HTMLParser):
@@ -48,7 +53,13 @@ def main():
     for f in ("title", "publisher", "date", "summary", "id", "batch"):
         ap.add_argument("--" + f)
     ap.add_argument("--no-fetch", metavar="REASON", help="record as link only without a request")
+    ap.add_argument("--from-file", metavar="PATH", help="use a copy saved by hand instead of making a request")
+    ap.add_argument("--keep", action="store_true", help="record a 404 or 410 as link only instead of stopping")
     a = ap.parse_args()
+    if a.no_fetch and a.from_file:
+        sys.exit("use one of --no-fetch and --from-file")
+    if a.from_file and not os.path.isfile(a.from_file):
+        sys.exit(f"no file {a.from_file!r}")
     if not re.match(r"^https?://[^\s]+$", a.url):
         sys.exit("url must start with http:// or https://")
     for t in a.theme:
@@ -60,8 +71,7 @@ def main():
             sys.exit(f"already recorded as {r['id']}; to save a new copy use tools/recapture.py {r['id']}")
     u = urlparse(a.url)
     host = (u.hostname or "").removeprefix("www.")
-    last = os.path.splitext(u.path.strip("/").split("/")[-1])[0] or "home"
-    base = a.id or L.slug(host.split(".")[0] + "-" + last, 40)
+    base = a.id or L.make_id(a.url)
     if not L.ID.match(base):
         sys.exit("id must be lower-case letters, digits, dots and hyphens")
     ids = {r["id"] for r in recs}
@@ -87,13 +97,20 @@ def main():
         dest = L.P("sources", d)
         if os.path.exists(dest):
             sys.exit(f"sources/{d} already exists")
-        path, reason = L.fetch(a.url, dest)
+        if a.from_file:
+            ua, path, reason = None, L.copy_in(a.from_file, dest), None
+        else:
+            path, reason = L.fetch(a.url, dest)
+        if reason and reason.startswith(("HTTP 404", "HTTP 410")) and not a.keep:
+            sys.exit(f"{reason}; no record written. Check the address, or rerun with --keep to record it as link only.")
         if reason:
             rec["link_only_reason"] = reason
         else:
             rel = os.path.relpath(path, L.ROOT)
             rec["local"] = [{"path": rel}]
             rec["captures"] = [{"path": rel, "fetched": L.TODAY, "sha256": L.sha256(path)}]
+            if a.from_file:
+                rec["captures"][0]["how"] = "saved by hand; not fetched by this tool"
             if not a.title and rel.endswith(".html"):
                 t = _Title()
                 try:
@@ -104,11 +121,13 @@ def main():
                 title = re.sub(r"\s+", " ", t.title).strip()[:200]
                 if title:
                     rec["title"] = title
-    rec["credibility_note"] = f"Added by tools/add_source.py on {L.TODAY}; not yet read."
+    rec["credibility_note"] = f"Added by tools/add_source.py on {L.TODAY}; not yet read." + (
+        " Copy saved by hand, not fetched by the tool." if a.from_file else "")
     rec["summary"] = a.summary or "Not yet read."
     rec = L.ordered(rec)
     with open(L.RECORDS, "a", encoding="utf-8") as f:
         f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+    captures.update()
     print(json.dumps({"user_agent": ua or "no request made", "record": rec}, ensure_ascii=False, indent=1))
 
 
