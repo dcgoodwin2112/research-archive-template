@@ -9,13 +9,14 @@ Work proceeds in rounds. Each round has one question, one batch name and one or 
 1. **Scope.** Write the question and what is out of scope in `GOAL.md` or at the top of the round's note.
 2. **Collect.** Add each source with `tools/add_source.py --batch <round>`. A page that refuses the request becomes a link-only record with the reason; see "Refused pages".
 3. **Read and record.** Read each saved copy (`tools/q text <id>`). Update its record with `tools/review.py`: a summary of what it says, a credibility note (who wrote it, why it can or cannot be trusted, what was not read), dates, and `verification`.
-4. **Note.** Write `notes/<round>-<subject>.md`: numbered findings, each naming its source ids, then gaps.
-5. **Verify.** A different reader, human or agent, without the note author's context, rereads each claim in the saved copy and writes a verification log.
-6. **Promote.** Claims that pass become facts in `data/facts.jsonl`, with caveats. Claims that fail go to the sheet's "Do not quote" list when they are tempting.
-7. **Write.** Reports in `reports/` take numbers, dates and quotations only from the facts sheet.
-8. **Maintain.** Recheck fast-changing facts by their date (`tools/q facts --stale`); recapture pages that matter (`tools/recapture.py`).
+4. **Extract key points.** For each source the round relies on, record what it says with `tools/points.py add`: one statement per point, each with the exact supporting words from the copy.
+5. **Note.** Write `notes/<round>-<subject>.md`: numbered findings, each naming its source or point ids, then gaps.
+6. **Verify.** A different reader, human or agent, without the note author's context, rereads each point and claim in the saved copy, marks points `checked` or `rejected`, and writes a verification log.
+7. **Promote.** Checked points that a report will rely on become facts in `data/facts.jsonl`, with caveats and `point_ids`. Claims that fail go to the sheet's "Do not quote" list when they are tempting.
+8. **Write.** Reports in `reports/` take numbers, dates and quotations only from the facts sheet.
+9. **Maintain.** Recheck fast-changing facts by their date (`tools/q facts --stale`); recapture pages that matter (`tools/recapture.py`).
 
-Step 5 is the step most often skipped and the one that catches the most errors: wrong dates, paraphrases presented as quotations, and claims taken from a search snippet.
+Step 6 is the step most often skipped and the one that catches the most errors: wrong dates, paraphrases presented as quotations, and claims taken from a search snippet.
 
 ## Verification levels
 
@@ -55,6 +56,25 @@ One JSON object per line. `tools/check_records.py` validates against `archive.js
 | `link_only_reason` | one of these two | Why no copy was saved |
 | `other_urls`, `flags`, `batch`, `checked`, `modified`, `captures` | no | Extra links; flags from `archive.json`; round name; last verified; page's last-change date; dated copies with hashes |
 
+## Key points (`data/points.jsonl`)
+
+The layer between a source's full text and the facts sheet. A summary says what a source is; its points say what it states. `tools/q brief` assembles facts, points and summaries into one context pack, so a reader or agent rarely needs the full text.
+
+| Field | Content |
+|---|---|
+| `id` | `p001`, `p002`, ... assigned by `tools/points.py add` |
+| `source_id` | One record with a saved copy |
+| `point` | One statement in your words |
+| `quote` | 12 to 600 characters copied from the saved copy; checked word for word on every `tools/check.sh` (spacing, line breaks and curly quotation marks aside) |
+| `kind` | `finding`, `number`, `date`, `definition`, `quotation`, `recommendation`, `limitation` |
+| `status` | `extracted`, `checked` or `rejected` |
+| `extracted_by`, `checked_by` | Who wrote it and who checked it; they must differ |
+| `check`, `path`, `added` | Verification-log row; the file the quote was found in; date |
+
+What the quote check does and does not show: the words are in the copy, so the point cannot cite a source that never said them, and a copy that later changes is flagged. It does not show the point reads the words correctly; that is what `checked` means.
+
+Extract on demand, not for every source: start with the sources a round's findings rest on.
+
 ## Facts (`data/facts.jsonl`)
 
 | Field | Content |
@@ -66,6 +86,7 @@ One JSON object per line. `tools/check_records.py` validates against `archive.js
 | `source_ids` | Record ids; at least one must be `verified` and not of a weak type |
 | `caveat` | What the fact does not show |
 | `check` | Verification-log row, as `notes/<file>.md #<n>` |
+| `point_ids` | Optional: the checked points this fact was promoted from |
 | `fast_changing`, `recheck_by` | `true` and a date for facts that go stale |
 
 ## Verification logs (`notes/verification-<date>.md`)

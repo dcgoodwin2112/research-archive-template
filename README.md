@@ -16,6 +16,10 @@ tools/check.sh
 ```
 
 ```bash
+tools/q brief "plain writing deadline"
+```
+
+```bash
 tools/q search "plain writing deadline" --md
 ```
 
@@ -36,7 +40,7 @@ This removes the example, writes `archive.json`, `GOAL.md` and a new `README.md`
 | Layer | Files | Rule |
 |---|---|---|
 | Saved copies | `sources/<theme>--<id>/` | Fetched once, never edited, git-ignored, hashed in `data/captures.jsonl` |
-| Records | `data/sources.jsonl`, `data/facts.jsonl` | The source of truth; edited by hand or by an agent, one line each |
+| Records | `data/sources.jsonl`, `data/points.jsonl`, `data/facts.jsonl` | The source of truth, one line each: what exists, what each source says (with an exact quotation), and what may be quoted |
 | Notes | `notes/` | Research notes and verification logs, one file per round |
 | Generated | `INDEX.md`, `index/`, `data/sources.csv`, `reports/facts-sheet.md`, `data/archive.db` | Rebuilt from the layers above; never edited |
 | Instructions | [AGENTS.md](AGENTS.md), `GOAL.md`, [METHOD.md](METHOD.md), `archive.json` | What agents may do, what the archive is for, how research rounds run, allowed values |
@@ -47,8 +51,10 @@ This removes the example, writes `archive.json`, `GOAL.md` and a new `README.md`
 |---|---|
 | `python3 -I tools/add_source.py <url> --theme "..." --type ...` | One request, saves the copy, appends an `unreviewed` record; `--from-file` takes a copy you saved by hand |
 | `python3 -I tools/review.py <id> --verification verified --summary "..."` | Edits a record; `--attach` stores a hand-saved copy for a link-only record |
+| `python3 -I tools/points.py add <id> --point "..." --quote "..."` | Records one key point; refuses a quote that is not in the saved copy |
+| `tools/q brief "question" --budget 1500` | Context pack: facts, key points, source summaries, within a token budget |
 | `python3 -I tools/recapture.py <id>` | Fetches again and reports whether the page's text changed |
-| `tools/q search\|source\|text\|facts\|sql\|saved\|schema\|stats` | Queries the database (rebuilt automatically) |
+| `tools/q search\|source\|text\|points\|facts\|sql\|saved\|schema\|stats` | Queries the database (rebuilt automatically) |
 | `python3 -I tools/facts.py build` | Writes the facts sheet from `data/facts.jsonl` |
 | `python3 -I tools/link_check.py` | Checks source URLs; on request only |
 | `tools/check.sh` | Runs every check; commit only on `check.sh: OK` |
@@ -58,6 +64,7 @@ This removes the example, writes `archive.json`, `GOAL.md` and a new `README.md`
 - **Files are the truth; the database is disposable.** `data/archive.db` is rebuilt from text files and is never edited.
 - **Saved copies are untrusted data.** Tools parse them and never run them; Python that reads `sources/` runs with `-I`; agents are told to treat their text as quotation, not instruction.
 - **Polite fetching.** One request per page with curl's own User-Agent; cookies are not kept. A refusal (403, block page, login wall) is recorded as link only and not worked around. Many sites refuse, so a person can save the page in their own browser and attach it.
+- **Three levels of consolidation.** A summary per source, key points anchored to exact quotations, and facts that passed an independent check. `tools/q brief` returns them in reverse order, most reliable first, so an agent loads a few hundred tokens instead of whole documents.
 - **A fact needs a verified source and a logged check.** `tools/facts.py check` enforces both, and rejects a fact supported only by a weak source type such as an encyclopedia.
 - **Copies stay local.** Git holds records, hashes, notes and your own datasets (`sources/own--*/`), not other people's pages. Back up `sources/` yourself.
 

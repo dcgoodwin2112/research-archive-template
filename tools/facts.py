@@ -10,7 +10,8 @@ with recheck_by (YYYY-MM-DD). Rules checked:
   that is not in archive.json "weak_types" (for example an encyclopedia: fine for leads, not as sole support);
 - `check` names at least one verification-log row as "notes/<file>.md #<n>", and that file has a table row
   whose first cell is <n>;
-- a fast-changing fact has a recheck_by date.
+- a fast-changing fact has a recheck_by date;
+- optional point_ids (data/points.jsonl): each must exist, be checked, and belong to one of the fact's sources.
 The template holds the prose; the line {{facts}} is replaced by one table per section, in file order.
 """
 import os, re, sys
@@ -52,6 +53,7 @@ def log_rows(path, cache={}):
 def problems(facts, recs):
     by = {r["id"]: r for r in recs}
     weak = set(L.config().get("weak_types", []))
+    points = {p["id"]: p for p in L.read_jsonl(L.POINTS)}
     bad, seen = [], set()
     for f in facts:
         fid = f.get("id", "?")
@@ -78,6 +80,12 @@ def problems(facts, recs):
                 bad.append(f"{fid}: no file {path}")
             elif n not in rows:
                 bad.append(f"{fid}: {path} has no table row {n}")
+        for pid in f.get("point_ids", []):
+            pt = points.get(pid)
+            if not pt:
+                bad.append(f"{fid}: unknown point {pid}")
+            elif pt["status"] != "checked" or pt["source_id"] not in f["source_ids"]:
+                bad.append(f"{fid}: point {pid} must be checked and belong to one of the fact's sources")
         if f.get("fast_changing") and not L.DATE.match(f.get("recheck_by") or ""):
             bad.append(f"{fid}: a fast-changing fact needs recheck_by (YYYY-MM-DD)")
     return bad

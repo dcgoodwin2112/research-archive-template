@@ -16,6 +16,7 @@ def P(*parts):
 
 CONFIG, RECORDS, FACTS, MANIFEST, DB = (P("archive.json"), P("data", "sources.jsonl"), P("data", "facts.jsonl"),
                                          P("data", "captures.jsonl"), P("data", "archive.db"))
+POINTS = P("data", "points.jsonl")
 SHEET, SHEET_TEMPLATE = P("reports", "facts-sheet.md"), P("templates", "facts-sheet.md")
 
 VERIFICATION = ("verified", "secondary", "snippet", "unreviewed")

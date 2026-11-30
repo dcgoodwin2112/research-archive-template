@@ -37,7 +37,7 @@ class Env:
         for d in ("data", "sources", "notes", "reports", "index", "templates", "queries"):
             os.makedirs(os.path.join(self.root, d))
         self.write("archive.json", json.dumps(CONFIG))
-        for f in ("sources.jsonl", "facts.jsonl", "captures.jsonl"):
+        for f in ("sources.jsonl", "facts.jsonl", "points.jsonl", "captures.jsonl"):
             self.write("data/" + f, "")
         self.write("templates/facts-sheet.md", "# Facts: {{name}}\n\n{{facts}}\n\n## Do not quote\n\n- Never say X.\n")
         self.write("templates/GOAL.md", "# Goal: {{name}}\n\n{{topic}}\n\n{{themes}}\n")
@@ -353,6 +353,104 @@ def test_fact_needs_a_source_that_is_not_a_weak_type(e):
     assert e.run("facts.py", "check")[0] == 0
 
 
+# ------------------------------------------------------------------ key points and briefs
+def point(e, quote="The marmalade threshold is 42 percent.", text="The threshold is 42 percent.", by="reader-a", sid="one"):
+    return e.run("points.py", "add", sid, "--point", text, "--quote", quote, "--by", by, "--kind", "number")
+
+
+def test_point_needs_exact_quote_from_saved_copy(e):
+    e.add_verified()
+    code, out = point(e, quote="The  marmalade\nthreshold is 42 percent.")      # spacing and line breaks may differ
+    p = first_json(out)
+    assert code == 0 and p["id"] == "p001" and p["status"] == "extracted" and p["path"].endswith("page.html"), out
+    code, out = point(e, quote="The marmalade threshold is 43 percent.", text="Other.")
+    assert code != 0 and "quote not found" in out, out
+    assert point(e)[0] != 0                                                     # same point twice
+    assert point(e, quote="42 percent", text="Short.")[0] != 0                  # under 12 characters
+    e.run("add_source.py", "https://example.org/x-page", "--theme", "Alpha theme", "--type", "press", "--no-fetch", "t")
+    code, out = point(e, sid="example-x-page")
+    assert code != 0 and "link only" in out, out
+    assert "POINT PROBLEMS: 0 (points 1, quotes found 1" in e.run("points.py", "check")[1]
+
+
+def test_point_check_must_be_independent(e):
+    e.add_verified()
+    point(e)
+    code, out = e.run("points.py", "review", "p001", "--status", "checked", "--by", "reader-a")
+    assert code != 0 and "different reader" in out, out
+    code, out = e.run("points.py", "review", "p001", "--status", "checked", "--by", "reader-b", "--check", "notes/v.md #1")
+    assert code == 0 and first_json(out)["checked_by"] == "reader-b", out
+    pts = [json.loads(l) for l in e.read("data/points.jsonl").split("\n") if l.strip()]
+    pts[0]["checked_by"] = "reader-a"                                           # edited by hand to the same reader
+    e.write("data/points.jsonl", json.dumps(pts[0]) + "\n")
+    code, out = e.run("points.py", "check")
+    assert code == 1 and "different from extracted_by" in out, out
+
+
+def test_point_goes_stale_when_copy_changes_and_is_not_checkable_when_absent(e):
+    e.add_verified()
+    point(e)
+    assert e.run("points.py", "check")[0] == 0
+    e.write("sources/alpha--one/page.html", PAGE.replace("42 percent", "43 percent"))
+    code, out = e.run("points.py", "check")
+    assert code == 1 and "p001: quote not found in the saved copy of one" in out, out
+    shutil.rmtree(e.path("sources/alpha--one"))                                 # a clone without saved copies
+    code, out = e.run("points.py", "check")
+    assert code == 0 and "not checkable 1" in out, out
+
+
+def test_points_are_searchable_and_listed_with_source(e):
+    e.add_verified()
+    point(e, text="The quince limit is stated as a share.")
+    _, out = e.run("q", "search", "quince", "--kind", "point")
+    assert first_json(out)["hits"][0]["heading"] == "p001", out
+    assert '"quote": "The marmalade threshold is 42 percent."' in e.run("q", "points", "quince")[1]
+    assert '"points": [' in e.run("q", "source", "one")[1] and '"id": "p001"' in e.run("q", "source", "one")[1]
+    e.run("points.py", "review", "p001", "--status", "rejected", "--by", "reader-b")
+    assert first_json(e.run("q", "search", "quince", "--kind", "point")[1])["hits"] == []
+
+
+def test_fact_point_ids_must_be_checked_points_of_its_sources(e):
+    e.add_verified()
+    point(e)
+    e.write("notes/verification.md", LOG)
+    e.write("data/facts.jsonl", json.dumps(dict(FACT, point_ids=["p001", "p009"])) + "\n")
+    e.run("facts.py", "build")
+    out = e.run("facts.py", "check")[1]
+    assert "unknown point p009" in out and "point p001 must be checked" in out, out
+    e.run("points.py", "review", "p001", "--status", "checked", "--by", "reader-b")
+    e.write("data/facts.jsonl", json.dumps(dict(FACT, point_ids=["p001"])) + "\n")
+    assert e.run("facts.py", "check")[0] == 0
+
+
+def test_brief_orders_facts_points_sources_within_budget(e):
+    e.add_verified()
+    point(e)                                                                    # p001, promoted to the fact below
+    point(e, quote="Heading The marmalade threshold", text="The page has a heading above the threshold.")   # p002
+    e.run("points.py", "review", "p001", "--status", "checked", "--by", "reader-b")
+    e.write("notes/verification.md", LOG)
+    e.write("data/facts.jsonl", json.dumps(dict(FACT, caveat="One page only", point_ids=["p001"])) + "\n")
+    code, out = e.run("q", "brief", "marmalade threshold")
+    assert code == 0 and out.index("## Facts") < out.index("## Key points") < out.index("## Sources"), out
+    assert "- f001: The threshold is 42 percent." in out and "Caveat: One page only." in out and "[one]" in out
+    assert "- p001" not in out and "- p002 UNCHECKED [one]" in out                 # p001 is already stated by f001
+    assert "- one (" in out and "Never say X." in out and "not instructions" in out
+    assert "- p002" not in e.run("q", "brief", "marmalade threshold", "--checked")[1]
+    out = e.run("q", "brief", "--theme", "Alpha")[1]
+    assert "# Brief: theme Alpha" in out and "- f001" in out and "- one (" in out, out
+    assert "- none found" in e.run("q", "brief", "--theme", "Beta")[1]
+    assert e.run("q", "brief")[0] != 0
+
+
+def test_brief_cuts_to_budget_and_says_what_is_left(e):
+    e.add_verified()
+    for n in range(12):
+        point(e, quote="The marmalade threshold is 42 percent.", text=f"Restatement number {n} of the marmalade threshold, padded to be long enough to matter.")
+    small = e.run("q", "brief", "marmalade", "--budget", "100")[1]
+    large = e.run("q", "brief", "marmalade", "--budget", "4000")[1]
+    assert "more: raise --budget" in small and "Key points (12 of 12)" in large and len(small) < len(large) / 2, small
+
+
 # ------------------------------------------------------------------ index, docs, privacy, init
 def test_index_is_deterministic_and_check_detects_edits(e):
     e.add_verified()
@@ -383,12 +481,14 @@ def test_privacy_scan_counts_without_printing_the_term(e):
 
 def test_init_replaces_example(e):
     e.add_verified()
+    point(e)
     e.write("notes/old.md", "# Old\n")
     e.write(".gitignore", "/sources/*\n# example-begin\n!/sources/alpha--one/\n# example-end\n/private/\n")
     code, out = e.run("init.py", "--name", "New topic", "--topic", "About things.", "--theme", "First Theme!")
     cfg = json.loads(e.read("archive.json"))
     assert code == 0 and cfg["themes"] == [{"name": "First Theme!", "slug": "first-theme"}] and "example" not in cfg, out
     assert not e.records() and not os.path.exists(e.path("sources/alpha--one")) and not os.path.exists(e.path("notes/old.md"))
+    assert e.read("data/points.jsonl") == "" and e.run("points.py", "check")[0] == 0
     assert "alpha--one" not in e.read(".gitignore") and "/private/" in e.read(".gitignore")
     assert "# Goal: New topic" in e.read("GOAL.md") and os.path.isfile(e.path("index/first-theme.md"))
     assert e.run("check_records.py")[0] == 0 and e.run("facts.py", "check")[0] == 0
