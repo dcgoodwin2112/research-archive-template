@@ -6,6 +6,9 @@ Usage: python3 -I tools/points.py add <source-id> --point "One statement." --quo
                                       [--kind finding|number|date|definition|quotation|recommendation|limitation]
                                       [--by NAME]
        python3 -I tools/points.py review <point-id> --status checked|rejected --by NAME [--check "notes/x.md #3"]
+       python3 -I tools/points.py recheck [<source-id> ...]
+       python3 -I tools/points.py requote <point-id> --quote "the words in the newest copy"
+       python3 -I tools/points.py keep <point-id> --reason "why the point still stands as history"
        python3 -I tools/points.py conflict <point-id> <point-id> [...] --about "what the sources disagree on"
        python3 -I tools/points.py resolve <conflict-id> --resolution "which reading holds, and why"
                                           [--not-a-conflict]
@@ -26,6 +29,15 @@ Rules (add refuses, check reports):
   point in an open conflict (tools/facts.py check).
 Because the quote is tested against the saved copy on every check, a copy that is replaced or edited shows up as
 a point whose quote is gone.
+
+Stale points. A source can have later copies (tools/recapture.py keeps one whenever the page's text changes).
+recheck tests every point's quote against the newest copy of its source; recapture runs it for you. A point
+whose quote is no longer there is marked stale (gone_from, gone_on): the page stopped saying it, or says it in
+other words. A stale point is not an error and does not fail the check, but briefs flag it and facts promoted
+from it are listed by `tools/q facts --stale`. Settle each one:
+- the page says the same thing in new words: requote (the point returns to "extracted" and needs a new check);
+- the page no longer says it, and the point matters as a record of what it said: keep, with the reason;
+- the point is no longer true or useful: review --status rejected.
 """
 import argparse, json, os, re, sys, unicodedata
 
@@ -36,7 +48,7 @@ import extract_text as X
 KINDS = ("finding", "number", "date", "definition", "quotation", "recommendation", "limitation")
 STATUS = ("extracted", "checked", "rejected")
 ORDER = ("id", "source_id", "point", "quote", "kind", "status", "path", "where", "extracted_by", "checked_by",
-         "check", "added")
+         "check", "added", "gone_from", "gone_on", "historical")
 _MAP = str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"', "–": "-", "—": "-",
                       "‑": "-", " ": " "})
 
@@ -56,10 +68,12 @@ def where(quote, raw):
 def source_texts(rec, saved, raw=False):
     """{relative path: text} for the source's saved text-format files that are on disk and yield text; normalised
     for quote matching unless raw."""
-    todo = []
-    for i in rec.get("local", []):
-        for rel in saved.files(i["path"]):
-            if X.kind(rel) and os.path.isfile(L.P(rel)):
+    todo, seen = [], set()
+    paths = [i["path"] for i in rec.get("local", [])] + [c["path"] for c in rec.get("captures", [])]   # later copies too
+    for path in paths:
+        for rel in saved.files(path):
+            if rel not in seen and X.kind(rel) and os.path.isfile(L.P(rel)):
+                seen.add(rel)
                 todo.append((rel, L.sha256(L.P(rel))))   # the file as it is now, not as the manifest recorded it
     texts = X.extract_all([(L.P(rel), sha) for rel, sha in todo])
     return {rel: texts[sha] if raw else norm(texts[sha]) for rel, sha in todo if texts.get(sha, "").strip()}
@@ -68,6 +82,85 @@ def source_texts(rec, saved, raw=False):
 def locate(quote, texts):
     q = norm(quote)
     return next((rel for rel, t in sorted(texts.items()) if q in t), None)
+
+
+def save(points):
+    L.write_jsonl(L.POINTS, [{k: x[k] for k in ORDER if k in x} for x in points])
+
+
+def newest_copy(rec):
+    """Path of the most recently fetched copy, or None when the record lists no dated captures."""
+    caps = rec.get("captures", [])
+    return max(enumerate(caps), key=lambda t: (t[1].get("fetched", ""), t[0]))[1]["path"] if caps else None
+
+
+def is_stale(p):
+    return bool(p.get("gone_from")) and not p.get("historical") and p.get("status") != "rejected"
+
+
+def recheck(source_ids=None):
+    """Test each point's quote against the newest copy of its source and mark or clear gone_from.
+    Returns {source id: {"newest": path, "gone": [point ids], "present": n}} for sources that have a later copy."""
+    recs, points, saved = {r["id"]: r for r in L.read_jsonl(L.RECORDS)}, L.read_jsonl(L.POINTS), L.Saved()
+    out = {}
+    for sid in sorted({p["source_id"] for p in points if p.get("status") != "rejected"}):
+        r = recs.get(sid)
+        if not r or (source_ids and sid not in source_ids):
+            continue
+        newest = newest_copy(r)
+        mine = [p for p in points if p["source_id"] == sid and p.get("status") != "rejected"]
+        if not newest or newest in [i["path"] for i in r.get("local", [])]:     # no copy later than the original
+            for p in mine:
+                p.pop("gone_from", None), p.pop("gone_on", None)
+            continue
+        text = source_texts({"local": [{"path": newest}]}, saved).get(newest)
+        if not text:                        # not downloaded, or no extractor for the format: nothing can be said
+            continue
+        res = out[sid] = {"newest": newest, "gone": [], "present": 0}
+        for p in mine:
+            if norm(p["quote"]) in text:
+                res["present"] += 1
+                p.pop("gone_from", None), p.pop("gone_on", None)
+            else:
+                res["gone"].append(p["id"])
+                if p.get("gone_from") != newest:
+                    p.update(gone_from=newest, gone_on=L.TODAY)
+    save(points)
+    return out
+
+
+def cmd_requote(a):
+    recs, points = {r["id"]: r for r in L.read_jsonl(L.RECORDS)}, L.read_jsonl(L.POINTS)
+    p = next((x for x in points if x["id"] == a.id), None)
+    if not p:
+        sys.exit(f"no point {a.id!r}")
+    r = recs[p["source_id"]]
+    newest = newest_copy(r) or r["local"][0]["path"]
+    raws = source_texts({"local": [{"path": newest}]}, L.Saved(), raw=True)
+    if not 12 <= len(norm(a.quote)) <= 600:
+        sys.exit("quote must be 12 to 600 characters")
+    if newest not in raws or norm(a.quote) not in norm(raws[newest]):
+        sys.exit(f"quote not found in the newest copy ({newest}). Find the words with: tools/q text {r['id']} --grep \"...\"")
+    p.update(quote=a.quote.strip(), path=newest, status="extracted")
+    for k in ("gone_from", "gone_on", "historical", "checked_by", "check", "where"):
+        p.pop(k, None)
+    w = where(a.quote, raws[newest])
+    if w:
+        p["where"] = w
+    save(points)
+    print(json.dumps({k: p[k] for k in ORDER if k in p}, ensure_ascii=False, indent=1))
+
+
+def cmd_keep(a):
+    points = L.read_jsonl(L.POINTS)
+    p = next((x for x in points if x["id"] == a.id), None)
+    if not p:
+        sys.exit(f"no point {a.id!r}")
+    if not p.get("gone_from"):
+        sys.exit(f"{a.id} is not stale; nothing to keep")
+    p["historical"] = a.reason.strip()
+    save(points)
+    print(json.dumps({k: p[k] for k in ORDER if k in p}, ensure_ascii=False, indent=1))
 
 
 def problems(points, recs):
@@ -217,7 +310,7 @@ def cmd_review(a):
     p.update(status=a.status, checked_by=a.by)
     if a.check:
         p["check"] = a.check
-    L.write_jsonl(L.POINTS, [{k: x[k] for k in ORDER if k in x} for x in points])
+    save(points)
     print(json.dumps(p, ensure_ascii=False, indent=1))
 
 
@@ -230,6 +323,9 @@ def main():
     s = sub.add_parser("review"); s.add_argument("id")
     s.add_argument("--status", required=True, choices=("checked", "rejected")); s.add_argument("--by", required=True)
     s.add_argument("--check")
+    s = sub.add_parser("recheck"); s.add_argument("sources", nargs="*")
+    s = sub.add_parser("requote"); s.add_argument("id"); s.add_argument("--quote", required=True)
+    s = sub.add_parser("keep"); s.add_argument("id"); s.add_argument("--reason", required=True)
     s = sub.add_parser("conflict"); s.add_argument("ids", nargs="+"); s.add_argument("--about", required=True)
     s = sub.add_parser("resolve"); s.add_argument("id"); s.add_argument("--resolution", required=True)
     s.add_argument("--not-a-conflict", action="store_true")
@@ -239,6 +335,14 @@ def main():
         cmd_add(a)
     elif a.cmd == "review":
         cmd_review(a)
+    elif a.cmd == "recheck":
+        res = recheck(a.sources)
+        print(json.dumps(res, ensure_ascii=False, indent=1))
+        print(f"STALE POINTS: {sum(is_stale(p) for p in L.read_jsonl(L.POINTS))}")
+    elif a.cmd == "requote":
+        cmd_requote(a)
+    elif a.cmd == "keep":
+        cmd_keep(a)
     elif a.cmd == "conflict":
         cmd_conflict(a)
     elif a.cmd == "resolve":
@@ -251,6 +355,7 @@ def main():
             print(b)
         print(f"POINT PROBLEMS: {len(bad)} (points {len(points)}, quotes found {verified}, not checkable {unchecked}, "
               f"conflicts {len(conflicts)}, open {sum(c.get('status') == 'open' for c in conflicts)})")
+        print(f"STALE POINTS: {sum(is_stale(p) for p in points)}")
         sys.exit(1 if bad else 0)
 
 

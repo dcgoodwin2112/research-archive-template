@@ -51,7 +51,10 @@ CREATE TABLE points (              -- from data/points.jsonl: one statement per 
   status TEXT,                     -- extracted (not yet checked) | checked | rejected
   path TEXT,
   location TEXT,                   -- section heading or "Page N" where the quote sits; '' when unknown
-  extracted_by TEXT, checked_by TEXT, check_ref TEXT, added TEXT);
+  extracted_by TEXT, checked_by TEXT, check_ref TEXT, added TEXT,
+  gone_from TEXT, gone_on TEXT,    -- newest copy that no longer holds the quote, and when that was noticed; '' otherwise
+  historical TEXT,                 -- reason the point is kept although the page no longer says it; '' otherwise
+  stale INTEGER);                  -- 1: quote gone from the newest copy and not yet settled
 CREATE INDEX i_points_source ON points(source_id);
 CREATE TABLE questions (           -- from data/questions.jsonl: what the archive does not know yet
   id TEXT PRIMARY KEY, question TEXT, status TEXT,   -- open | answered | dropped
@@ -207,9 +210,11 @@ def main():
                 f"{f['fact']}\n\n{f.get('caveat', '')}")
     points = L.read_jsonl(L.POINTS)
     for x in points:
-        db.execute("INSERT INTO points VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+        db.execute("INSERT INTO points VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                    (x["id"], x["source_id"], x["point"], x["quote"], x.get("kind", "finding"), x["status"],
-                    x.get("path"), x.get("where", ""), x.get("extracted_by"), x.get("checked_by"), x.get("check"), x.get("added")))
+                    x.get("path"), x.get("where", ""), x.get("extracted_by"), x.get("checked_by"), x.get("check"), x.get("added"),
+                    x.get("gone_from", ""), x.get("gone_on", ""), x.get("historical", ""),
+                    int(bool(x.get("gone_from")) and not x.get("historical") and x["status"] != "rejected")))
         if x["status"] != "rejected" and x["source_id"] in title_of:
             add_doc("point", x["source_id"], "data/points.jsonl", x["id"], origin_of[x["source_id"]], 0,
                     title_of[x["source_id"]], f"{x['point']}\n\n{x['quote']}")
@@ -258,6 +263,7 @@ def main():
         "extract_version": X.VERSION, "pdf_extractor": X.pdf_tool() or ("none: PDF text is not searchable" if pdfs else "none"),
         "docs": one("SELECT count(*) FROM docs"), "facts": len(facts), "points": len(points),
         "points_checked": sum(x["status"] == "checked" for x in points),
+        "points_stale": one("SELECT count(*) FROM points WHERE stale = 1"),
         "questions_open": sum(x["status"] == "open" for x in questions),
         "conflicts_open": sum(x["status"] == "open" for x in conflicts), "tables": json.dumps(tables),
         "no_text_files": json.dumps(no_text),

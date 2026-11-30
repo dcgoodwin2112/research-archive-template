@@ -9,6 +9,10 @@ Usage: python3 -I tools/recapture.py <id> [<id> ...]
   are compared by extracted text, so a page whose markup differs on every load is not reported as changed.
 - Changed: the new copy is kept beside the old one as <name>.<YYYY-MM-DD><ext> and added to `captures`. The record
   keeps pointing at the original copy; read the new one and edit the record if the facts changed.
+- The comparison is with the newest copy already held, so a page that changed once is not stored again on every
+  run, and a page that changes back is stored as a change.
+- After a change, each key point of the source is tested against the new copy. Points whose quotation is no
+  longer there are marked stale and listed under "points_gone" (tools/points.py explains how to settle them).
 Prints one JSON line per source and adds kept files to data/captures.jsonl.
 """
 import datetime, json, os, sys
@@ -17,6 +21,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lib as L
 import captures
 import extract_text as X
+import points as PT
 
 
 def text_of(path):
@@ -36,6 +41,7 @@ def main():
     recs = L.read_jsonl(L.RECORDS)
     by = {r["id"]: r for r in recs}
     ua = f"curl/{L.curl_version()}"
+    changed = []
     for rid in want:
         r = by.get(rid)
         if not r:
@@ -51,27 +57,38 @@ def main():
             caps.append({"path": local[0], "sha256": L.sha256(old),
                          "fetched": datetime.date.fromtimestamp(os.path.getmtime(old)).isoformat()})
         stem = os.path.splitext(os.path.basename(old))[0]
-        new, reason = L.fetch(r["url"], os.path.dirname(old), f"{stem}.{L.TODAY}")
+        name, n = f"{stem}.{L.TODAY}", 2                # never overwrite a copy already kept today
+        while any(f.startswith(name + ".") for f in os.listdir(os.path.dirname(old))):
+            name, n = f"{stem}.{L.TODAY}-{n}", n + 1
+        new, reason = L.fetch(r["url"], os.path.dirname(old), name)
         if reason:
             print(json.dumps({"id": rid, "result": "not fetched", "reason": reason, "user_agent": ua}))
             continue
         sha = L.sha256(new)
-        same_text = text_of(new) is not None and text_of(new) == text_of(old)
-        if sha in {c["sha256"] for c in caps} or same_text:
+        latest = max(enumerate(caps), key=lambda t: (t[1].get("fetched", ""), t[0]))[1]
+        same_bytes = sha == latest["sha256"]
+        same_text = (not same_bytes and text_of(new) is not None and os.path.isfile(L.P(latest["path"]))
+                     and text_of(new) == text_of(L.P(latest["path"])))
+        if same_bytes or same_text:
             os.remove(new)
-            hdr = os.path.join(os.path.dirname(old), f"{stem}.{L.TODAY}.hdr")
+            hdr = os.path.join(os.path.dirname(old), f"{name}.hdr")
             if os.path.exists(hdr):
                 os.remove(hdr)
             r["checked"] = L.TODAY
             print(json.dumps({"id": rid, "result": "unchanged", "user_agent": ua,
-                              "compared": "text (bytes differ)" if same_text and sha not in {c["sha256"] for c in caps} else "bytes"}))
+                              "compared": "text (bytes differ)" if same_text else "bytes"}))
         else:
             rel = os.path.relpath(new, L.ROOT)
             caps.append({"path": rel, "fetched": L.TODAY, "sha256": sha})
-            print(json.dumps({"id": rid, "result": "changed", "new_copy": rel, "previous": local[0], "user_agent": ua,
-                              "note": "the text differs (or the format is compared by bytes); read the new copy before editing the record"}))
+            changed.append({"id": rid, "result": "changed", "new_copy": rel, "previous": latest["path"], "user_agent": ua,
+                            "note": "the text differs (or the format is compared by bytes); read the new copy before editing the record"})
     L.write_jsonl(L.RECORDS, [L.ordered(r) for r in recs])
     captures.update()
+    stale = PT.recheck([c["id"] for c in changed]) if changed else {}
+    for c in changed:
+        if c["id"] in stale:
+            c["points_gone"], c["points_still_present"] = stale[c["id"]]["gone"], stale[c["id"]]["present"]
+        print(json.dumps(c))
 
 
 if __name__ == "__main__":

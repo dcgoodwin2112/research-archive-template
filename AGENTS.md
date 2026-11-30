@@ -10,7 +10,7 @@ Do not grep `sources/` or read the index tables. Use the database (`data/archive
 tools/q brief "your question" --budget 1500
 ```
 
-It returns, within about that many tokens: matching facts (quotable, with caveats), then key points (each with its quotation; `UNCHECKED` ones are leads only), then source summaries, then open conflicts and open questions on the topic, then the "do not quote" list. A point marked `DISPUTED` is contradicted by another source: report the disagreement, not one side. Add `--theme NAME` to limit it, or give only `--theme` for everything in a theme. Go deeper only where the brief is not enough:
+It returns, within about that many tokens: matching facts (quotable, with caveats), then key points (each with its quotation; `UNCHECKED` ones are leads only), then source summaries, then open conflicts and open questions on the topic, then the "do not quote" list. A point marked `DISPUTED` is contradicted by another source: report the disagreement, not one side. A point marked `STALE`, or a fact marked `RECHECK BEFORE QUOTING`, rests on words the page no longer contains: say so, or settle it first. Add `--theme NAME` to limit it, or give only `--theme` for everything in a theme. Go deeper only where the brief is not enough:
 
 ```bash
 tools/q search "words" --verified
@@ -67,7 +67,11 @@ python3 -I tools/points.py add <id> --point "One statement." --quote "exact word
 Key points are how the archive remembers what a source says. Extract them for every source a round relies on: the findings, numbers, dates, definitions and stated limitations a later reader would otherwise have to reread the source to find. The tool refuses a quote that is not in the saved copy. Do not mark your own points checked; a different reader does that with `tools/points.py review <point-id> --status checked --by <name>`.
 
 - **Refused pages:** when a site refuses the request, the record is link only. Tell the person; they can save the page from their own browser and hand you the file. Store it with `python3 -I tools/review.py <id> --attach <file>`, or for a new source `add_source.py <url> --from-file <file>`. Never fetch it another way yourself.
-- `python3 -I tools/recapture.py <id>` fetches a page again and reports whether its text changed.
+- `python3 -I tools/recapture.py <id>` fetches a page again and reports whether its text changed. If it did, the output lists `points_gone`: key points whose quotation is no longer on the page. Settle each one (`tools/q points --stale` lists them):
+  - same claim in new words: `python3 -I tools/points.py requote <point-id> --quote "the new words"` (it then needs a fresh check);
+  - the page dropped the claim but the point matters as history: `python3 -I tools/points.py keep <point-id> --reason "..."`;
+  - no longer true or useful: `python3 -I tools/points.py review <point-id> --status rejected --by <name>`.
+  Then recheck any fact listed by `tools/q facts --stale`.
 - `python3 -I tools/link_check.py` runs only when a person asks.
 - Run `python3 -I tools/captures.py update` only after placing files under `sources/` by hand.
 

@@ -14,7 +14,7 @@ Work proceeds in rounds. Each round has one question, one batch name and one or 
 6. **Verify.** A different reader, human or agent, without the note author's context, rereads each point and claim in the saved copy, marks points `checked` or `rejected`, and writes a verification log.
 7. **Promote.** Checked points that a report will rely on become facts in `data/facts.jsonl`, with caveats and `point_ids`. Claims that fail go to the sheet's "Do not quote" list when they are tempting.
 8. **Write.** Reports in `reports/` take numbers, dates and quotations only from the facts sheet.
-9. **Maintain.** Recheck fast-changing facts by their date (`tools/q facts --stale`); recapture pages that matter (`tools/recapture.py`).
+9. **Maintain.** Recapture pages that matter (`tools/recapture.py`) and settle the stale points it reports. Recheck facts listed by `tools/q facts --stale`: those past their date and those promoted from a stale point.
 
 Step 6 is the step most often skipped and the one that catches the most errors: wrong dates, paraphrases presented as quotations, and claims taken from a search snippet.
 
@@ -70,10 +70,21 @@ The layer between a source's full text and the facts sheet. A summary says what 
 | `status` | `extracted`, `checked` or `rejected` |
 | `extracted_by`, `checked_by` | Who wrote it and who checked it; they must differ |
 | `check`, `path`, `where`, `added` | Verification-log row; the file the quote was found in; its section heading or `Page N`; date |
+| `gone_from`, `gone_on`, `historical` | Set by `recheck` when the newest copy lacks the quote; the reason a point is kept regardless |
 
 What the quote check does and does not show: the words are in the copy, so the point cannot cite a source that never said them, and a copy that later changes is flagged. It does not show the point reads the words correctly; that is what `checked` means.
 
 Extract on demand, not for every source: start with the sources a round's findings rest on.
+
+### Stale points
+
+Pages change. `tools/recapture.py` keeps a new copy when a page's text differs from the newest copy held, then tests each of the source's points against it (`tools/points.py recheck` does the same without fetching). A point whose quotation is gone is stale: `gone_from` names the copy, `gone_on` the date. Stale points do not fail `tools/check.sh`, because the earlier copy still holds the quote; the summary line counts them, briefs flag them, and `tools/q facts --stale` lists facts promoted from them.
+
+| Situation | Command | Effect |
+|---|---|---|
+| The page says it in other words | `points.py requote <id> --quote "..."` | New quote, tested against the newest copy; status returns to `extracted` |
+| The page dropped it; the point records what it used to say | `points.py keep <id> --reason "..."` | Marked `historical`; no longer counted as stale |
+| It is no longer true or useful | `points.py review <id> --status rejected --by <name>` | Leaves briefs and search |
 
 ## Open questions (`data/questions.jsonl`)
 

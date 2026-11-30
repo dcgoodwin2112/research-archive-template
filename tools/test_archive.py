@@ -44,7 +44,9 @@ class Env:
         self.write("templates/facts-sheet.md", "# Facts: {{name}}\n\n{{facts}}\n\n## Do not quote\n\n- Never say X.\n")
         self.write("templates/GOAL.md", "# Goal: {{name}}\n\n{{topic}}\n\n{{themes}}\n")
         self.write("templates/README.md", "# {{name}}\n")
-        self.write("queries/unreviewed.sql", "-- Unreviewed\nSELECT id FROM sources WHERE verification = 'unreviewed';\n")
+        for f in os.listdir(os.path.join(TOOLS, "..", "queries")):          # the shipped saved queries, so they stay valid
+            if f.endswith(".sql"):
+                shutil.copy(os.path.join(TOOLS, "..", "queries", f), self.path("queries/" + f))
         self.page("page.html", PAGE)
         self.page("small.html", "<html><title>Blocked</title></html>")
         handler = functools.partial(Quiet, directory=self.web)
@@ -526,6 +528,94 @@ def test_brief_cuts_to_budget_and_says_what_is_left(e):
     small = e.run("q", "brief", "marmalade", "--budget", "100")[1]
     large = e.run("q", "brief", "marmalade", "--budget", "4000")[1]
     assert "more: raise --budget" in small and "Key points (12 of 12)" in large and len(small) < len(large) / 2, small
+
+
+# ------------------------------------------------------------------ stale points
+def stale_setup(e):
+    """Source "one" with p001 (the 42 percent sentence, checked, promoted to f001) and p002 (the heading)."""
+    e.add_verified()
+    point(e)
+    point(e, quote="Heading The marmalade threshold", text="The page has a heading.")
+    e.run("points.py", "review", "p001", "--status", "checked", "--by", "reader-b")
+    e.write("notes/verification.md", LOG)
+    e.write("data/facts.jsonl", json.dumps(dict(FACT, point_ids=["p001"])) + "\n")
+    e.run("facts.py", "build")
+
+
+def recaptured(out):
+    return [json.loads(l) for l in out.split("\n") if l.startswith("{")][0]
+
+
+def test_recapture_marks_points_gone_from_the_new_copy(e):
+    stale_setup(e)
+    e.page("page.html", PAGE.replace("42 percent", "45 percent"))
+    res = recaptured(e.run("recapture.py", "one")[1])
+    assert res["result"] == "changed" and res["points_gone"] == ["p001"] and res["points_still_present"] == 1, res
+    pts = {p["id"]: p for p in first_json(e.run("q", "points")[1])["rows"]}
+    assert pts["p001"]["stale"] == 1 and pts["p001"]["gone_from"].endswith(".html") and pts["p002"]["stale"] == 0, pts
+    code, out = e.run("points.py", "check")                 # stale is reported, not failed: the old copy still holds the quote
+    assert code == 0 and "POINT PROBLEMS: 0" in out and "STALE POINTS: 1" in out, out
+    assert [p["id"] for p in first_json(e.run("q", "points", "--stale")[1])["rows"]] == ["p001"]
+    stale_facts = first_json(e.run("q", "facts", "--stale")[1])["rows"]
+    assert stale_facts[0]["id"] == "f001" and stale_facts[0]["stale_points"] == ["p001"], stale_facts
+    assert '"id": "f001"' in e.run("q", "saved", "stale-facts")[1]
+    out = e.run("q", "brief", "marmalade threshold heading")[1]
+    assert "RECHECK BEFORE QUOTING: p001 is no longer in the current page." in out, out
+    assert e.run("captures.py", "verify")[0] == 0 and e.run("facts.py", "check")[0] == 0
+
+
+def test_recapture_compares_with_newest_copy_and_notices_a_revert(e):
+    stale_setup(e)
+    e.page("page.html", PAGE.replace("42 percent", "45 percent"))
+    e.run("recapture.py", "one")
+    res = recaptured(e.run("recapture.py", "one")[1])        # still the changed page: not stored again
+    assert res["result"] == "unchanged" and len(e.records()[0]["captures"]) == 2, res
+    assert "STALE POINTS: 1" in e.run("points.py", "check")[1]
+    e.page("page.html", PAGE + "<!-- reverted -->")           # the 42 percent sentence is back
+    e.run("review.py", "one", "--summary", "x")              # (no-op edit; keeps the test honest about ordering)
+    recs = e.records()                                       # give the copies distinct fetch dates, oldest first
+    recs[0]["captures"][0]["fetched"], recs[0]["captures"][1]["fetched"] = "2026-01-01", "2026-02-01"
+    os.rename(e.path(recs[0]["captures"][1]["path"]), e.path("sources/alpha--one/page.2026-02-01.html"))
+    os.rename(e.path(recs[0]["captures"][1]["path"].replace(".html", ".hdr")), e.path("sources/alpha--one/page.2026-02-01.hdr"))
+    recs[0]["captures"][1]["path"] = "sources/alpha--one/page.2026-02-01.html"
+    e.set_records(recs)
+    e.run("captures.py", "update", "--accept-changes")
+    res = recaptured(e.run("recapture.py", "one")[1])
+    assert res["result"] == "changed" and res["points_gone"] == [] and res["points_still_present"] == 2, res
+    assert "STALE POINTS: 0" in e.run("points.py", "check")[1]
+
+
+def test_requote_and_keep_settle_a_stale_point(e):
+    stale_setup(e)
+    e.page("page.html", PAGE.replace("The marmalade threshold is 42 percent.", "For marmalade the limit is forty-two percent."))
+    e.run("recapture.py", "one")
+    code, out = e.run("points.py", "requote", "p001", "--quote", "The marmalade threshold is 42 percent.")
+    assert code != 0 and "not found in the newest copy" in out, out
+    code, out = e.run("points.py", "requote", "p001", "--quote", "For marmalade the limit is forty-two percent.")
+    p = first_json(out)
+    assert code == 0 and p["status"] == "extracted" and "checked_by" not in p and "gone_from" not in p, out
+    assert p["path"] != "sources/alpha--one/page.html"
+    assert "point p001 must be checked" in e.run("facts.py", "check")[1]      # the fact needs its point checked again
+    # p002 quoted the heading together with the old sentence, so it is stale too; keep it as history
+    assert [x["id"] for x in first_json(e.run("q", "points", "--stale")[1])["rows"]] == ["p002"]
+    assert e.run("points.py", "keep", "p001", "--reason", "x")[0] != 0        # not stale
+    code, out = e.run("points.py", "keep", "p002", "--reason", "Shows the earlier wording.")
+    assert code == 0 and "STALE POINTS: 0" in e.run("points.py", "check")[1], out
+    assert "HISTORICAL (the page no longer says this; kept: Shows the earlier wording.)" in e.run("q", "brief", "heading")[1]
+
+
+def test_recheck_command_and_rejected_points(e):
+    stale_setup(e)
+    e.page("page.html", PAGE.replace("42 percent", "45 percent"))
+    e.run("recapture.py", "one")
+    pts = [json.loads(l) for l in e.read("data/points.jsonl").split("\n") if l.strip()]
+    for p in pts:
+        p.pop("gone_from", None), p.pop("gone_on", None)     # as if recorded before staleness was tracked
+    e.write("data/points.jsonl", "".join(json.dumps(p) + "\n" for p in pts))
+    code, out = e.run("points.py", "recheck")
+    assert code == 0 and first_json(out)["one"]["gone"] == ["p001"] and "STALE POINTS: 1" in out, out
+    e.run("points.py", "review", "p001", "--status", "rejected", "--by", "reader-c")
+    assert "STALE POINTS: 0" in e.run("points.py", "check")[1]
 
 
 # ------------------------------------------------------------------ open questions and conflicts

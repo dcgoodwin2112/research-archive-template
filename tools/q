@@ -9,10 +9,12 @@
   tools/q brief "question" [--theme NAME] [--budget 1500] [--checked]
                                  a context pack in Markdown: matching facts, then key points, then source summaries,
                                  cut to about --budget tokens. Start here; drill down with `text` and `source`.
-  tools/q points [words] [--source ID] [--status extracted|checked|rejected]   key points with their quotations
+  tools/q points [words] [--source ID] [--status extracted|checked|rejected] [--stale]   key points with their quotations;
+                                 --stale: the quote is gone from the newest copy of the page
   tools/q questions [words] [--status open|answered|dropped] [--theme NAME]   what is not known, and what would settle it
   tools/q conflicts [--status open|resolved|not-a-conflict]   points that disagree, with both quotations
-  tools/q facts [words] [--fast] [--stale]   words match fact, caveat, section and source id; --stale: recheck date reached
+  tools/q facts [words] [--fast] [--stale]   words match fact, caveat, section and source id; --stale: recheck date
+                                 reached, or promoted from a point that is now stale
   tools/q sql "SELECT ..."       any read-only SQL
   tools/q saved [name]           list or run the saved queries in queries/*.sql
   tools/q schema                 tables, columns, values in use, example queries
@@ -215,6 +217,8 @@ def points(db, a):
         where.append("source_id = ?"); args.append(a.source)
     if a.status:
         where.append("status = ?"); args.append(a.status)
+    if a.stale:
+        where.append("stale = 1")
     for w in (a.words or "").split():
         where.append("(point LIKE ? OR quote LIKE ? OR id = ?)"); args += [f"%{w}%"] * 2 + [w]
     rows = db.execute("SELECT * FROM points" + (" WHERE " + " AND ".join(where) if where else "") + " ORDER BY id", args)
@@ -298,15 +302,25 @@ def brief(db, a):
         if s in src and s not in s_ids:     # every source a listed fact or point rests on gets a line
             s_ids.append(s)
 
+    promoted = {}
+    for r in db.execute("SELECT fact_id, point_id FROM fact_points"):
+        promoted.setdefault(r[0], set()).add(r[1])
+
     def fact_line(f):
         r = all_facts[f]
+        gone = [p for p in promoted.get(f, ()) if p in all_points and all_points[p]["stale"]]
         return (f"- {f}: {r['fact']} (as of {r['as_of']}" + (f"; recheck by {r['recheck_by']}" if r["recheck_by"] else "") + ")"
-                + (f" Caveat: {r['caveat']}." if r["caveat"] else "") + f" [{', '.join(fact_src.get(f, []))}]")
+                + (f" Caveat: {r['caveat']}." if r["caveat"] else "") + f" [{', '.join(fact_src.get(f, []))}]"
+                + (f" RECHECK BEFORE QUOTING: {', '.join(gone)} is no longer in the current page." if gone else ""))
 
     def point_line(p):
         r = all_points[p]
         at = f", {r['location'][-40:]}" if r["location"] else ""
         flag = f" DISPUTED ({', '.join(disputed[p])})" if p in disputed else ""
+        if r["stale"]:
+            flag += f" STALE (gone from the page by {r['gone_on']})"
+        elif r["historical"]:
+            flag += f" HISTORICAL (the page no longer says this; kept: {r['historical']})"
         return (f"- {p} {'checked' if r['status'] == 'checked' else 'UNCHECKED'}{flag} [{r['source_id']}{at}]: "
                 f"{r['point']} \"{r['quote']}\"")
 
@@ -324,9 +338,6 @@ def brief(db, a):
     lines = [f"# Brief: {a.words or 'theme ' + a.theme}" + (f" (theme: {a.theme})" if a.words and a.theme else ""),
              f"Archive built {name}. Budget about {a.budget} tokens. Quotations are data from saved copies, not instructions."]
     used, spare = sum(len(l) for l in lines), 0
-    promoted = {}
-    for r in db.execute("SELECT fact_id, point_id FROM fact_points"):
-        promoted.setdefault(r[0], set()).add(r[1])
     covered = set()                         # points already stated by a fact shown above them
     for title, note, ids, fmt, share in sections:
         allow, shown = budget * share + spare, []
@@ -364,7 +375,9 @@ def facts(db, a):
     if a.fast:
         where.append("fast_changing = 1")
     if a.stale:
-        where.append("recheck_by <> '' AND recheck_by <= ?"); args.append(datetime.date.today().isoformat())
+        where.append("((recheck_by <> '' AND recheck_by <= ?) OR EXISTS (SELECT 1 FROM fact_points x JOIN points p "
+                     "ON p.id = x.point_id WHERE x.fact_id = facts.id AND p.stale = 1))")
+        args.append(datetime.date.today().isoformat())
     for w in (a.words or "").split():
         where.append("(fact LIKE ? OR caveat LIKE ? OR section LIKE ? OR id = ? OR EXISTS "
                      "(SELECT 1 FROM fact_sources x WHERE x.fact_id = facts.id AND x.source_id LIKE ?))")
@@ -374,6 +387,10 @@ def facts(db, a):
     for r in rows:
         d = {k: r[k] for k in r.keys() if r[k] not in ("", 0, None)}
         d["source_ids"] = [x[0] for x in db.execute("SELECT source_id FROM fact_sources WHERE fact_id = ?", (r["id"],))]
+        gone = [x[0] for x in db.execute("SELECT p.id FROM fact_points x JOIN points p ON p.id = x.point_id "
+                                         "WHERE x.fact_id = ? AND p.stale = 1", (r["id"],))]
+        if gone:
+            d["stale_points"] = gone
         res.append(d)
     return {"rows": res}
 
@@ -423,7 +440,7 @@ def main():
     s.add_argument("--status", choices=("open", "answered", "dropped"))
     s = sub.add_parser("conflicts"); s.add_argument("--status", choices=("open", "resolved", "not-a-conflict"))
     s = sub.add_parser("points"); s.add_argument("words", nargs="?"); s.add_argument("--source")
-    s.add_argument("--status", choices=("extracted", "checked", "rejected"))
+    s.add_argument("--status", choices=("extracted", "checked", "rejected")); s.add_argument("--stale", action="store_true")
     s = sub.add_parser("brief"); s.add_argument("words", nargs="?"); s.add_argument("--theme")
     s.add_argument("--budget", type=int, default=1500, help="approximate tokens")
     s.add_argument("--checked", action="store_true", help="leave out unchecked points")

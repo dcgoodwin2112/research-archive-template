@@ -22,5 +22,5 @@ tests=$(tools/test.sh 2>&1) || { status=FAIL; printf '%s\n' "$tests"; }
 priv=$(python3 -I tools/privacy_scan.py 2>&1)
 evalr=$(python3 -I tools/eval_search.py --quiet 2>/dev/null | sed -n 's/^SEARCH EVAL: //p')   # a measurement, never a failure
 
-echo "check.sh: $status | record problems $(num "$recs" 'RECORD PROBLEMS') | captures $(printf '%s\n' "$caps" | sed -n 's/^CAPTURES: //p') | point problems $(num "$points" 'POINT PROBLEMS') | question problems $(num "$quest" 'QUESTION PROBLEMS') | fact problems $(num "$facts" 'FACT PROBLEMS') | doc problems $(num "$docs" 'DOC PROBLEMS') | tests $(printf '%s\n' "$tests" | sed -n 's/^TESTS: //p') | personal hits $(num "$priv" 'PERSONAL HITS') | search eval ${evalr:-none}"
+echo "check.sh: $status | record problems $(num "$recs" 'RECORD PROBLEMS') | captures $(printf '%s\n' "$caps" | sed -n 's/^CAPTURES: //p') | point problems $(num "$points" 'POINT PROBLEMS') (stale $(num "$points" 'STALE POINTS')) | question problems $(num "$quest" 'QUESTION PROBLEMS') | fact problems $(num "$facts" 'FACT PROBLEMS') | doc problems $(num "$docs" 'DOC PROBLEMS') | tests $(printf '%s\n' "$tests" | sed -n 's/^TESTS: //p') | personal hits $(num "$priv" 'PERSONAL HITS') | search eval ${evalr:-none}"
 [ "$status" = OK ]
