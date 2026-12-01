@@ -9,6 +9,7 @@ chosen text leaves out 3,000 or more characters of long paragraphs found elsewhe
 half its own length, the next wider version is used instead. A note or warning <aside>
 inside the content is kept. Headings become Markdown heading lines, so text
 can be split and cited by section. If the result is nearly empty the furniture is kept after all.
+XML: read like HTML, with CDATA sections opened; in an RSS or Atom feed each item becomes a section under its title.
 PDF: `pdftotext` (Poppler) when installed, else tools/pdf_text.swift (macOS PDFKit); each page starts with a
 "# Page N" line (N counts pages of the file, not the number printed on the page). A short line that opens or closes
 most pages (a running header, a page number) is dropped. Words hyphenated across a line
@@ -23,7 +24,7 @@ from html.parser import HTMLParser
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lib as L
 
-VERSION = 13
+VERSION = 14
 CACHE = L.P("data", "cache", "text")
 TEXT_EXT = {".html": "html", ".htm": "html", ".xml": "html", ".pdf": "pdf", ".txt": "text", ".md": "text", ".rst": "text",
             ".json": "text", ".csv": "text", ".patch": "text", ".diff": "text",
@@ -218,9 +219,27 @@ def html_left_out(raw, path=""):
     return left_out(*_html(raw, path))
 
 
+def _feed(text):
+    """An RSS or Atom feed as HTML: each item an <article> under its title, so a post can be read and cited by name."""
+    m = re.search(r"<(item|entry)\b", text)
+    if not m or not re.search(r"<(rss|feed|rdf:RDF)\b", text[:3000]):
+        return text
+    head, tail = text[:m.start()], text[m.start():]
+    tail = re.sub(r"(?s)(<(description|summary|content|content:encoded)\b[^>]*>)([^<]*&lt;[^<]*)(</\2>)",       # markup written as entities
+                  lambda x: x.group(1) + html_lib.unescape(x.group(3)) + x.group(4), tail)
+    tail = re.sub(r"<(/?)(?:item|entry)\b[^>]*>", r"<\1article>", tail)
+    tail = re.sub(r"(?s)<title\b[^>]*>(.*?)</title>", r"<h2>\1</h2>", tail)
+    tail = re.sub(r"<(/?)(?:link|pubDate|guid|dc:creator|author|updated|published|description|summary|content|content:encoded|category)\b[^>]*?(/?)>",
+                  r"<\1div\2>", tail)
+    return head + tail
+
+
 def _html(raw, path=""):
     """(extracted text, the page's whole text with only scripts dropped)."""
     text = decode(raw, path)
+    if "<![CDATA[" in text:                             # the parser discards a CDATA section; a feed keeps each post's text in one
+        text = re.sub(r"(?s)<!\[CDATA\[(.*?)\]\]>", r"\1", text)
+    text = _feed(text)
     p = _Text()
     try:
         p.feed(text)

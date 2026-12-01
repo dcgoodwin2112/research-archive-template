@@ -495,6 +495,23 @@ def test_html_text_widens_when_a_furniture_rule_drops_the_text_itself(e):
     assert stats["saved_files_text_left_out"] == "1" and "side" in stats["text_left_out_files"], stats
 
 
+def test_feed_items_become_sections_and_cdata_is_read(e):
+    post = "<p>" + "The gap between what the tools allow and what the law expects is about to grow. " * 6 + "</p>"
+    feed = ("<?xml version='1.0'?><rss version='2.0' xmlns:content='http://purl.org/rss/1.0/modules/content/'><channel><title><![CDATA[Quince Notes]]></title>"
+            "<link>https://example.org</link><description>Notes on fruit</description>"
+            f"<item><title><![CDATA[Reforming the orchard]]></title><link>https://example.org/p/one</link><pubDate>Mon, 23 Mar 2026</pubDate>"
+            f"<content:encoded><![CDATA[{post}<h3>Why now</h3><p>Because the season is short.</p>]]></content:encoded></item>"
+            "<item><title>Second post</title><description>A short one about storing quince&lt;br /&gt;in a &lt;strong&gt;cellar&lt;/strong&gt; over the winter months.</description></item></channel></rss>")
+    t = X.html_text(feed.encode(), "feed.xml")
+    assert "is about to grow" in t and "Because the season is short." in t, t[:300]          # the post's text, held in a CDATA section
+    heads = [h for h, _ in X.md_sections(t)]
+    assert any(h.endswith("Reforming the orchard") for h in heads) and any(h.endswith("Second post") for h in heads), heads
+    assert "]]>" not in t and "<![CDATA[" not in t, t[:300]
+    assert "in a cellar over the winter" in t and "<strong>" not in t and "<br" not in t, t[-200:]   # markup written as entities is markup
+    plain = X.html_text(b"<html><body><main><p>" + b"Ordinary page text about quince. " * 10 + b"</p><script>//<![CDATA[\nvar x = 1;\n//]]></script></main></body></html>")
+    assert "Ordinary page text" in plain and "var x" not in plain, plain
+
+
 def test_html_text_survives_nested_and_broken_markup(e):
     body = "<p>" + "Real article text. " * 40 + "</p>"
     nested = "<html><body><svg><svg><path/></svg></svg><div class='x'><template><template></template></template></div>" + body + "</body></html>"
