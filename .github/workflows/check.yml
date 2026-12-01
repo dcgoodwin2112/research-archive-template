@@ -1,0 +1,22 @@
+# Runs the archive's own checks on every push and pull request. Saved copies are not in git, so the quote
+# check covers only sources whose copies are tracked (the example's, and sources/own--*).
+name: check
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.9", "3.x"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python3 --version && python3 -c "import sqlite3; print(sqlite3.sqlite_version)"
+      - run: tools/check.sh
