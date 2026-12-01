@@ -198,6 +198,13 @@ def main():
                 out["note"] = "no title found in the file; set it with tools/review.py <id> --title \"...\" --publisher \"...\""
             if X.kind(full) == "html" and os.path.getsize(full) > 20000 and out["text_chars"] < 500:
                 out["warning"] = "very little text was extracted from this page; check it in a browser"
+            elif X.kind(full) == "html":
+                with open(full, "rb") as f:
+                    gone = X.html_left_out(f.read(), full)
+                if gone >= 1000:
+                    out["warning"] = (f"about {gone:,} characters of paragraph text on this page are not in the extracted text (the page marks "
+                                      "them as a sidebar, a header or the like). If they are the content, the extracted text is incomplete and a "
+                                      "quote from them will be refused: tell the person, who can save a reader or print view for --from-file.")
         else:
             out["text_chars"] = None
             out["warning"] = "this file format is not searchable; record its key points from a reading of the file"

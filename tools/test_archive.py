@@ -475,6 +475,26 @@ def test_html_text_articles_beside_the_real_text_and_note_boxes(e):
     assert "The post itself says" in odd, odd[:200]                                                   # a <main> that holds only teasers does not hide the article
 
 
+def test_html_text_widens_when_a_furniture_rule_drops_the_text_itself(e):
+    para = "<p>" + "The survey read every file in the crawl and sorted each one by the tool that wrote it. " * 5 + "</p>"
+    post = para * 9                                                                         # about 4,000 characters of paragraphs
+    wrapped = X.html_text(f"<html><body><header class='section_blogpost'><h1>Findings</h1>{post}</header><div><p>Share this page.</p></div></body></html>".encode())
+    assert "sorted each one by the tool" in wrapped, wrapped[:200]                          # a <header> around the whole post is not furniture
+    menu = "".join(f"<li><a href='/s{i}'>Service {i}</a> Research the market, report sales, and upload contract information.</li>" for i in range(60))
+    page = f"<html><body><nav><ul>{menu}</ul></nav><main><h1>Budget</h1><p>{'The request is published each spring. ' * 8}</p></main></body></html>"
+    kept = X.html_text(page.encode())
+    assert "published each spring" in kept and "report sales" not in kept, kept[:200]        # a menu with a line under each entry stays out
+    assert X.html_left_out(page.encode()) == 0
+    other = "<p>" + "A reader wrote in to say the method misses files that were renamed after the crawl began. " * 5 + "</p>"
+    side = f"<html><body><main><h1>Post</h1>{post}</main><aside>{other * 3}</aside></body></html>"
+    assert "Post" in X.html_text(side.encode()) and X.html_left_out(side.encode()) >= 1000   # dropped, and reported as left out
+    e.page("side.html", side)
+    out = first_json(e.add("side.html", "side")[1])
+    assert "characters of paragraph text" in out.get("warning", ""), out
+    stats = first_json(e.run("q", "stats")[1])
+    assert stats["saved_files_text_left_out"] == "1" and "side" in stats["text_left_out_files"], stats
+
+
 def test_html_text_survives_nested_and_broken_markup(e):
     body = "<p>" + "Real article text. " * 40 + "</p>"
     nested = "<html><body><svg><svg><path/></svg></svg><div class='x'><template><template></template></template></div>" + body + "</body></html>"

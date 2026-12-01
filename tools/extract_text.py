@@ -4,7 +4,9 @@ HTML: standard-library parser. Scripts and styles are dropped; so is page furnit
 footer outside the main content, and ARIA navigation/banner/contentinfo/search regions). When the page
 has a <main> (or role=main) with real content, only that is kept; without one, or when it holds little of the
 text marked <article>, the <article> elements are kept alone if they hold most of the page (they also mark
-comments and author cards), and otherwise everything but the furniture. A note or warning <aside>
+comments and author cards), and otherwise everything but the furniture. As a check on these rules, when the
+chosen text leaves out 3,000 or more characters of long paragraphs found elsewhere on the page, and more than
+half its own length, the next wider version is used instead. A note or warning <aside>
 inside the content is kept. Headings become Markdown heading lines, so text
 can be split and cited by section. If the result is nearly empty the furniture is kept after all.
 PDF: `pdftotext` (Poppler) when installed, else tools/pdf_text.swift (macOS PDFKit); each page starts with a
@@ -21,7 +23,7 @@ from html.parser import HTMLParser
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lib as L
 
-VERSION = 12
+VERSION = 13
 CACHE = L.P("data", "cache", "text")
 TEXT_EXT = {".html": "html", ".htm": "html", ".xml": "html", ".pdf": "pdf", ".txt": "text", ".md": "text", ".rst": "text",
             ".json": "text", ".csv": "text", ".patch": "text", ".diff": "text",
@@ -188,7 +190,36 @@ def tidy(s):
     return re.sub(r"\n{3,}", "\n\n", s).strip()
 
 
+def _squash(s):
+    return re.sub(r"\W+", "", s).lower()
+
+
+def left_out(pick, wide):
+    """Characters of running text that `wide` holds and `pick` does not: paragraphs of 200 or more characters and 30 or
+    more words, with at least two sentence ends and most words in lower case. A menu, even one with a line of
+    description under each entry, a list of categories and a row of headlines are none of these."""
+    have, lost = _squash(pick), 0
+    for line in wide.split("\n"):
+        words = line.split()
+        if (len(line) >= 200 and len(words) >= 30 and sum(w[:1].islower() for w in words) >= len(words) / 2
+                and len(re.findall(r"[.!?][\"'\u201d\u2019)]?(?:\s|$)", line)) >= 2):
+            if _squash(line)[20:120] not in have:       # the middle of the paragraph: a copy with other marks around it still counts
+                lost += len(line)
+    return lost
+
+
 def html_text(raw, path=""):
+    return _html(raw, path)[0]
+
+
+def html_left_out(raw, path=""):
+    """Characters of long paragraphs on the page that are not in its extracted text (see left_out). Above about
+    1,000 the page probably holds text the furniture rules dropped: read the file itself before relying on a search."""
+    return left_out(*_html(raw, path))
+
+
+def _html(raw, path=""):
+    """(extracted text, the page's whole text with only scripts dropped)."""
     text = decode(raw, path)
     p = _Text()
     try:
@@ -203,6 +234,11 @@ def html_text(raw, path=""):
         pick = main                                             # not a set of comments or cards beside the real text
     else:
         pick = body
+    for wider in (body, legacy):                        # a furniture rule that misfires (a <header> around the whole post,
+        if len(wider) > len(pick):                      # a layout class named like a sidebar) leaves out the text itself
+            lost = left_out(pick, legacy)
+            if lost >= 3000 and lost > len(pick) / 2:
+                pick = wider
     if len(pick) < 200 and len(legacy) > len(pick):     # furniture-only or oddly marked-up page: keep everything
         pick = legacy
     if len(pick) < 200:                                 # broken markup (an element never closed): strip tags crudely
@@ -213,7 +249,7 @@ def html_text(raw, path=""):
     pick = re.sub(r"(?im)^(skip|jump) to (the )?(main )?(content|navigation)\.?\n", "", pick + "\n")
     pick = re.sub(r" ?¶", "", pick)                     # permalink marks beside headings and paragraphs
     title = re.sub(r"\s+", " ", p.title).strip()
-    return tidy(title + "\n\n" + pick) if title else pick
+    return (tidy(title + "\n\n" + pick) if title else pick), legacy
 
 
 def plain_text(raw, path=""):
@@ -345,8 +381,14 @@ def extract_all(items):
             continue
         with open(path, "rb") as f:
             raw = f.read()
+        if k == "html":
+            text, whole = _html(raw, path)
+            with open(c[:-4] + ".left", "w", encoding="utf-8") as f:      # beside the text: how much paragraph text it leaves out
+                f.write(str(left_out(text, whole)))
+        else:
+            text = plain_text(raw, path)
         with open(c, "w", encoding="utf-8") as f:
-            f.write(html_text(raw, path) if k == "html" else plain_text(raw, path))
+            f.write(text)
     if pdfs:
         _pdfs(pdfs)
     out = {}
@@ -356,6 +398,15 @@ def extract_all(items):
             with open(c, encoding="utf-8") as f:
                 out[sha] = f.read()
     return out
+
+
+def left_out_cached(sha):
+    """The left-out count stored when an HTML file's text was extracted; 0 for other formats."""
+    try:
+        with open(os.path.join(CACHE, f"{sha}.v{VERSION}.left"), encoding="utf-8") as f:
+            return int(f.read() or 0)
+    except (OSError, ValueError):
+        return 0
 
 
 def chunks(text, size=4000):
