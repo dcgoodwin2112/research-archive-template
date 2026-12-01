@@ -32,6 +32,10 @@ tools/q search "words" --verified
 
 A clone without `sources/` still works: records, notes and facts are searchable, the text of saved copies is not.
 
+## Without a shell
+
+`tools/mcp_server.py` serves the same read-only queries (`brief`, `search`, `source`, `text`, `facts`, `points`, `questions`, `conflicts`, `changes`, `timeline`) to MCP clients over stdio. It cannot add or change anything; writing goes through the command-line tools.
+
 ## Source of truth
 
 | Edit this | Never edit (generated) | Rebuild with |
@@ -42,6 +46,7 @@ A clone without `sources/` still works: records, notes and facts are searchable,
 | `topics/*.md` (prose; every paragraph cites ids) | | checked by `python3 -I tools/topics.py check` |
 | `data/facts.jsonl` (through `tools/facts.py add`, or by hand), `templates/facts-sheet.md` | `reports/facts-sheet.md` | `python3 -I tools/facts.py build` |
 | the files above, `notes/`, `reports/` | `data/archive.db` | automatic, or `python3 -I tools/build_db.py` |
+| the files above | `dist/site/` (static website) | `python3 -I tools/build_site.py` |
 
 Record and fact fields: `METHOD.md`.
 

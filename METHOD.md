@@ -104,6 +104,11 @@ The check proves a paragraph names its evidence, not that the paragraph says wha
 - `tools/q changes --since YYYY-MM-DD` prints what moved since a date: sources added, pages that changed, points added or gone stale, facts added, questions and conflicts opened and closed, and facts due a recheck. It reads the dates the records carry, so it works on any clone.
 - `tools/q timeline` and `index/timeline.md` list dated key points in order; `--sources` adds publication dates.
 
+## Reading the archive without the tools
+
+- **MCP server.** `python3 -I tools/mcp_server.py` is a read-only server over stdio for agents and apps that cannot run commands. Its tools mirror `tools/q`. It serves both the per-request protocol (revision 2026-07-28) and the earlier handshake (2024-11-05 to 2025-11-25). Register it in an MCP client with the command `python3` and the arguments `-I` and the full path to `tools/mcp_server.py`.
+- **Static site.** `python3 -I tools/build_site.py` writes `dist/site/`: the index, facts, key points, topic pages, reports, notes and one page per source, with citations as links. Plain HTML, no JavaScript. Saved copies are left out, so the folder can be published with any static host; a source page shows the record and the short quotations held in key points, and links to the original address. Before publishing, check that the notes and reports hold nothing private (`tools/privacy_scan.py` counts the terms you list).
+
 ## Reports and the report check
 
 Reports in `reports/` are written for readers outside the archive. `tools/check_reports.py` reads every report and topic page and fails when a figure or a quotation is not in the facts:

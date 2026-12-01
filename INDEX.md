@@ -23,6 +23,10 @@ Written syntheses in which every paragraph cites facts or key points.
 
 - [What US federal law requires on plain writing](topics/plain-writing-requirements.md)
 
+## Reports
+
+- [Plain writing in federal agencies: a one-page brief](reports/plain-writing-brief.md)
+
 ## By type
 
 | Type | Sources |

@@ -65,7 +65,17 @@ This removes the example, writes `archive.json`, `GOAL.md` and a new `README.md`
 | `python3 -I tools/link_check.py` | Checks source URLs; on request only |
 | `python3 -I tools/check_reports.py` | Fails when a number or quotation in a report or topic page is not in the facts it cites |
 | `python3 -I tools/eval_search.py` | Scores search against the known-answer questions in `queries/eval.jsonl` |
+| `python3 -I tools/build_site.py` | Writes a static website to `dist/site/` (no saved copies, no JavaScript) |
+| `python3 -I tools/mcp_server.py` | Read-only MCP server over stdio, for agents without a shell |
 | `tools/check.sh` | Runs every check; commit only on `check.sh: OK` |
+
+## Use it from an MCP client
+
+```json
+{"mcpServers": {"research-archive": {"command": "python3", "args": ["-I", "/full/path/to/archive/tools/mcp_server.py"]}}}
+```
+
+The server is read-only: ten tools that mirror `tools/q` (`brief`, `search`, `source`, `text`, `facts`, `points`, `questions`, `conflicts`, `changes`, `timeline`).
 
 ## Design decisions
 

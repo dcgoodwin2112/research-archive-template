@@ -67,6 +67,14 @@ def build():
             with open(L.P("topics", f), encoding="utf-8") as fh:
                 m = re.search(r"^#\s+(.*)", fh.read(), re.M)
             hub.append(f"- [{esc(m.group(1) if m else f)}](topics/{f})")
+    report_pages = sorted(f for f in (os.listdir(L.P("reports")) if os.path.isdir(L.P("reports")) else [])
+                          if f.endswith(".md") and f not in ("README.md", os.path.basename(L.SHEET)))
+    if report_pages:
+        hub += ["\n## Reports\n"]
+        for f in report_pages:
+            with open(L.P("reports", f), encoding="utf-8") as fh:
+                m = re.search(r"^#\s+(.*)", fh.read(), re.M)
+            hub.append(f"- [{esc(m.group(1) if m else f)}](reports/{f})")
     hub += ["\n## By type\n", count_table("Type", Counter(r["type"] for r in recs)),
             "## By verification\n", count_table("Verification", Counter(r["verification"] for r in recs))]
     out["INDEX.md"] = "\n".join(hub)

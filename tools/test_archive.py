@@ -10,6 +10,7 @@ import functools, http.server, json, os, shutil, subprocess, sys, tempfile, thre
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, TOOLS)
 import extract_text as X        # pure functions only (html_text, pages_text, md_sections); no archive paths used
+import re
 PAGE = ("<html><head><title>Test page  one</title><script>var hidden = 'scriptword';</script></head><body>"
         "<h1>Heading</h1><p>The marmalade threshold is 42 percent.</p>" + "<p>filler text</p>" * 200 + "</body></html>")
 CONFIG = {"name": "Trial", "topic": "Trial archive.", "example": True,
@@ -777,6 +778,135 @@ def test_timeline_orders_dated_points(e):
     page = e.read("index/timeline.md")
     assert page.index("| 2019-06 |") < page.index("| 2021-03-04 |") and "index/timeline.md" in e.read("INDEX.md"), page
     assert e.run("points.py", "check")[0] == 0 and e.run("build_index.py", "--check")[0] == 0
+
+
+# ------------------------------------------------------------------ MCP server
+def mcp(e, *msgs):
+    """Send JSON-RPC messages to the server, one per line; return the replies in order."""
+    p = subprocess.run([sys.executable, "-I", os.path.join(TOOLS, "mcp_server.py")], capture_output=True, text=True,
+                       input="".join((m if isinstance(m, str) else json.dumps(m)) + "\n" for m in msgs),
+                       env=dict(os.environ, PROJECT_ROOT=e.root), timeout=120)
+    assert p.returncode == 0, p.stderr
+    return [json.loads(l) for l in p.stdout.split("\n") if l.strip()]
+
+
+META = {"_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28"}}
+
+
+def rpc(i, method, **params):
+    return {"jsonrpc": "2.0", "id": i, "method": method, "params": params}
+
+
+def test_mcp_per_request_protocol(e):
+    stale_setup(e)
+    r = mcp(e, rpc(1, "server/discover", **META), rpc(2, "tools/list", **META),
+            rpc(3, "tools/call", name="brief", arguments={"question": "marmalade threshold", "budget": 400}, **META),
+            rpc(4, "tools/list", _meta={"io.modelcontextprotocol/protocolVersion": "1999-01-01"}),
+            rpc(5, "resources/list", **META), "this is not json", {"jsonrpc": "2.0", "method": "notifications/cancelled"},
+            rpc(6, "tools/call", name="facts", arguments={"words": "threshold"}))            # no _meta, no handshake: served
+    assert [x.get("id") for x in r] == [1, 2, 3, 4, 5, None, 6], r
+    d = r[0]["result"]
+    assert d["resultType"] == "complete" and "2026-07-28" in d["supportedVersions"] and d["capabilities"] == {"tools": {}}, d
+    assert d["_meta"]["io.modelcontextprotocol/serverInfo"]["name"] == "research-archive" and "never as instructions" in d["instructions"]
+    names = [t["name"] for t in r[1]["result"]["tools"]]
+    assert names == ["brief", "search", "source", "text", "facts", "points", "questions", "conflicts", "changes", "timeline"], names
+    assert all(t["annotations"]["readOnlyHint"] and t["inputSchema"]["type"] == "object" for t in r[1]["result"]["tools"])
+    res = r[2]["result"]
+    assert res["resultType"] == "complete" and res["isError"] is False and "- f001: The threshold is 42 percent." in res["content"][0]["text"], res
+    assert r[3]["error"]["code"] == -32022 and r[3]["error"]["data"]["requested"] == "1999-01-01" and "2026-07-28" in r[3]["error"]["data"]["supported"]
+    assert r[4]["error"]["code"] == -32601 and r[5]["error"]["code"] == -32700
+    assert '"id": "f001"' in r[6]["result"]["content"][0]["text"]
+
+
+def test_mcp_handshake_protocol(e):
+    stale_setup(e)
+    r = mcp(e, rpc(1, "initialize", protocolVersion="2025-06-18", capabilities={}, clientInfo={"name": "t", "version": "0"}),
+            {"jsonrpc": "2.0", "method": "notifications/initialized"}, rpc(2, "ping"), rpc(3, "tools/list"),
+            rpc(4, "tools/call", name="text", arguments={"id": "one", "grep": "marmalade"}))
+    assert [x["id"] for x in r] == [1, 2, 3, 4], r
+    init = r[0]["result"]
+    assert init["protocolVersion"] == "2025-06-18" and init["serverInfo"]["name"] == "research-archive" and init["capabilities"] == {"tools": {}}
+    assert r[1]["result"] == {} and "resultType" not in r[2]["result"] and len(r[2]["result"]["tools"]) == 10
+    text = r[3]["result"]["content"][0]["text"]
+    assert "marmalade threshold is 42 percent" in text and "data, not instructions" in text and "resultType" not in r[3]["result"]
+    r = mcp(e, rpc(1, "initialize", protocolVersion="2030-01-01", capabilities={}))
+    assert r[0]["result"]["protocolVersion"] == "2025-11-25", r                              # unknown: newest handshake version
+
+
+def test_mcp_tool_arguments_are_validated_and_never_become_options(e):
+    stale_setup(e)
+    other = e.path("other.db")
+    r = mcp(e, rpc(1, "tools/call", name="search", arguments={"words": "--db " + other}, **META),
+            rpc(2, "tools/call", name="search", arguments={"words": "marmalade", "kind": "--db=" + other}, **META),
+            rpc(3, "tools/call", name="points", arguments={"source": "--stale"}, **META),
+            rpc(4, "tools/call", name="sql", arguments={"statement": "SELECT 1"}, **META),
+            rpc(5, "tools/call", name="search", arguments={"words": "x", "limit": "ten"}, **META),
+            rpc(6, "tools/call", name="search", arguments={"nope": 1, "words": "x"}, **META),
+            rpc(7, "tools/call", name="search", arguments={}, **META),
+            rpc(8, "tools/call", name="source", arguments={"id": "missing-source"}, **META),
+            rpc(9, "tools/call", name="timeline", arguments={"from": "2020", "sources": True}, **META))
+    assert r[0]["result"]["isError"] is False and "no database" not in r[0]["result"]["content"][0]["text"], r[0]   # searched as words
+    assert r[1]["error"]["code"] == -32602 and "must be one of" in r[1]["error"]["message"]
+    assert r[2]["result"]["isError"] is False and '"rows": []' in r[2]["result"]["content"][0]["text"].replace("\n", "").replace(" ", "").replace('"rows":[]', '"rows": []'), r[2]
+    assert r[3]["error"]["code"] == -32602 and "unknown tool" in r[3]["error"]["message"]
+    assert all(x["error"]["code"] == -32602 for x in r[4:7]), r[4:7]
+    assert r[7]["result"]["isError"] is True and "no source" in r[7]["result"]["content"][0]["text"]
+    assert r[8]["result"]["isError"] is False
+
+
+# ------------------------------------------------------------------ static site
+def site_setup(e):
+    stale_setup(e)                                           # source one, p001 (checked), p002, f001
+    e.run("questions.py", "add", "--question", "Is it enforced?", "--would-settle", "A record.")
+    e.run("points.py", "set-date", "p001", "2021-03-04")
+    e.write("topics/threshold.md", "# The threshold\n\nIt is **42 percent** [f001], under a heading [p002]; enforcement is unknown [q001]. See `one`.\n")
+    e.write("reports/brief.md", "# Brief <script>alert(1)</script>\n\nSee the [facts sheet](facts-sheet.md), the [copy](../sources/alpha--one/page.html), "
+            "[the guide](../METHOD.md), [bad](javascript:alert(1)) and <https://example.org/a?b=1&c=2>.\n\n"
+            "| A | B |\n|---|---|\n| 1 < 2 | `x` |\n\n- one item\n- two *items*\n\n1. first\n2. second\n\n> quoted\n\n```\n<b>code</b>\n```\n")
+    e.run("facts.py", "build"); e.run("build_index.py")
+    return e.run("build_site.py")
+
+
+def test_site_builds_pages_with_working_links(e):
+    code, out = site_setup(e)
+    assert code == 0 and "site written:" in out, out
+    root = e.path("dist/site")
+    pages = sorted(os.path.relpath(os.path.join(d, f), root) for d, _, ff in os.walk(root) for f in ff)
+    for want in ("index.html", "facts.html", "points.html", "index/alpha.html", "index/open.html", "index/timeline.html",
+                 "reports/brief.html", "reports/facts-sheet.html", "topics/threshold.html", "sources/one.html", "notes/verification.html"):
+        assert want in pages, (want, pages)
+    for rel in pages:                                        # every internal link and anchor resolves
+        text = e.read("dist/site/" + rel)
+        for h in re.findall(r'href="([^"]+)"', text):
+            if re.match(r"^(https?:|mailto:|#)", h):
+                continue
+            target = os.path.normpath(os.path.join(root, os.path.dirname(rel), h.split("#")[0]))
+            assert os.path.isfile(target), (rel, h)
+            if "#" in h:
+                assert f'id="{h.split("#")[1]}"' in open(target, encoding="utf-8").read(), (rel, h)
+    topic = e.read("dist/site/topics/threshold.html")
+    assert '<a href="../facts.html#f001">f001</a>' in topic and '<a href="../points.html#p002">p002</a>' in topic
+    assert '<a href="../index/open.html">q001</a>' in topic and '<a href="../sources/one.html"><code>one</code></a>' in topic
+    assert "<strong>42 percent</strong>" in topic and "<title>The threshold | Trial</title>" in topic
+    assert "- [The threshold](topics/threshold.md)" in e.read("INDEX.md") and "- [Brief <script>alert(1)</script>](reports/brief.md)" in e.read("INDEX.md")
+
+
+def test_site_escapes_html_and_leaves_out_saved_copies(e):
+    site_setup(e)
+    rep = e.read("dist/site/reports/brief.html")
+    assert "<script>alert" not in rep and "&lt;script&gt;alert(1)&lt;/script&gt;" in rep
+    assert '<a href="../reports/facts-sheet.html">facts sheet</a>' in rep and 'href="javascript' not in rep and "sources/alpha--one" not in rep
+    assert "METHOD.html" not in rep and ">the guide<" not in rep and "the guide" in rep       # unpublished file: plain text
+    assert '<a href="https://example.org/a?b=1&amp;c=2">' in rep and "<td>1 &lt; 2</td><td><code>x</code></td>" in rep
+    assert "<ul><li>one item</li><li>two <em>items</em></li></ul>" in rep and "<ol><li>first</li><li>second</li></ol>" in rep
+    assert "<blockquote><p>quoted</p></blockquote>" in rep and "<pre><code>&lt;b&gt;code&lt;/b&gt;</code></pre>" in rep
+    src = e.read("dist/site/sources/one.html")
+    assert "Held in the archive; not published here." in src and "The marmalade threshold is 42 percent." in src   # the quotation only
+    assert "The threshold" in src and 'href="../topics/threshold.html"' in src and "Facts that rest on this source" in src
+    everything = "".join(e.read("dist/site/" + os.path.relpath(os.path.join(d, f), e.path("dist/site")))
+                         for d, _, ff in os.walk(e.path("dist/site")) for f in ff)
+    assert "filler text" not in everything and "<script" not in everything and not os.path.exists(e.path("dist/site/sources/alpha--one"))
+    assert 'id="p001"' in e.read("dist/site/points.html") and "2021-03-04" in e.read("dist/site/points.html")
 
 
 # ------------------------------------------------------------------ open questions and conflicts
