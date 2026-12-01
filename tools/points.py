@@ -368,7 +368,7 @@ def log_row(path, p, result, saw=None):
         text = f.read()
     nums = [int(m.group(1)) for m in re.finditer(r"^\|\s*(\d+)\s*\|", text, re.M)]
     n = max(nums or [0]) + 1
-    esc = lambda s: str(s).replace("|", "\\|").replace("\n", " ")
+    esc = lambda s: str(s).replace("|", "\\|").replace("\n", " ").replace("](", "] (")   # quoted text is not a link in the log
     with open(full, "a", encoding="utf-8") as f:
         f.write(("" if text.endswith("\n") else "\n") + f"| {n} | {esc(p['point'])} | {p['source_id']} | \"{esc(saw or p['quote'])}\" | "
                 f"{esc(result)} (point {p['id']}, checked by {esc(p.get('checked_by', ''))}) |\n")

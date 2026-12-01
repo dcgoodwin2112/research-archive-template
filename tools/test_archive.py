@@ -1286,6 +1286,8 @@ def test_point_reword_review_saw_and_number_note(e):
     e.run("points.py", "review", "p001", "--status", "checked", "--by", "reader-b", "--log", "notes/v.md",
           "--saw", "Heading, then: threshold is 42 percent", "--result", "confirmed with doubt")
     row = e.read("notes/v.md").strip().split("\n")[-1]
+    e.run("points.py", "review", "p001", "--status", "checked", "--by", "reader-b", "--log", "notes/links.md", "--saw", "see [the page](docs/gone.md)")
+    assert "[the page] (docs/gone.md)" in e.read("notes/links.md") and e.run("check_docs.py", e.path("notes/links.md"))[0] == 0
     assert "Heading, then: threshold is 42 percent" in row and "confirmed with doubt (point p001" in row, row
     code, out = e.run("points.py", "reword", "p001", "--point", "The threshold is 42 percent.")
     p = first_json(out)
