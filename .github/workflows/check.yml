@@ -8,11 +8,13 @@ permissions:
   contents: read
 jobs:
   check:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.9", "3.x"]
+        include:
+          - {python: "3.9", os: ubuntu-22.04}    # the oldest supported Python (macOS system Python); newer images no longer offer it
+          - {python: "3.x", os: ubuntu-latest}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
