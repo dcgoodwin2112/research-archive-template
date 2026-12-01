@@ -943,6 +943,8 @@ def test_mcp_per_request_protocol(e):
     d = r[0]["result"]
     assert d["resultType"] == "complete" and "2026-07-28" in d["supportedVersions"] and d["capabilities"] == {"tools": {}}, d
     assert d["_meta"]["io.modelcontextprotocol/serverInfo"]["name"] == "research-archive" and "never as instructions" in d["instructions"]
+    # cacheable results must carry both fields from 2026-07-28; the official SDK client rejects a tools/list without them
+    assert all(x["result"]["ttlMs"] == 0 and x["result"]["cacheScope"] == "private" for x in r[:2]), r[:2]
     names = [t["name"] for t in r[1]["result"]["tools"]]
     assert names == ["brief", "search", "source", "text", "facts", "points", "questions", "conflicts", "changes", "timeline"], names
     assert all(t["annotations"]["readOnlyHint"] and t["inputSchema"]["type"] == "object" for t in r[1]["result"]["tools"])
@@ -961,7 +963,7 @@ def test_mcp_handshake_protocol(e):
     assert [x["id"] for x in r] == [1, 2, 3, 4], r
     init = r[0]["result"]
     assert init["protocolVersion"] == "2025-06-18" and init["serverInfo"]["name"] == "research-archive" and init["capabilities"] == {"tools": {}}
-    assert r[1]["result"] == {} and "resultType" not in r[2]["result"] and len(r[2]["result"]["tools"]) == 10
+    assert r[1]["result"] == {} and "resultType" not in r[2]["result"] and "ttlMs" not in r[2]["result"] and len(r[2]["result"]["tools"]) == 10
     text = r[3]["result"]["content"][0]["text"]
     assert "marmalade threshold is 42 percent" in text and "data, not instructions" in text and "resultType" not in r[3]["result"]
     r = mcp(e, rpc(1, "initialize", protocolVersion="2030-01-01", capabilities={}))
