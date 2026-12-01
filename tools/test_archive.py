@@ -1632,6 +1632,15 @@ def test_synonym_groups_and_coverage_first_ordering(e):
     assert "- also f" in small and "tools/q facts <id>" in small, small
 
 
+def test_patch_files_are_read_and_quotable(e):
+    e.page("c.patch", "From b73a762 Mon Sep 17 00:00:00 2001\nDate: Fri, 23 Jan 2026 09:47:00 -0800\nSubject: [PATCH] Update rules of use\n\n"
+           "--- a/rules.md\n+++ b/rules.md\n@@ -1,2 +1,3 @@\n+Automated access to the service is strictly prohibited.\n")
+    out = first_json(e.add("c.patch", "cp")[1])
+    assert out["text_chars"] > 100, out
+    assert point(e, quote="Date: Fri, 23 Jan 2026 09:47:00 -0800", text="The change is dated 23 January 2026.", sid="cp")[0] == 0
+    assert point(e, quote="+Automated access to the service is strictly prohibited.", text="The change adds a ban on automated access.", sid="cp")[0] == 0
+
+
 def test_grouped_figures_outer_table_bars_file_filter_and_html_in_txt(e):
     import points as PT
     assert PT.figures("38,545,326 of 1,897,603,207 visits") == {"38545326", "1897603207"}
