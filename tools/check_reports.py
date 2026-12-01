@@ -13,7 +13,8 @@ What is checked, paragraph by paragraph:
   as titles or terms.
 Where it must be found:
 - If the paragraph cites ids ([f003], [p012], ...), in the text of those items: a fact's statement, caveat and
-  date, plus the quotations of the points it was promoted from; a point's statement and quotation.
+  date, plus the quotations of the points it was promoted from; a point's statement and quotation; a question's
+  text; a conflict's text and the points it links.
 - If it cites nothing (reports only; topic pages must cite), in any fact.
 Not checked: headings, code, link addresses, ids, document numbers written with letters (M-11-15), and any
 paragraph that contains <!-- nolint --> (for example a dated note about the report itself).
@@ -93,8 +94,8 @@ def corpora():
             by[p["id"]] = p["point"] + " " + p["quote"]
     for q in L.read_jsonl(L.QUESTIONS):
         by[q["id"]] = " ".join([q["question"], q.get("why", ""), q.get("would_settle", ""), q.get("answer", "")])
-    for c in L.read_jsonl(L.CONFLICTS):
-        by[c["id"]] = c["about"] + " " + c.get("resolution", "")
+    for c in L.read_jsonl(L.CONFLICTS):                     # citing a conflict covers the points it links
+        by[c["id"]] = " ".join([c["about"], c.get("resolution", "")] + [by.get(p, "") for p in c.get("point_ids", [])])
     return by, facts_text
 
 
@@ -117,7 +118,7 @@ def check(path, by, facts_text):
         for n in sorted(numbers(prose)):
             n_num += 1
             if n not in nums:
-                hint = " (it is in another fact: cite that one)" if ids and n in all_nums else ""
+                hint = " (a fact has this figure: cite it if it is the same thing)" if ids and n in all_nums else ""
                 bad.append(f"{rel}:{line}: number {n} is not {where}{hint}")
         for q in quotes(prose):
             n_quote += 1
@@ -141,6 +142,7 @@ def main():
         bad, nums, qs = bad + b, nums + n, qs + q
     for b in bad:
         print(b)
+    print("checked: " + (", ".join(os.path.relpath(p, L.ROOT) for p in files) or "no files"))
     print(f"REPORT PROBLEMS: {len(bad)} (files {len(files)}, numbers checked {nums}, quotations checked {qs})")
     sys.exit(1 if bad else 0)
 

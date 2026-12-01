@@ -7,8 +7,9 @@ Usage: python3 -I tools/points.py add <source-id> --point "One statement." --quo
                                       [--by NAME] [--date YYYY[-MM[-DD]]]
        python3 -I tools/points.py set-date <point-id> YYYY[-MM[-DD]]
        python3 -I tools/points.py review <point-id> --status checked|rejected --by NAME
-                                         [--log notes/verification-<round>.md [--result "confirmed"]]
+                                         [--log notes/verification-<round>.md [--result "confirmed"] [--saw "..."]]
                                          [--check "notes/x.md #3"]
+       python3 -I tools/points.py reword <point-id> --point "The corrected statement."   (needs a new check)
        python3 -I tools/points.py recheck [<source-id> ...]
        python3 -I tools/points.py requote <point-id> --quote "the words in the newest copy"
        python3 -I tools/points.py keep <point-id> --reason "why the point still stands as history"
@@ -19,7 +20,8 @@ Usage: python3 -I tools/points.py add <source-id> --point "One statement." --quo
 
 Rules (add refuses, check reports):
 - The quote must appear word for word in the extracted text of one of the source's saved copies. Matching ignores
-  line breaks, runs of spaces and the difference between straight and curly quotation marks, nothing else.
+  line breaks, runs of spaces, the bar between table cells, hyphens inside a word or at a line break, and the difference between straight
+  and curly quotation marks, nothing else.
   A quote is 12 to 600 characters: long enough to locate, short enough to stay a quotation.
 - A point belongs to one source that has a saved copy. Link-only sources cannot carry points.
 - date is optional: when the thing the point describes happened (a law approved, a figure measured), not when
@@ -64,7 +66,14 @@ _MAP = str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"', "–": "-"
 def norm(s):
     s = X.PAGE.sub("\n", s)                              # "# Page N" lines are added by extraction, not by the source
     s = re.sub(r"(^|\n)#{1,6} ", r"\1", s)                # so are the hashes in front of a heading
-    return re.sub(r"\s+", " ", unicodedata.normalize("NFKC", s).translate(_MAP)).strip()
+    s = re.sub(r"(?<=\s)\|(?=\s)", " ", s)              # so is the bar between the cells of a table row
+    s = re.sub(r"\s+", " ", unicodedata.normalize("NFKC", s).translate(_MAP)).strip()
+    return re.sub(r"(?<=\w)-\s*(?=\w)", "", s)           # a hyphen inside or across a line break: "800-\n63B" = "800-63B"
+
+
+def figures(text):
+    """Numbers of two or more digits in a statement, for warning when its evidence does not contain them."""
+    return set(re.findall(r"(?<![\w.])\d[\d,]*\d(?:\.\d+)?(?![\w])", text.replace(",", "")))
 
 
 def where(quote, raw):
@@ -313,13 +322,32 @@ def cmd_add(a):
     with open(L.POINTS, "a", encoding="utf-8") as f:
         f.write(json.dumps(p, ensure_ascii=False) + "\n")
     print(json.dumps(p, ensure_ascii=False, indent=1))
+    extra = sorted(figures(p["point"]) - figures(p["quote"]))
+    if extra:
+        print(f"note: {', '.join(extra)} in the point is not in its quote. Quote the words that carry it, or record it "
+              "as a second point; a checker will look for it.", file=sys.stderr)
+
+
+def cmd_reword(a):
+    points = L.read_jsonl(L.POINTS)
+    p = next((x for x in points if x["id"] == a.id), None)
+    if not p:
+        sys.exit(f"no point {a.id!r}")
+    facts = [f["id"] for f in L.read_jsonl(L.FACTS) if a.id in f.get("point_ids", [])]
+    if facts:
+        sys.exit(f"{a.id} is behind {', '.join(facts)}; correct the fact record first, or add a new point")
+    p.update(point=a.point.strip(), status="extracted")
+    for k in ("checked_by", "check"):
+        p.pop(k, None)
+    save(points)
+    print(json.dumps({k: p[k] for k in ORDER if k in p}, ensure_ascii=False, indent=1))
 
 
 LOG_HEAD = ("# Verification log\n\nIndependent checks: each claim was reread in the saved copy by a reader who did not write it. "
             "Format: `METHOD.md`.\n\n| # | Claim | Source id | What the saved copy says | Result |\n|---|---|---|---|---|\n")
 
 
-def log_row(path, p, result):
+def log_row(path, p, result, saw=None):
     """Append one row for a checked point to a verification log under notes/; return its reference."""
     rel = os.path.normpath(path).replace(os.sep, "/")
     if not rel.startswith("notes/") or not rel.endswith(".md") or ".." in rel.split("/"):
@@ -335,7 +363,7 @@ def log_row(path, p, result):
     n = max(nums or [0]) + 1
     esc = lambda s: str(s).replace("|", "\\|").replace("\n", " ")
     with open(full, "a", encoding="utf-8") as f:
-        f.write(("" if text.endswith("\n") else "\n") + f"| {n} | {esc(p['point'])} | {p['source_id']} | \"{esc(p['quote'])}\" | "
+        f.write(("" if text.endswith("\n") else "\n") + f"| {n} | {esc(p['point'])} | {p['source_id']} | \"{esc(saw or p['quote'])}\" | "
                 f"{esc(result)} (point {p['id']}, checked by {esc(p.get('checked_by', ''))}) |\n")
     return f"{rel} #{n}"
 
@@ -351,7 +379,7 @@ def cmd_review(a):
     if a.check:
         p["check"] = a.check
     if a.log:
-        p["check"] = log_row(a.log, p, a.result or ("confirmed" if a.status == "checked" else "not supported"))
+        p["check"] = log_row(a.log, p, a.result or ("confirmed" if a.status == "checked" else "not supported"), a.saw)
     save(points)
     print(json.dumps(p, ensure_ascii=False, indent=1))
 
@@ -361,12 +389,18 @@ def main():
     sub = ap.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("add"); s.add_argument("source_id")
     s.add_argument("--point", required=True); s.add_argument("--quote", required=True)
-    s.add_argument("--kind", choices=KINDS, default="finding"); s.add_argument("--by", default="unnamed")
+    s.add_argument("--kind", choices=KINDS, default="finding")
+    s.add_argument("--by", default="unnamed", help="who extracted it (default unnamed); the checker must be someone else")
     s.add_argument("--date")
     s = sub.add_parser("set-date"); s.add_argument("id"); s.add_argument("date")
     s = sub.add_parser("review"); s.add_argument("id")
-    s.add_argument("--status", required=True, choices=("checked", "rejected")); s.add_argument("--by", required=True)
-    s.add_argument("--check"); s.add_argument("--log"); s.add_argument("--result")
+    s.add_argument("--status", required=True, choices=("checked", "rejected"))
+    s.add_argument("--by", required=True, help="who checked it; must differ from the point's extracted_by")
+    s.add_argument("--log", help="notes/<file>.md: append a verification-log row and store its reference as the check")
+    s.add_argument("--result", help='the row\'s Result text (default "confirmed", or "not supported" when rejected)')
+    s.add_argument("--saw", help="the row's 'What the saved copy says' text, when the checker read more than the stored quote")
+    s.add_argument("--check", help='reference to a log row written by hand, as "notes/x.md #3" (not needed with --log)')
+    s = sub.add_parser("reword"); s.add_argument("id"); s.add_argument("--point", required=True)
     s = sub.add_parser("recheck"); s.add_argument("sources", nargs="*")
     s = sub.add_parser("requote"); s.add_argument("id"); s.add_argument("--quote", required=True)
     s = sub.add_parser("keep"); s.add_argument("id"); s.add_argument("--reason", required=True)
@@ -379,6 +413,8 @@ def main():
         cmd_add(a)
     elif a.cmd == "review":
         cmd_review(a)
+    elif a.cmd == "reword":
+        cmd_reword(a)
     elif a.cmd == "set-date":
         points = L.read_jsonl(L.POINTS)
         p = next((x for x in points if x["id"] == a.id), None)

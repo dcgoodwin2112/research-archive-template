@@ -54,5 +54,14 @@ if not files:
     for top in ("index", "reports", "notes", "topics", "templates"):
         files += sorted(glob.glob(L.P(top, "**", "*.md"), recursive=True))
 total = sum(check(p) for p in files)
+goal, tpl = L.P("GOAL.md"), L.P("templates", "GOAL.md")
+if not sys.argv[1:] and os.path.isfile(goal) and os.path.isfile(tpl):       # a new archive's goal must be written, not left as issued
+    with open(goal, encoding="utf-8") as f:
+        have = {l.strip() for l in f}
+    with open(tpl, encoding="utf-8") as f:
+        left = [l.strip() for l in f if re.match(r"\s*(- )?(State who|In: the period|Out: what is deliberately|Add rules specific)", l) and l.strip() in have]
+    for l in left:
+        total += 1
+        print("PLACEHOLDER GOAL.md still has the template line:", l)
 print(f"DOC PROBLEMS: {total} (files {len(files)})")
 sys.exit(1 if total else 0)

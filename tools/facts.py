@@ -137,6 +137,14 @@ def add(argv):
     with open(L.SHEET, "w", encoding="utf-8") as fh:
         fh.write(render(facts + [f], recs))
     print(json.dumps(f, ensure_ascii=False, indent=1))
+    if a.point:                                         # a fact should say no more than the points behind it
+        import points as PT
+        pts = {p["id"]: p for p in L.read_jsonl(L.POINTS)}
+        held = PT.figures(" ".join(pts[i]["point"] + " " + pts[i]["quote"] for i in a.point if i in pts))
+        extra = sorted(PT.figures(f["fact"]) - held)
+        if extra:
+            print(f"note: {', '.join(extra)} in the fact is in none of its points ({', '.join(a.point)}). "
+                  "Add the point that carries it, with --point.", file=sys.stderr)
 
 
 def main():

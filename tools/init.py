@@ -46,7 +46,7 @@ def main():
     ap.add_argument("--name", required=True)
     ap.add_argument("--topic", required=True)
     ap.add_argument("--theme", action="append", required=True)
-    ap.add_argument("--type", action="append")
+    ap.add_argument("--type", action="append", help="source type; give it once per type. Replaces the default list: " + ", ".join(TYPES))
     ap.add_argument("--force", action="store_true")
     a = ap.parse_args()
     old = L.config() if os.path.isfile(L.CONFIG) else {"example": True}
@@ -104,7 +104,9 @@ def main():
                        stdout=subprocess.DEVNULL)
     print(f"archive '{a.name}' ready: {len(a.theme)} themes. Next: fill in GOAL.md, then add a source:\n"
           f"  python3 -I tools/add_source.py <url> --theme \"{a.theme[0]}\" --type {cfg['types'][0]}\n"
-          "If this is a clone of the template, point git at your own repository before pushing (git remote -v).")
+          "archive.json still has the example's origin rule (hosts ending .gov or .mil count as government); edit it for your topic.\n"
+          "A clone still has the template as its git remote. Before pushing: git remote set-url origin <your repository>, "
+          "or git remote remove origin.")
 
 
 if __name__ == "__main__":

@@ -150,13 +150,16 @@ def cmd_draft(a):
     promoted = {p for f in facts.values() for p in f.get("point_ids", [])}
     p_lines = [f"  {p['id']} [{p['source_id']}]: {p['point']}" for p in points.values()
                if p["status"] == "checked" and p["id"] not in promoted and keep(p["point"] + " " + p["quote"], [p["source_id"]])]
+    other = len(facts) + sum(p["status"] == "checked" and p["id"] not in promoted for p in points.values()) - len(f_lines) - len(p_lines)
     os.makedirs(DIR, exist_ok=True)
     with open(path, "w", encoding="utf-8") as f:
         f.write(f"# {a.title}\n\n<!--\nEvidence available" + (f" for theme {a.theme}" if a.theme else "")
                 + (f" matching \"{a.query}\"" if a.query else "") + f", {L.TODAY}. Write from these; cite as [f001] or [p004].\n"
                 "Delete this comment when the page is written. Rules: tools/topics.py.\n\nFacts:\n"
                 + ("\n".join(f_lines) or "  none") + "\n\nChecked key points not yet promoted to a fact:\n"
-                + ("\n".join(p_lines) or "  none") + "\n-->\n")
+                + ("\n".join(p_lines) or "  none")
+                + (f"\n\n{other} more facts and checked points are outside this theme or query; they may be cited too "
+                   "(tools/q facts, tools/q points --status checked)." if other else "") + "\n-->\n")
     print(f"wrote {os.path.relpath(path, L.ROOT)}: {len(f_lines)} facts and {len(p_lines)} points listed")
 
 

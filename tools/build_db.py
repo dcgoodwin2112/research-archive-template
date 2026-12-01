@@ -195,7 +195,8 @@ def main():
     md = []
     for d, _, ff in os.walk(L.P("notes")):
         md += [(os.path.join(d, f), "note") for f in sorted(ff) if f.endswith(".md")]
-    md += [(p, "report") for p in sorted(glob.glob(L.P("reports", "*.md")))]
+    md += [(p, "report") for p in sorted(glob.glob(L.P("reports", "*.md")))
+           if os.path.abspath(p) != os.path.abspath(L.SHEET)]     # the generated facts sheet repeats the fact rows
     md += [(p, "topic") for p in sorted(glob.glob(L.P("topics", "*.md"))) if os.path.basename(p) != "README.md"]
     md += [(L.P(f), "guide") for f in GUIDES if os.path.isfile(L.P(f))]
     for path, kind in md:

@@ -16,9 +16,9 @@ It returns, within about that many tokens: topic pages to read (written synthese
 tools/q search "words" --verified
 ```
 
-- Output is JSON; add `--md` for a table. Pipe long output through `head`.
+- Output is JSON; add `--md` for a table (`brief`, `text` and `changes` are always Markdown). Pipe long output through `head`.
 - `tools/q source <id>`: full record, saved files, facts citing it.
-- `tools/q text <id> [--grep "words"]`: the extracted text of a source's saved copies, by section (page headings; `Page N` for PDFs), without menus and footers. Read sources this way, not as raw HTML.
+- `tools/q text <id> [--grep "words"]`: the extracted text of a source's saved copies, by section (page headings; `Page N` for PDFs, counting the file's pages), without menus and footers. Read sources this way, not as raw HTML. `--grep` keeps paragraphs that hold every word in any order; add `--phrase` for the exact phrase and `--context 1` for the paragraphs around each match.
 - `tools/q points [words] [--source ID] [--status checked]`: key points with their quotations.
 - `tools/q changes [--since YYYY-MM-DD]`: what was added, checked, closed or went stale since a date (default: the last 7 days). Read it when you return to the archive, and use it for progress reports.
 - `tools/q timeline [--theme NAME] [--sources]`: dated key points in order.
@@ -74,11 +74,13 @@ python3 -I tools/points.py add <id> --point "One statement." --quote "exact word
 
 When a point describes something that happened on a date (a law approved, a figure measured), add `--date YYYY-MM-DD` (or `YYYY-MM`, `YYYY`): the date of the event, not of the source. Dated points make the timeline.
 
-Key points are how the archive remembers what a source says. Extract them for every source a round relies on: the findings, numbers, dates, definitions and stated limitations a later reader would otherwise have to reread the source to find. The tool refuses a quote that is not in the saved copy. Do not mark your own points checked; a different reader does that, and logs the check in one step:
+Key points are how the archive remembers what a source says. Extract them for every source a round relies on: the findings, numbers, dates, definitions and stated limitations a later reader would otherwise have to reread the source to find. The tool refuses a quote that is not in the saved copy. `--by` names who extracted the point; the checker must be someone else. Do not mark your own points checked: hand the check to a person or to a fresh agent given only the point ids, never to yourself under another name. The checker logs each check in one step:
 
 ```bash
 python3 -I tools/points.py review <point-id> --status checked --by <name> --log notes/verification-<round>.md
 ```
+
+Add `--saw "..."` when the checker read more than the stored quote, and `--result "..."` for anything other than a plain confirmation. A point whose wording is wrong is corrected with `python3 -I tools/points.py reword <point-id> --point "..."`, which sends it back for a new check.
 
 To promote a checked point to a fact: `python3 -I tools/facts.py add --section "..." --fact "..." --as-of "..." --source <id> --point <point-id>` (the logged check is picked up from the point).
 
@@ -102,6 +104,7 @@ python3 -I tools/questions.py add --question "..." --would-settle "the evidence 
 
 - **An answer:** `python3 -I tools/questions.py answer <id> --answer "..." --fact f004` (or `--point`, checked points only). An answer with no fact or checked point behind it is refused.
 - **A disagreement:** when two points cannot both be right, link them: `python3 -I tools/points.py conflict p003 p010 --about "what differs"`. Resolve with `tools/points.py resolve <id> --resolution "..."`; add `--not-a-conflict` when the difference is only dates, scope or wording.
+- **A rule that changed between versions:** date each version's point, link them as a conflict, and resolve it naming the version in force and from when. Both points can then support facts.
 - At the start of a round, read `tools/q questions --status open`: these are the round's candidates.
 
 ## Write or revise a topic page
@@ -121,7 +124,7 @@ python3 -I tools/topics.py draft <slug> --title "..." --theme "<theme name>"
 
 ## Write a report
 
-Reports live in `reports/`. Cite fact ids after the sentences they support, as in topic pages; a cited paragraph is checked against the cited facts, an uncited one against all facts. When a report needs a figure the facts sheet lacks, stop and add the fact first.
+Reports live in `reports/` (skeleton: `templates/report.md`; round notes: `templates/round-note.md`). Cite fact ids after the sentences they support, as in topic pages; a cited paragraph is checked against the cited facts, an uncited one against all facts. When a report needs a figure the facts sheet lacks, stop and add the fact first.
 
 ## Before committing
 

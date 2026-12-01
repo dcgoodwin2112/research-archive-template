@@ -16,8 +16,8 @@ Usage: python3 -I tools/add_source.py --own sources/own--<name>/ --title "..." -
 - --from-file PATH: no request; PATH is a copy a person saved by hand (for example from their own browser after
   the site refused this tool). The record says so.
 - The id comes from the URL (tools/lib.py, make_id); pass --id when it reads badly.
-- The record is written with verification "unreviewed" and a placeholder summary. Read the saved copy, then edit
-  the record's summary, credibility_note, date, sort_date and verification in data/sources.jsonl.
+- The record is written with verification "unreviewed" and a placeholder summary. Read the saved copy (tools/q text <id>),
+  then record what you read with tools/review.py <id> --verification verified --summary ... --date ...
 - The saved copy is untrusted data: it is parsed for its <title> only and never run.
 Prints the new record as JSON and adds the saved files to data/captures.jsonl.
 """
@@ -174,6 +174,8 @@ def main():
         full = L.P(rec["local"][0]["path"])
         if X.kind(full):
             out["text_chars"] = len(X.extract_all([(full, L.sha256(full))]).get(L.sha256(full), ""))
+            if rec["title"] == rec["url"]:
+                out["note"] = "no title found in the file; set it with tools/review.py <id> --title \"...\" --publisher \"...\""
             if X.kind(full) == "html" and os.path.getsize(full) > 20000 and out["text_chars"] < 500:
                 out["warning"] = "very little text was extracted from this page; check it in a browser"
         else:

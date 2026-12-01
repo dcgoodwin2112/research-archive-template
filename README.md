@@ -33,7 +33,14 @@ tools/q facts regulation
 python3 -I tools/init.py --name "My topic" --topic "One sentence on what the archive covers" --theme "First theme" --theme "Second theme"
 ```
 
-This removes the example, writes `archive.json`, `GOAL.md` and a new `README.md`, and leaves the tools in place. Then fill in `GOAL.md` and read [METHOD.md](METHOD.md).
+This removes the example, writes `archive.json`, `GOAL.md` and a new `README.md`, and leaves the tools in place. `--type` (repeatable) replaces the default source types. Then:
+
+1. Fill in `GOAL.md`; `tools/check.sh` fails while its placeholder lines remain.
+2. Edit `archive.json` if the default origin rule (`.gov` and `.mil` hosts count as government) does not suit the topic.
+3. Point git at your own repository: `git remote set-url origin <your repository>`, or `git remote remove origin` to keep it local.
+4. Read [METHOD.md](METHOD.md).
+
+`tools/check.sh` takes under a minute; most of that is the regression tests.
 
 ## How it works
 

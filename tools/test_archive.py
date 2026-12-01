@@ -625,7 +625,7 @@ def test_brief_cuts_to_budget_and_says_what_is_left(e):
         point(e, quote="The marmalade threshold is 42 percent.", text=f"Restatement number {n} of the marmalade threshold, padded to be long enough to matter.")
     small = e.run("q", "brief", "marmalade", "--budget", "100")[1]
     large = e.run("q", "brief", "marmalade", "--budget", "4000")[1]
-    assert "more: raise --budget" in small and "Key points (12 of 12)" in large and len(small) < len(large) / 2, small
+    assert "more: raise --budget" in small and "Key points (12 shown of 12 matching)" in large and len(small) < len(large) / 2, small
 
 
 # ------------------------------------------------------------------ stale points
@@ -803,7 +803,7 @@ def test_brief_finds_facts_through_source_context_and_topic_pages(e):
     e.run("facts.py", "add", "--section", "S", "--fact", "The threshold is 42 percent.", "--as-of", "2026", "--source", "one", "--point", "p001")
     e.run("facts.py", "add", "--section", "S", "--fact", "The ceiling was lifted.", "--as-of", "2026", "--source", "two", "--point", "p002")
     out = e.run("q", "brief", "preserves regulation Jam Board")[1]           # words from the source record, not the fact
-    assert "- f001: The threshold is 42 percent." in out and "(1 other facts did not match these words" in out, out
+    assert "- f001: The threshold is 42 percent." in out and "(1 of the archive's 2 facts did not match" in out, out
     out = e.run("q", "brief", "orchard policy")[1]
     assert "- f002" not in out and "- none found" in out, out
     e.write("topics/orchard.md", "# Orchard policy\n\nThe ceiling was lifted [f002].\n")
@@ -845,7 +845,7 @@ def test_cited_paragraph_must_match_the_cited_fact(e):
             "Inspectors sampled 1,250 jars [f002], against a threshold of 42 percent [f001].\n")
     code, out = e.run("check_reports.py")
     assert code == 1 and "REPORT PROBLEMS: 1" in out, out
-    assert "reports/r.md:5: number 1250 is not in f001 (it is in another fact: cite that one)" in out, out
+    assert "reports/r.md:5: number 1250 is not in f001 (a fact has this figure: cite it if it is the same thing)" in out, out
 
 
 def test_topic_pages_are_linted_against_what_they_cite(e):
@@ -1107,7 +1107,7 @@ def test_brief_shows_disputes_and_open_questions(e):
     out = e.run("q", "brief", "marmalade threshold")[1]
     assert "p001 UNCHECKED DISPUTED (c001)" in out and "p002 UNCHECKED DISPUTED (c001)" in out, out
     assert "## Open conflicts (1)" in out and "- c001: p001 vs p002: The threshold: 42 or 40 percent" in out
-    assert "## Open questions (1 of 1)" in out and "- q001: Which marmalade threshold is in force? Would settle it: The adopted rule text." in out
+    assert "## Open questions (1 shown of 1 matching)" in out and "- q001: Which marmalade threshold is in force? Would settle it: The adopted rule text." in out
     assert "q002" not in out
     e.run("points.py", "resolve", "c001", "--resolution", "42 adopted.")
     out = e.run("q", "brief", "marmalade threshold")[1]
@@ -1181,6 +1181,114 @@ def test_init_replaces_example(e):
     assert "# Goal: New topic" in e.read("GOAL.md") and os.path.isfile(e.path("index/first-theme.md"))
     assert e.run("check_records.py")[0] == 0 and e.run("facts.py", "check")[0] == 0
     assert e.run("init.py", "--name", "Again", "--topic", "t", "--theme", "T")[0] != 0   # not the example: needs --force
+
+# ------------------------------------------------------------------ found by cold-agent trials
+def test_quote_matches_across_a_line_end_hyphen(e):
+    e.page("h.txt", "Withdrawn and superseded in its entirety by NIST SP 800-\n63B-4. The out-\nof-band rule is authen-\ntication specific.\n")
+    e.add("h.txt", "hy")
+    for q in ("superseded in its entirety by NIST SP 800-63B-4.", "The out-of-band rule is authentication specific."):
+        code, out = point(e, quote=q, text="Statement about " + q[:12], sid="hy")
+        assert code == 0, out
+    assert point(e, quote="superseded in its entirety by NIST SP 900-63B-4.", text="Wrong number.", sid="hy")[0] != 0
+    assert "POINT PROBLEMS: 0" in e.run("points.py", "check")[1]
+    e.page("t.html", "<html><body><main><table><tr><td>200, 206, 301</td><td>120m</td></tr></table>" + "<p>Padding sentence.</p>" * 150 + "</main></body></html>")
+    e.add("t.html", "tb")
+    assert point(e, quote="200, 206, 301 120m", text="Cached for 120m.", sid="tb")[0] == 0     # with or without the cell bar
+    assert point(e, quote="200, 206, 301 | 120m", text="Cached for 120 minutes.", sid="tb")[0] == 0
+
+
+def test_table_cells_with_blocks_stay_on_one_row_and_pilcrows_go(e):
+    t = X.html_text(("<html><body><main><h2>Limits ¶</h2><p>Intro paragraph long enough to count as the main content of this page, "
+                     "padded with words so that the main region is used.</p><div class='breadcrumbs-module--breadcrumbs--2ba22'>Home / Guides</div>"
+                     "<table>\n<tr>\n<td>\n<p>Status</p>\n</td>\n<td><div>200,\n 206</div></td>\n"
+                     "<td><p>120m</p></td>\n</tr>\n<tr><td><p>Other</p></td><td><p>404</p></td><td><p>3m</p></td></tr></table>"
+                     "<p>After the table. ¶</p>" + "<p>More body text here.</p>" * 20 + "</main></body></html>").encode())
+    assert "Status | 200, 206 | 120m\n" in t and "Other | 404 | 3m\n" in t and "¶" not in t and "Home / Guides" not in t, t[:400]
+    assert "\nAfter the table." in t and "## Limits\n" in t, t[:400]
+
+
+def test_point_reword_review_saw_and_number_note(e):
+    e.add_verified()
+    code, out = point(e, text="Since 2019 the threshold is 42 percent.")
+    assert code == 0 and "note: 2019 in the point is not in its quote" in out, out
+    e.run("points.py", "review", "p001", "--status", "checked", "--by", "reader-b", "--log", "notes/v.md",
+          "--saw", "Heading, then: threshold is 42 percent", "--result", "confirmed with doubt")
+    row = e.read("notes/v.md").strip().split("\n")[-1]
+    assert "Heading, then: threshold is 42 percent" in row and "confirmed with doubt (point p001" in row, row
+    code, out = e.run("points.py", "reword", "p001", "--point", "The threshold is 42 percent.")
+    p = first_json(out)
+    assert code == 0 and p["status"] == "extracted" and "check" not in p and "checked_by" not in p, out
+    e.run("points.py", "review", "p001", "--status", "checked", "--by", "reader-b", "--log", "notes/v.md")
+    code, out = e.run("facts.py", "add", "--section", "S", "--fact", "The threshold is 42 percent, set in 2019.", "--as-of", "2026",
+                      "--source", "one", "--point", "p001")
+    assert code == 0 and "note: 2019 in the fact is in none of its points" in out, out
+    code, out = e.run("points.py", "reword", "p001", "--point", "Changed.")
+    assert code != 0 and "is behind f001" in out, out
+    assert "--saw" in e.run("points.py", "review", "--help")[1]
+
+
+def test_text_grep_phrase_context_headings_and_no_match(e):
+    e.page("g.html", "<html><body><main><h2>Divergences from the standard</h2><p>First paragraph about storage rules for a cache.</p>"
+           "<p>A cache MUST NOT store a response to a request.</p><p>It MUST NOT use that stored response later.</p>"
+           "<h2>Other</h2><p>Unrelated closing paragraph with enough words to pad the main region past its minimum size, "
+           "and then some more words to be safe about it.</p>" + "<p>Padding sentence.</p>" * 120 + "</main></body></html>")
+    e.add("g.html", "g")
+    words = e.run("q", "text", "g", "--grep", "MUST NOT store")[1]
+    assert "to a request" in words and "use that stored response" in words, words
+    phrase = e.run("q", "text", "g", "--grep", "MUST NOT store", "--phrase")[1]
+    assert "to a request" in phrase and "use that stored response" not in phrase, phrase
+    ctx = e.run("q", "text", "g", "--grep", "MUST NOT store", "--phrase", "--context", "1")[1]
+    assert "First paragraph" in ctx and "use that stored response" in ctx and "Unrelated" not in ctx, ctx
+    head = e.run("q", "text", "g", "--grep", "Divergences")[1]
+    assert "### Divergences from the standard" in head and "First paragraph" in head and "Unrelated" not in head, head
+    none = e.run("q", "text", "g", "--grep", "zebra crossing")[1]
+    assert "No paragraph or section heading holds all of these words" in none, none
+
+
+def test_md_tables_for_points_conflicts_and_timeline(e):
+    e.add_verified()
+    point(e)
+    point(e, text="Second reading | with a bar.")
+    e.run("points.py", "set-date", "p001", "2026-03")
+    e.run("points.py", "conflict", "p001", "p002", "--about", "wording")
+    pts = e.run("q", "points", "--md")[1]
+    assert pts.startswith("| id | status | source_id | location | event_date | point | quote |") and "extracted_by" not in pts, pts
+    assert e.run("q", "conflicts", "--md")[1].startswith("| id | about | status |"), e.run("q", "conflicts", "--md")[1]
+    assert e.run("q", "timeline", "--md")[1].startswith("| date | id | kind | source | text |")
+
+
+def test_changes_lists_rejected_points_and_brief_trims_caveat_and_location(e):
+    e.add_verified()
+    point(e)
+    e.run("points.py", "review", "p001", "--status", "rejected", "--by", "reader-b")
+    assert "## Key points rejected (1)" in e.run("q", "changes", "--since", "2020-01-01")[1]
+    import importlib.machinery, importlib.util
+    loader = importlib.machinery.SourceFileLoader("qmod", os.path.join(TOOLS, "q"))
+    q = importlib.util.module_from_spec(importlib.util.spec_from_loader("qmod", loader)); loader.exec_module(q)
+    assert q.short_location("Cache-Control > Directives > Response Directives > no-cache") == "Directives > Response Directives > no-cache"
+    assert q.short_location("5. Field Definitions > 5.2. Cache-Control > 5.2.2. Response Directives > 5.2.2.7. private") \
+        == "5.2.2. Response Directives > 5.2.2.7. private"
+
+
+def test_search_adds_any_word_hits_when_few_hold_every_word(e):
+    e.add_verified()
+    point(e)
+    res = first_json(e.run("q", "search", "marmalade threshold zebra")[1])
+    assert res["match"] == "any-word" and res["hits"], res
+    assert first_json(e.run("q", "search", "marmalade threshold")[1])["match"] == "all-words"
+    e.write("reports/facts-sheet.md", "# Facts\n\nmarmalade zebra sheet\n")
+    assert not first_json(e.run("q", "search", "zebra sheet", "--kind", "report")[1])["hits"]
+
+
+def test_goal_placeholders_fail_the_doc_check_until_written(e):
+    line = "State who the archive is for and what decisions or writing it supports."
+    e.write("templates/GOAL.md", "# Goal: {{name}}\n\n{{topic}}\n\n" + line + "\n")
+    e.write("GOAL.md", "# Goal: Trial\n\nTrial archive.\n\n" + line + "\n")
+    code, out = e.run("check_docs.py")
+    assert code == 1 and "PLACEHOLDER GOAL.md still has the template line: State who" in out, out
+    e.write("GOAL.md", "# Goal: Trial\n\nFor the jam board, to set limits.\n")
+    assert e.run("check_docs.py")[0] == 0
+    assert "Replaces the default" in e.run("init.py", "--help")[1]
 
 
 def main():

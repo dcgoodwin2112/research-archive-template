@@ -5,7 +5,8 @@ footer outside the main content, and ARIA navigation/banner/contentinfo/search r
 has a <main> or <article> with real content, only that is kept. Headings become Markdown heading lines, so text
 can be split and cited by section. If the result is nearly empty the furniture is kept after all.
 PDF: `pdftotext` (Poppler) when installed, else tools/pdf_text.swift (macOS PDFKit); each page starts with a
-"# Page N" line. With neither tool, PDFs get no text and are listed by `tools/q stats`.
+"# Page N" line (N counts pages of the file, not the number printed on the page). Words hyphenated across a line
+stay as printed ("authen-" / "tication"); quote matching ignores that hyphen and break. With neither tool, PDFs get no text and are listed by `tools/q stats`.
 Text, Markdown, reStructuredText and CSV: as is. JSON: re-indented, one value per line. Files are parsed as data only; nothing in them is run.
 Raise VERSION when extraction changes: cached text from an older version is ignored.
 """
@@ -16,7 +17,7 @@ from html.parser import HTMLParser
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lib as L
 
-VERSION = 4
+VERSION = 5
 CACHE = L.P("data", "cache", "text")
 TEXT_EXT = {".html": "html", ".htm": "html", ".xml": "html", ".pdf": "pdf", ".txt": "text", ".md": "text", ".rst": "text",
             ".json": "text", ".csv": "text"}
@@ -31,11 +32,16 @@ _BLOCK = {"p", "div", "br", "li", "tr", "section", "article", "table", "ul", "ol
 _CELL = {"td", "th"}                                                         # a table row stays on one line
 # whole class or id names that mark furniture on sites that build it from plain <div>s
 _FURNITURE = re.compile(r"usa-banner|usa-skipnav|skipnav|skip-link|skip-to-content|breadcrumbs?|cookie-(banner|consent|notice)|"
-                        r"site-(header|footer)|sidebar|headerlink|noprint|navbox|mw-(portlet|editsection|jump-link)|"
+                        r"site-(header|footer)|sidebar|headerlink|noprint|navbox|share(-(buttons?|links?|bar|tools))?|social-share|(page-)?feedback|mw-(portlet|editsection|jump-link)|"
                         r"vector-(dropdown|menu|toc|header-container|column-end)", re.I)
 _VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}   # never closed
 _H = {"h1": 1, "h2": 2, "h3": 3, "h4": 4, "h5": 5, "h6": 6}
 PAGE = re.compile(r"(^|\n)# Page \d+(\n|$)")
+
+
+def _names(mark):
+    """A class name and its stem when a build tool has decorated it: breadcrumbs-module--breadcrumbs--2ba22, Nav_root__x1."""
+    return {mark, mark.split("-module--")[0], mark.split("__")[0].split("_")[0]}
 
 
 class _Text(HTMLParser):
@@ -49,6 +55,8 @@ class _Text(HTMLParser):
         self.mains = []         # open main-content regions: [tag, nesting depth]
         self.title, self.in_title = "", False
         self.h, self.hbuf = 0, []
+        self.cell = 0           # open table cells: a block inside one must not break the row's line
+        self.row = False        # inside a <tr>: line breaks in the markup are not line breaks in the text
 
     def put(self, s):
         hard = any(x[2] for x in self.skip)
@@ -76,14 +84,18 @@ class _Text(HTMLParser):
         elif tag in _HARD:
             self.skip.append([tag, 1, True])
         elif tag in _CHROME or role in _ROLES or (tag in _OUTER and not self.mains) or (
-                tag not in ("html", "body") and any(_FURNITURE.fullmatch(m) for m in marks.split())):
+                tag not in ("html", "body") and any(_FURNITURE.fullmatch(n) for m in marks.split() for n in _names(m))):
             self.skip.append([tag, 1, False])
         elif tag in _MAIN or role == "main":
             self.mains.append([tag, 1])
+        if tag in _CELL:
+            self.cell += 1
+        elif tag == "tr":
+            self.cell, self.row = 0, True
         if tag in _H:
             self.h, self.hbuf = _H[tag], []
         elif tag in _BLOCK:
-            self.put("\n")
+            self.put(" " if self.cell and tag != "tr" else "\n")
 
     def handle_startendtag(self, tag, attrs):           # <svg ... /> and the like open nothing
         if tag in _BLOCK:
@@ -98,9 +110,12 @@ class _Text(HTMLParser):
                 self.put("\n\n" + "#" * self.h + " " + text + "\n\n")
             self.h = 0
         elif tag in _CELL:
+            self.cell = max(0, self.cell - 1)
             self.put(" | ")
         elif tag in _BLOCK:
-            self.put("\n")
+            if tag in ("tr", "table"):
+                self.cell, self.row = 0, False
+            self.put(" " if self.cell else "\n")
         for stack in (self.skip, self.mains):
             if stack and stack[-1][0] == tag:
                 stack[-1][1] -= 1
@@ -114,6 +129,10 @@ class _Text(HTMLParser):
             if not self.skip:
                 self.hbuf.append(data)
         else:
+            if self.row:
+                data = re.sub(r"\s+", " ", data)
+                if not self.cell and not data.strip():
+                    return
             self.put(data)
 
 
@@ -141,6 +160,7 @@ def html_text(raw):
         crude = tidy(html_lib.unescape(re.sub(r"(?s)<[^>]*>", "\n", crude)))
         if len(crude) > len(pick) * 2:
             pick = crude
+    pick = re.sub(r" ?¶", "", pick)                     # permalink marks beside headings and paragraphs
     title = re.sub(r"\s+", " ", p.title).strip()
     return tidy(title + "\n\n" + pick) if title else pick
 
@@ -197,9 +217,12 @@ def _pdfs(pairs):
     or an empty one."""
     tool = pdf_tool()
     if tool == "pdftotext":
-        for p, c in pairs:
-            subprocess.run(["pdftotext", "-enc", "UTF-8", p, c], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                           timeout=300)
+        for p, c in pairs:                               # keep line-end hyphens: joining "800-" and "63B" loses a real one
+            for extra in (["-remove-hyphens", "none"], []):  # older Poppler has no such option
+                done = subprocess.run(["pdftotext", "-enc", "UTF-8"] + extra + [p, c], stdout=subprocess.DEVNULL,
+                                      stderr=subprocess.DEVNULL, timeout=300)
+                if done.returncode == 0:
+                    break
     elif tool == "swift":
         with tempfile.NamedTemporaryFile("w", suffix=".tsv", delete=False, encoding="utf-8") as t:
             t.write("".join(f"{p}\t{c}\n" for p, c in pairs))

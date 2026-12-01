@@ -6,23 +6,28 @@
 set -u
 cd "$(dirname "$0")/.." || exit 1
 status=OK
+say() { printf 'check.sh: %s ...\n' "$1" >&2; }
 num() { printf '%s\n' "$1" | sed -n "s/^$2: \([0-9]*\).*/\1/p" | tail -1; }
 
+say "records, captures, index"
 recs=$(python3 -I tools/check_records.py 2>&1) || { status=FAIL; printf '%s\n' "$recs"; }
 caps=$(python3 -I tools/captures.py verify 2>&1) || { status=FAIL; printf '%s\n' "$caps"; }
 if [ "$status" = OK ]; then
     idx=$(python3 -I tools/build_index.py 2>&1) || { status=FAIL; printf '%s\n' "$idx"; }
     python3 -I tools/facts.py build >/dev/null 2>&1
 fi
+say "points, questions, topics, facts, reports, docs"
 points=$(python3 -I tools/points.py check 2>&1) || { status=FAIL; printf '%s\n' "$points"; }
 quest=$(python3 -I tools/questions.py check 2>&1) || { status=FAIL; printf '%s\n' "$quest"; }
 topics=$(python3 -I tools/topics.py check 2>&1) || { status=FAIL; printf '%s\n' "$topics"; }
 facts=$(python3 -I tools/facts.py check 2>&1) || { status=FAIL; printf '%s\n' "$facts"; }
 lint=$(python3 -I tools/check_reports.py 2>&1) || { status=FAIL; printf '%s\n' "$lint"; }
 docs=$(python3 -I tools/check_docs.py 2>&1) || { status=FAIL; printf '%s\n' "$docs"; }
+say "regression tests (the slow part)"
 tests=$(tools/test.sh 2>&1) || { status=FAIL; printf '%s\n' "$tests"; }
 priv=$(python3 -I tools/privacy_scan.py 2>&1)
 evalr=$(python3 -I tools/eval_search.py --quiet 2>/dev/null | sed -n 's/^SEARCH EVAL: //p')   # a measurement, never a failure
+case "$evalr" in *"questions 0") evalr="no questions yet (add some to queries/eval.jsonl)";; esac
 
 echo "check.sh: $status | record problems $(num "$recs" 'RECORD PROBLEMS') | captures $(printf '%s\n' "$caps" | sed -n 's/^CAPTURES: //p') | point problems $(num "$points" 'POINT PROBLEMS') (stale $(num "$points" 'STALE POINTS')) | question problems $(num "$quest" 'QUESTION PROBLEMS') | fact problems $(num "$facts" 'FACT PROBLEMS') | topic problems $(num "$topics" 'TOPIC PROBLEMS') (warnings $(num "$topics" 'TOPIC WARNINGS')) | report problems $(num "$lint" 'REPORT PROBLEMS') | doc problems $(num "$docs" 'DOC PROBLEMS') | tests $(printf '%s\n' "$tests" | sed -n 's/^TESTS: //p') | personal hits $(num "$priv" 'PERSONAL HITS') | search eval ${evalr:-none}"
 [ "$status" = OK ]

@@ -10,11 +10,11 @@ Work proceeds in rounds. Each round has one question, one batch name and one or 
 2. **Collect.** Add each source with `tools/add_source.py --batch <round>`. A page that refuses the request becomes a link-only record with the reason; see "Refused pages".
 3. **Read and record.** Read each saved copy (`tools/q text <id>`). Update its record with `tools/review.py`: a summary of what it says, a credibility note (who wrote it, why it can or cannot be trusted, what was not read), dates, and `verification`.
 4. **Extract key points.** For each source the round relies on, record what it says with `tools/points.py add`: one statement per point, each with the exact supporting words from the copy.
-5. **Note.** Write `notes/<round>-<subject>.md`: numbered findings, each naming its source or point ids. Record gaps as questions (`tools/questions.py add`) and disagreements between sources as conflicts (`tools/points.py conflict`).
-6. **Verify.** A different reader, human or agent, without the note author's context, rereads each point and claim in the saved copy and marks points `checked` or `rejected`. `tools/points.py review <id> --status checked --by <name> --log notes/verification-<round>.md` records the verdict and writes the verification-log row.
+5. **Note.** Write `notes/<round>-<subject>.md` (skeleton: `templates/round-note.md`): numbered findings, each naming its source or point ids. Record gaps as questions (`tools/questions.py add`) and disagreements between sources as conflicts (`tools/points.py conflict`).
+6. **Verify.** A different reader, human or agent, without the note author's context, rereads each point and claim in the saved copy and marks points `checked` or `rejected`. An agent working alone hands this step to a person or to a fresh agent that is given only the point ids and the tools; checking its own points under a second name is not a check. A point whose statement is wrong but whose quote is right is corrected with `tools/points.py reword` and checked again. `tools/points.py review <id> --status checked --by <name> --log notes/verification-<round>.md` records the verdict and writes the verification-log row.
 7. **Promote.** Checked points that a report will rely on become facts, with caveats: `tools/facts.py add --section ... --fact ... --as-of ... --source <id> --point <id>`. The check reference comes from the point's logged check, or from `--check "notes/<log>.md #<n>"`. Claims that fail go to the sheet's "Do not quote" list when they are tempting.
 8. **Synthesise.** When a theme has enough checked points and facts, write or revise its topic page in `topics/`: prose in which every paragraph cites the ids it rests on.
-9. **Write.** Reports in `reports/` take numbers, dates and quotations only from the facts sheet; `tools/check_reports.py` enforces it.
+9. **Write.** Reports in `reports/` (skeleton: `templates/report.md`) take numbers, dates and quotations only from the facts sheet; `tools/check_reports.py` enforces it.
 10. **Maintain.** Recapture pages that matter (`tools/recapture.py`) and settle the stale points it reports. Recheck facts listed by `tools/q facts --stale`: those past their date and those promoted from a stale point.
 
 Step 6 is the step most often skipped and the one that catches the most errors: wrong dates, paraphrases presented as quotations, and claims taken from a search snippet.
@@ -28,7 +28,7 @@ Step 6 is the step most often skipped and the one that catches the most errors: 
 | `snippet` | Seen only as a search-result snippet or title | No |
 | `unreviewed` | Added, not yet read | No |
 
-`verified` describes the record, not the source: it says the record matches the copy, not that the source is right. Reliability is carried by `type` and the credibility note. Types listed in `archive.json` `weak_types` (by default `reference`, for encyclopedias and similar) are useful for leads but cannot be a fact's only verified support.
+`verified` describes the record, not the source: it says the record matches the copy, not that the source is right. Reliability is carried by `type` and the credibility note. Types listed in `archive.json` `weak_types` (by default `reference`, for encyclopedias and similar) are useful for leads but cannot be a fact's only verified support. Use a weak type for sources that summarise others (encyclopedias, tutorials, community-edited documentation); a vendor's documentation of its own product is a primary source for what that product does and takes an ordinary type.
 
 ## Refused pages
 
@@ -66,7 +66,7 @@ The layer between a source's full text and the facts sheet. A summary says what 
 | `id` | `p001`, `p002`, ... assigned by `tools/points.py add` |
 | `source_id` | One record with a saved copy |
 | `point` | One statement in your words |
-| `quote` | 12 to 600 characters copied from the saved copy; checked word for word on every `tools/check.sh` (spacing, line breaks and curly quotation marks aside) |
+| `quote` | 12 to 600 characters copied from the saved copy; checked word for word on every `tools/check.sh` (spacing, line breaks, table-cell bars, hyphens within a word or at a line end, and curly quotation marks aside) |
 | `kind` | `finding`, `number`, `date`, `definition`, `quotation`, `recommendation`, `limitation` |
 | `date` | Optional: when the thing described happened (`YYYY`, `YYYY-MM` or `YYYY-MM-DD`), not when the source was published. Feeds `tools/q timeline` and `index/timeline.md` |
 | `status` | `extracted`, `checked` or `rejected` |
@@ -77,6 +77,8 @@ The layer between a source's full text and the facts sheet. A summary says what 
 What the quote check does and does not show: the words are in the copy, so the point cannot cite a source that never said them, and a copy that later changes is flagged. It does not show the point reads the words correctly; that is what `checked` means.
 
 Extract on demand, not for every source: start with the sources a round's findings rest on.
+
+Choose a quote that carries the whole claim. A list item or table cell often depends on a lead-in sentence ("X is not cached when:"); quote the lead-in as a second point, or pick a passage that states the claim in full. `points.py add` notes any figure in the point that its quote lacks.
 
 ### Stale points
 
@@ -148,6 +150,8 @@ Two or more key points that cannot all be right, or that give different figures 
 
 While a conflict is open, briefs mark its points `DISPUTED` and no fact may be promoted from them. Look for conflicts whenever two sources give a number, date or definition for the same thing.
 
+**A rule that changed between versions** (a revised standard, an amended law) is recorded the same way: one dated point per version, linked as a conflict, then closed as `resolved` with a resolution that says which version is in force and from when ("Revision 4 replaces revision 3 from 2025-08-01"). Use `--not-a-conflict` only when the two never disagreed.
+
 ## Facts (`data/facts.jsonl`)
 
 | Field | Content |
@@ -165,7 +169,7 @@ While a conflict is open, briefs mark its points `DISPUTED` and no fact may be p
 
 ## Verification logs (`notes/verification-<date>.md`)
 
-One table; the first column is the row number that `check` cites. `tools/points.py review --log` appends rows in this format; rows for claims that are not points are written by hand.
+One table; the first column is the row number that `check` cites. `tools/points.py review --log` appends rows in this format, in the order points are reviewed; the fourth column is the point's quote unless the checker gives what they read with `--saw "..."`. Rows for claims that are not points are written by hand.
 
 ```markdown
 | # | Claim | Source id | What the saved copy says | Result |
@@ -180,7 +184,8 @@ Results: `confirmed`, `corrected` (say how), `not supported`.
 - **HTML:** scripts, navigation, sidebars, buttons, headers and footers outside the main content, and elements with well-known furniture class names (banners, breadcrumbs, skip links, wiki menus) are dropped. When a page has a `<main>` or `<article>` with real content, only that is kept. Headings become section headings; a table row stays on one line with ` | ` between cells. A page that comes out nearly empty keeps everything.
 - **Other text formats:** `.txt`, `.md`, `.rst`, `.json` and `.csv` are indexed as they are; `.xml` has its tags removed.
 - **Check the result.** `tools/add_source.py` reports `text_chars` and warns when a large page yields almost no text; `tools/q stats` counts such files (`saved_files_little_text`). Pages drawn by scripts need a copy saved from a browser.
-- **PDF:** each page is a section named `Page N`.
+- **PDF:** each page is a section named `Page N`, counting the pages of the file; the number printed on a page is often different. Words hyphenated across a line stay as printed. Form-like pages can lose the pairing of a label with its value.
+- **Saved files:** each fetched copy is `page.<ext>` plus `page.hdr`, the response headers with cookies removed; both are counted in the capture manifest.
 - **Index:** text is split by section, and every chunk is indexed with its source's title, publisher, date and summary, so a search can match what a passage is from as well as what it says.
 - **Measure before changing.** `queries/eval.jsonl` holds questions with the ids that should come back (`{"q": "...", "expect": ["source-id"], "kind": "source-copy"}`; an empty `expect` means nothing should match). `python3 -I tools/eval_search.py` prints the misses and a score; `tools/check.sh` shows the score. Raise `VERSION` in `tools/extract_text.py` when extraction changes, so cached text is rebuilt.
 - A quote in `data/points.jsonl` is tested against the extracted text, so a change to extraction can orphan a point; `tools/check.sh` reports it.
