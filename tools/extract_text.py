@@ -2,7 +2,10 @@
 
 HTML: standard-library parser. Scripts and styles are dropped; so is page furniture (nav, aside, buttons, header and
 footer outside the main content, and ARIA navigation/banner/contentinfo/search regions). When the page
-has a <main> or <article> with real content, only that is kept. Headings become Markdown heading lines, so text
+has a <main> (or role=main) with real content, only that is kept; without one, or when it holds little of the
+text marked <article>, the <article> elements are kept alone if they hold most of the page (they also mark
+comments and author cards), and otherwise everything but the furniture. A note or warning <aside>
+inside the content is kept. Headings become Markdown heading lines, so text
 can be split and cited by section. If the result is nearly empty the furniture is kept after all.
 PDF: `pdftotext` (Poppler) when installed, else tools/pdf_text.swift (macOS PDFKit); each page starts with a
 "# Page N" line (N counts pages of the file, not the number printed on the page). A short line that opens or closes
@@ -18,7 +21,7 @@ from html.parser import HTMLParser
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lib as L
 
-VERSION = 11
+VERSION = 12
 CACHE = L.P("data", "cache", "text")
 TEXT_EXT = {".html": "html", ".htm": "html", ".xml": "html", ".pdf": "pdf", ".txt": "text", ".md": "text", ".rst": "text",
             ".json": "text", ".csv": "text", ".patch": "text", ".diff": "text",
@@ -36,6 +39,7 @@ _CELL = {"td", "th"}                                                         # a
 _FURNITURE = re.compile(r"usa-banner|usa-skipnav|skipnav|skip-link|skip-to-content|breadcrumbs?|cookie-(banner|consent|notice)|"
                         r"site-(header|footer)|sidebar|headerlink|noprint|navbox|share(-(buttons?|links?|bar|tools))?|social-share|(page-)?feedback|mw-(portlet|editsection|jump-link)|"
                         r"vector-(dropdown|menu|toc|header-container|column-end)", re.I)
+_NOTE = re.compile(r"note|notice|warning|caution|tip|important|callout|admonition|key-point|special|info", re.I)   # an <aside> that is part of the text
 _VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}   # never closed
 _H = {"h1": 1, "h2": 2, "h3": 3, "h4": 4, "h5": 5, "h6": 6}
 PAGE = re.compile(r"(^|\n)# Page \d+(\n|$)")
@@ -47,14 +51,15 @@ def _names(mark):
 
 
 class _Text(HTMLParser):
-    """Collects three versions of the text: legacy (everything but scripts), body (furniture dropped) and main
-    (only what sits inside <main>/<article>/role=main). html_text picks the narrowest one that has content."""
+    """Collects four versions of the text: legacy (everything but scripts), body (furniture dropped), main (only
+    what sits inside <main>/<article>/role=main) and strong (inside <main> or role=main only: <article> also marks
+    comments, author cards and teasers). html_text picks the narrowest one that holds the content."""
 
     def __init__(self):
         super().__init__(convert_charrefs=True)
-        self.legacy, self.body, self.main = [], [], []
+        self.legacy, self.body, self.main, self.strong = [], [], [], []
         self.skip = []          # open regions being dropped: [tag, nesting depth, hard?]
-        self.mains = []         # open main-content regions: [tag, nesting depth]
+        self.mains = []         # open main-content regions: [tag, nesting depth, <main> or role=main?]
         self.title, self.in_title = "", False
         self.h, self.hbuf = 0, []
         self.cell = 0           # open table cells: a block inside one must not break the row's line
@@ -70,6 +75,8 @@ class _Text(HTMLParser):
             self.body.append(s)
             if self.mains:
                 self.main.append(s)
+                if any(x[2] for x in self.mains):
+                    self.strong.append(s)
 
     def handle_starttag(self, tag, attrs):
         a = dict(attrs)
@@ -86,11 +93,13 @@ class _Text(HTMLParser):
             pass
         elif tag in _HARD:
             self.skip.append([tag, 1, True])
+        elif tag == "aside" and self.mains and any(_NOTE.fullmatch(n) for m in marks.split() for n in _names(m)):
+            pass                                        # a note or warning box inside the content is content
         elif tag in _CHROME or role in _ROLES or (tag in _OUTER and not self.mains) or (
                 tag not in ("html", "body") and any(_FURNITURE.fullmatch(n) for m in marks.split() for n in _names(m))):
             self.skip.append([tag, 1, False])
         elif tag in _MAIN or role == "main":
-            self.mains.append([tag, 1])
+            self.mains.append([tag, 1, tag == "main" or role == "main"])
         if tag == "pre":
             self.pre += 1
         if tag in _CELL:
@@ -187,8 +196,13 @@ def html_text(raw, path=""):
         p.close()
     except Exception:
         pass
-    main, body, legacy = (tidy("".join(x)) for x in (p.main, p.body, p.legacy))
-    pick = main if len(main) >= 200 else body
+    strong, main, body, legacy = (tidy("".join(x)) for x in (p.strong, p.main, p.body, p.legacy))
+    if len(strong) >= 200 and len(strong) >= 0.3 * len(main):     # a <main> holding little of the article text is a
+        pick = strong                                             # mislabelled wrapper: the article is elsewhere
+    elif len(main) >= 200 and len(main) >= 0.7 * len(body):     # <article> alone: trusted only when it is most of the page,
+        pick = main                                             # not a set of comments or cards beside the real text
+    else:
+        pick = body
     if len(pick) < 200 and len(legacy) > len(pick):     # furniture-only or oddly marked-up page: keep everything
         pick = legacy
     if len(pick) < 200:                                 # broken markup (an element never closed): strip tags crudely

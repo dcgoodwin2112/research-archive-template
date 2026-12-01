@@ -11,7 +11,8 @@ What is checked, paragraph by paragraph:
   a date written 2026-11-30 is compared whole; the parts of 111-274 are compared separately.
 - Quotations: text in double quotation marks that is at least four words long. Shorter quoted words are treated
   as titles or terms. Marks are paired in order within a paragraph, across line breaks; a paragraph with an odd
-  number of straight marks (an inch sign, say) is misread, so write such a sign another way.
+  number of straight marks (an inch sign, say) is misread, so write such a sign another way. Inner marks may differ
+  from the fact's ('x' for "x"), and a mark before the first word (a bullet, a status sign) is ignored.
 Where it must be found:
 - If the paragraph cites ids ([f003], [p012], ...), in the text of those items: a fact's statement, caveat and
   date, plus the quotations of the points it was promoted from; a point's statement and quotation; a question's
@@ -42,7 +43,7 @@ def clean(text, docnum=True):
     """Paragraph text with everything that is not prose removed. Document numbers go too, except when the text
     is wanted for its quotations, which must be compared as written ("from 152K pages")."""
     text = re.sub(r"<!--.*?-->", " ", text, flags=re.S)
-    text = re.sub(r"`[^`\n]*`", " ", text)                    # inline code
+    text = re.sub(r"`([^`\n]*)`", " " if docnum else r"\1", text)   # inline code: not prose, but part of a quotation
     text = re.sub(r"\]\((<[^>]*>|[^)\s]*)\)", "]", text)      # link addresses
     text = re.sub(r"<https?://[^>]*>|https?://\S+", " ", text)
     text = CITE.sub(" ", text)
@@ -63,7 +64,9 @@ def quotes(text):
 
 
 def qnorm(s):
-    return PT.norm(s).lower().strip(" .,;:!?")
+    """Text as compared for quotations: quotation marks of every kind and code marks are dropped (a quotation inside a
+    quotation changes its marks), and so is anything but letters and digits at either end (a list or status mark)."""
+    return re.sub(r"^\W+|\W+$", "", re.sub(r"[\"'`\u2018\u2019\u201c\u201d]", "", PT.norm(s).lower()))
 
 
 def paragraphs(text):

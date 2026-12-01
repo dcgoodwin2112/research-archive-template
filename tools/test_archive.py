@@ -460,6 +460,21 @@ def test_html_text_falls_back_when_page_is_all_furniture(e):
     assert "Body text here." in t and "Site name" not in t and "Legal" not in t
 
 
+def test_html_text_articles_beside_the_real_text_and_note_boxes(e):
+    body = "<p>" + "The post itself says quince keeps well through the winter. " * 12 + "</p>"
+    cards = "".join(f"<article><h3>Reader {i}</h3><p>{'A long comment about storing fruit in a cellar. ' * 6}</p></article>" for i in range(4))
+    t = X.html_text(f"<html><body><nav>Menu</nav><section>{body}</section>{cards}</body></html>".encode())
+    assert "The post itself says" in t and "A long comment" in t and "Menu" not in t, t[:200]        # comments in <article> do not replace the post
+    one = X.html_text(f"<html><body><div>Related links and teasers</div><article>{body}</article></body></html>".encode())
+    assert "The post itself says" in one and "Related links" not in one, one[:200]                    # one article holding the page is still the content
+    both = X.html_text(f"<html><body><main>{body}<aside class='note'>Note: the agent also signs its requests.</aside>"
+                       f"<aside class='related'>See also other pages</aside></main>{cards}</body></html>".encode())
+    assert "The post itself says" in both and "also signs its requests" in both, both[:200]           # a note box inside the content is content
+    assert "See also other pages" not in both and "A long comment" not in both, both[-300:]           # a sidebar is not; nor an article outside <main>
+    odd = X.html_text(f"<html><body><article>{body}{body}</article><main><h2>Recommended</h2><p>{'Another story. ' * 16}</p></main></body></html>".encode())
+    assert "The post itself says" in odd, odd[:200]                                                   # a <main> that holds only teasers does not hide the article
+
+
 def test_html_text_survives_nested_and_broken_markup(e):
     body = "<p>" + "Real article text. " * 40 + "</p>"
     nested = "<html><body><svg><svg><path/></svg></svg><div class='x'><template><template></template></template></div>" + body + "</body></html>"
@@ -911,6 +926,18 @@ def test_short_quoted_terms_do_not_shift_the_pairing_of_quotation_marks(e):
     e.write("reports/k.md", '# K\n\nThe label "AI" is used, and the page says "quince never keeps at all" somewhere.\n')
     code, out = e.run("check_reports.py")
     assert code == 1 and 'quotation "quince never keeps at all"' in out and "is used" not in out, out
+
+
+def test_quotation_of_a_fact_with_inner_marks_code_and_a_leading_sign(e):
+    e.add_verified()
+    e.write("notes/v.md", "| # | Claim |\n|---|---|\n| 1 | x |\n")
+    assert e.run("facts.py", "add", "--section", "S", "--fact", 'The rules say "automated access is strictly prohibited" and the host answered `/llms.txt` with a page.',
+                 "--as-of", "2026", "--source", "one", "--check", "notes/v.md #1")[0] == 0
+    e.write("reports/k.md", "# K\n\nFacts sheet: \"⟳ The rules say 'automated access is strictly prohibited' and the host answered `/llms.txt` with a page.\"\n")
+    code, out = e.run("check_reports.py")
+    assert code == 0 and "quotations checked 1" in out, out
+    e.write("reports/k.md", "# K\n\nFacts sheet: \"The rules say 'automated access is sometimes prohibited' and the host answered.\"\n")
+    assert e.run("check_reports.py")[0] == 1
 
 
 def test_cited_paragraph_must_match_the_cited_fact(e):
