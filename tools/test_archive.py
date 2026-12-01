@@ -1066,6 +1066,17 @@ def test_site_builds_pages_with_working_links(e):
     assert "- [The threshold](topics/threshold.md)" in e.read("INDEX.md") and "- [Brief <script>alert(1)</script>](reports/brief.md)" in e.read("INDEX.md")
 
 
+def test_site_skip_leaves_pages_out_and_unlinks_them(e):
+    site_setup(e)
+    e.write("archive.json", json.dumps(dict(CONFIG, site_skip=["notes/*"])))
+    e.write("reports/links.md", "# Links\n\nSee [the log](../notes/verification.md) and [the index](../INDEX.md).\n")
+    assert e.run("build_site.py")[0] == 0
+    assert not os.path.exists(e.path("dist/site/notes")) and os.path.isfile(e.path("dist/site/reports/brief.html"))
+    page = e.read("dist/site/reports/links.html")
+    assert "notes/verification" not in page and "the log" in page and 'href="../index.html"' in page, page
+    assert "notes/" not in e.read("dist/site/facts.html").replace("notes/verification.md #1", "")   # the check reference stays as text
+
+
 def test_site_escapes_html_and_leaves_out_saved_copies(e):
     site_setup(e)
     rep = e.read("dist/site/reports/brief.html")

@@ -11,10 +11,11 @@ Citations such as [f003] or [p012, q001] become links, and a source id in code s
 
 What is left out, so the folder is safe to publish: the saved copies under sources/. A source page links to the
 original address and shows only the record and the short quotations held in key points. Links into sources/ are
-shown as plain text. Markdown is converted by the small converter below (headings, paragraphs, lists, tables,
+shown as plain text. To leave out more, list globs in archive.json "site_skip" (for example ["notes/*"] when the
+notes are working papers); links to a skipped page are shown as plain text. Markdown is converted by the small converter below (headings, paragraphs, lists, tables,
 code, links, bold, emphasis, block quotes); raw HTML in a Markdown file is shown as text, not run.
 """
-import glob, html, os, re, shutil, sys
+import fnmatch, glob, html, os, re, shutil, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lib as L
@@ -43,6 +44,10 @@ class Site:
 
     def __init__(self):
         self.sources = {r["id"] for r in L.read_jsonl(L.RECORDS)}
+        self.skip = L.config().get("site_skip", [])   # globs of Markdown files the site leaves out, e.g. "notes/*"
+
+    def skipped(self, rel):
+        return any(fnmatch.fnmatch(rel, g) for g in self.skip)
 
     def cite(self, i, up):
         page = {"f": "facts.html#" + i, "p": "points.html#" + i}.get(i[0], "index/open.html")
@@ -61,6 +66,8 @@ class Site:
         rel = os.path.normpath(os.path.join(src_dir, path)).replace(os.sep, "/")
         if rel.startswith(("sources/", "..")) or rel == "sources":
             return None                                   # saved copies are not published
+        if self.skipped(rel):
+            return None                                   # left out by archive.json "site_skip"
         if rel == "INDEX.md":
             rel = "index.html"
         elif rel == "GOAL.md" and os.path.isfile(L.P("GOAL.md")):
@@ -199,7 +206,8 @@ def build(out_dir):
     # ---- Markdown pages
     md = [(L.P("INDEX.md"), "index.html"), (L.P("GOAL.md"), "goal.html")]
     for top in ("index", "reports", "topics", "notes"):
-        md += [(p, os.path.relpath(p, L.ROOT)[:-3] + ".html") for p in sorted(glob.glob(L.P(top, "**", "*.md"), recursive=True))]
+        md += [(p, os.path.relpath(p, L.ROOT)[:-3] + ".html") for p in sorted(glob.glob(L.P(top, "**", "*.md"), recursive=True))
+               if not site.skipped(os.path.relpath(p, L.ROOT).replace(os.sep, "/"))]
     topic_cites = {}
     for src, rel in md:
         if not os.path.isfile(src):
