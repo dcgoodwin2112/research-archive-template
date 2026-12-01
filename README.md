@@ -71,6 +71,7 @@ Without `--dry-run` it replaces the archive's `tools/`, shipped queries, skeleto
 | `python3 -I tools/add_source.py --own sources/own--<name>/ --title "..." --theme "..." --type ...` | Records a dataset the archive produced itself |
 | `python3 -I tools/review.py <id> --verification verified --summary "..."` | Edits a record; `--attach` stores a hand-saved copy for a link-only record |
 | `python3 -I tools/points.py add <id> --point "..." --quote "..."` | Records one key point; refuses a quote that is not in the saved copy |
+| `python3 -I tools/points.py review <point-id> --status checked --by <name> --log notes/<file>.md` | A second reader's verdict, logged; `reword` corrects a point's statement |
 | `python3 -I tools/questions.py add --question "..." --would-settle "..."` | Records an open question; `answer` needs a fact or checked point |
 | `python3 -I tools/points.py conflict p003 p010 --about "..."` | Links points that disagree; `resolve` closes it |
 | `python3 -I tools/topics.py draft <slug> --title "..."` | Starts a topic page from the available evidence; `check` enforces citations, `show` prints the cited text |
@@ -85,6 +86,7 @@ Without `--dry-run` it replaces the archive's `tools/`, shipped queries, skeleto
 | `python3 -I tools/eval_search.py` | Scores search against the known-answer questions in `queries/eval.jsonl` |
 | `python3 -I tools/build_site.py` | Writes a static website to `dist/site/` (no saved copies, no JavaScript) |
 | `python3 -I tools/mcp_server.py` | Read-only MCP server over stdio, for agents without a shell |
+| `python3 -I tools/update.py /path/to/archive` | From a newer template checkout: replaces an archive's tools and method documents, leaves its content |
 | `tools/check.sh` | Runs every check; commit only on `check.sh: OK` |
 
 ## Use it from an MCP client
