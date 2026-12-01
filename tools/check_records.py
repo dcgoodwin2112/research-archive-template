@@ -47,8 +47,13 @@ for n, r in enumerate(recs, 1):
         bad(rid, f"flags {r.get('flags')!r}")
     if r["sort_date"] and not L.DATE.match(r["sort_date"]):
         bad(rid, f"sort_date {r['sort_date']!r} (use YYYY-MM-DD; 00 for an unknown month or day)")
-    if not re.match(r"^https?://", r["url"]):
-        bad(rid, f"url {r['url']!r}")
+    if L.is_own(r):                         # an own dataset is addressed by its folder, which must hold a README.md
+        own = re.fullmatch(r"sources/own--[a-z0-9][a-z0-9.-]*/", r["url"])
+        if not own or "own-measurement" not in r.get("flags", []) or [i.get("path") for i in r.get("local", [])] != [r["url"]]:
+            bad(rid, f"url {r['url']!r}: use http(s), or for an own dataset its folder sources/own--<name>/ "
+                     "with the own-measurement flag and the same local path")
+        elif os.path.isdir(L.P(r["url"])) and not os.path.isfile(L.P(r["url"], "README.md")):
+            bad(rid, f"{r['url']} needs a README.md stating method, date and limits")
     urls.setdefault(L.norm_url(r["url"]), []).append(rid)
     for k in ("added", "checked", "modified"):
         if r.get(k) and not L.DATE.match(r[k]):

@@ -296,6 +296,30 @@ def test_saved_query_and_do_not_quote(e):
     assert "Never say X." in e.run("q", "sql", "SELECT text FROM do_not_quote")[1]
 
 
+def test_own_dataset_is_recorded_by_folder(e):
+    args = ["add_source.py", "--own", "sources/own--scan/", "--title", "Host scan (own measurement)", "--theme", "Alpha theme", "--type", "press"]
+    assert e.run(*args)[0] != 0                                               # no folder with a README yet
+    e.write("sources/own--scan/README.md", "# Host scan\n\nMethod: one GET per host with curl's own User-Agent, on 2026-11-30. Two hosts only.\n")
+    e.write("sources/own--scan/results.csv", "host,status\na.example,200\nb.example,403\n")
+    code, out = e.run(*args, "--summary", "Two hosts, one refused.")
+    r = e.records()[0]
+    assert code == 0 and r["id"] == "own-scan" and r["url"] == "sources/own--scan/" and r["flags"] == ["own-measurement"], out
+    assert r["verification"] == "verified" and r["local"] == [{"path": "sources/own--scan/"}]
+    assert e.run(*args)[0] != 0                                               # already recorded
+    assert e.run("check_records.py")[0] == 0 and e.run("captures.py", "verify")[0] == 0
+    src = first_json(e.run("q", "source", "own-scan")[1])
+    assert src["origin"] == "own" and len(src["files"]) == 2
+    assert first_json(e.run("q", "search", "one GET per host", "--origin", "own")[1])["hits"][0]["source_id"] == "own-scan"
+    e.run("facts.py", "build"); e.run("build_index.py")
+    assert "](<../sources/own--scan/README.md>) `own-scan`" in e.read("index/alpha.md") and e.run("check_docs.py")[0] == 0
+    assert '"result": "skipped' in e.run("recapture.py", "own-scan")[1]
+    recs = e.records()
+    recs[0]["url"] = "sources/elsewhere/"
+    e.set_records(recs)
+    assert "use http(s), or for an own dataset" in e.run("check_records.py")[1]
+    e.run("build_site.py")
+
+
 def test_notes_are_searchable_and_csv_tables_load(e):
     e.write("notes/round-1.md", "# Round 1\n\n## Findings\n\nThe kumquat finding.\n")
     e.write("sources/own--scan/results.csv", "host,status\na.example,200\nb.example,403\n")
@@ -415,6 +439,12 @@ def test_more_text_formats_are_searchable(e):
         out = first_json(e.run("add_source.py", e.base + name, "--theme", "Alpha theme", "--type", "press", "--id", rid)[1])
         assert out["text_chars"] > 100, out
     assert first_json(e.run("q", "search", "kumquat allowance", "--kind", "source-copy")[1])["hits"][0]["source_id"] == "d"
+    out = e.run("q", "text", "d", "--grep", "kumquat")[1]                    # one value per line, not one 3,000-character line
+    assert '"note": "the kumquat allowance is listed here"' in out and len(out) < 1500, len(out)
+    e.page("wall.txt", "start " + "lorem ipsum " * 600 + "the medlar exception " + "dolor sit " * 600)
+    e.add("wall.txt", "wall")
+    out = e.run("q", "text", "wall", "--grep", "medlar")[1]
+    assert "the medlar exception" in out and len(out) < 1200, len(out)
     assert first_json(e.run("q", "search", "quince limit", "--kind", "source-copy")[1])["hits"][0]["source_id"] == "s"
 
 

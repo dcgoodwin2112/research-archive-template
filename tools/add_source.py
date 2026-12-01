@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Add one source: fetch the page once, save it under sources/, append a record to data/sources.jsonl.
 
-Usage: python3 -I tools/add_source.py <url> --theme "<theme name>" [--theme ...] --type <type>
+Usage: python3 -I tools/add_source.py --own sources/own--<name>/ --title "..." --theme "<theme name>" --type <type>
+           record a dataset the archive produced itself (no request; the folder must hold a README.md)
+       python3 -I tools/add_source.py <url> --theme "<theme name>" [--theme ...] --type <type>
          [--title ...] [--publisher ...] [--date YYYY-MM-DD] [--summary ...] [--id my-id] [--batch name]
          [--flag name ...] [--no-fetch "reason" | --from-file PATH] [--keep]
 
@@ -46,11 +48,42 @@ class _Title(HTMLParser):
             self.title += data
 
 
+def add_own(a, cfg, themes):
+    d = a.own.strip("/") + "/"
+    m = re.fullmatch(r"sources/own--([a-z0-9][a-z0-9.-]*)/", d)
+    if not m or not os.path.isfile(L.P(d, "README.md")):
+        sys.exit("--own takes sources/own--<name>/ (lower-case letters, digits, dots, hyphens), holding a README.md "
+                 "that states the method, date, client or User-Agent sent, and limits")
+    for t in a.theme:
+        if t not in themes:
+            sys.exit(f"unknown theme {t!r}; one of: " + "; ".join(themes))
+    if not a.title:
+        sys.exit("--own needs --title")
+    recs = L.read_jsonl(L.RECORDS)
+    rid = a.id or "own-" + m.group(1)
+    if any(r["id"] == rid or r["url"] == d for r in recs):
+        sys.exit(f"{d} is already recorded")
+    if "own-measurement" not in cfg.get("flags", []):
+        sys.exit('archive.json "flags" must include "own-measurement"')
+    rec = L.ordered({"id": rid, "title": a.title, "url": d, "publisher": a.publisher or "This archive",
+                     "date": a.date or L.TODAY, "sort_date": a.date if a.date and L.DATE.match(a.date) else L.TODAY,
+                     "type": a.type, "verification": "verified", "themes": a.theme,
+                     "flags": sorted(set(a.flag) | {"own-measurement"}), "added": L.TODAY,
+                     "batch": a.batch or f"manual-{L.TODAY}", "local": [{"path": d}],
+                     "credibility_note": "Own measurement; method and limits are in the folder's README.md.",
+                     "summary": a.summary or "Own dataset; summary not yet written."})
+    with open(L.RECORDS, "a", encoding="utf-8") as f:
+        f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+    captures.update()
+    print(json.dumps({"user_agent": "no request made", "record": rec}, ensure_ascii=False, indent=1))
+
+
 def main():
     cfg = L.config()
     themes = {t["name"]: t["slug"] for t in cfg["themes"]}
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("url")
+    ap.add_argument("url", nargs="?")
+    ap.add_argument("--own", metavar="DIR", help="record an own dataset in sources/own--<name>/ instead of fetching a URL")
     ap.add_argument("--theme", action="append", required=True, help="full theme name; repeat for more, primary first")
     ap.add_argument("--type", required=True, choices=cfg["types"])
     ap.add_argument("--flag", action="append", default=[], choices=cfg.get("flags", []))
@@ -60,6 +93,10 @@ def main():
     ap.add_argument("--from-file", metavar="PATH", help="use a copy saved by hand instead of making a request")
     ap.add_argument("--keep", action="store_true", help="record a 404 or 410 as link only instead of stopping")
     a = ap.parse_args()
+    if a.own:
+        return add_own(a, cfg, themes)
+    if not a.url:
+        sys.exit("give a URL, or --own sources/own--<name>/")
     if a.no_fetch and a.from_file:
         sys.exit("use one of --no-fetch and --from-file")
     if a.from_file and not os.path.isfile(a.from_file):

@@ -34,7 +34,7 @@ def render(facts, recs):
     by = {r["id"]: r for r in recs}
     sections = {}
     for f in facts:
-        src = "; ".join("[{}]({})".format(esc(by[s]["title"]).replace("[", "(").replace("]", ")"), by[s]["url"])
+        src = "; ".join("[{}]({})".format(esc(by[s]["title"]).replace("[", "(").replace("]", ")"), L.href(by[s], "../"))
                         if s in by else f"unknown source {s}" for s in f.get("source_ids", []))
         row = [("⟳ " if f.get("fast_changing") else "") + esc(f["fact"]), esc(f["as_of"]), src,
                esc(f.get("caveat", "")), esc(f["check"]), f.get("recheck_by") or ""]

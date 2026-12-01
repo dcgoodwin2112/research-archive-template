@@ -6,7 +6,7 @@ has a <main> or <article> with real content, only that is kept. Headings become 
 can be split and cited by section. If the result is nearly empty the furniture is kept after all.
 PDF: `pdftotext` (Poppler) when installed, else tools/pdf_text.swift (macOS PDFKit); each page starts with a
 "# Page N" line. With neither tool, PDFs get no text and are listed by `tools/q stats`.
-Text and Markdown: as is. Files are parsed as data only; nothing in them is run.
+Text, Markdown, reStructuredText and CSV: as is. JSON: re-indented, one value per line. Files are parsed as data only; nothing in them is run.
 Raise VERSION when extraction changes: cached text from an older version is ignored.
 """
 import html as html_lib
@@ -16,7 +16,7 @@ from html.parser import HTMLParser
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lib as L
 
-VERSION = 3
+VERSION = 4
 CACHE = L.P("data", "cache", "text")
 TEXT_EXT = {".html": "html", ".htm": "html", ".xml": "html", ".pdf": "pdf", ".txt": "text", ".md": "text", ".rst": "text",
             ".json": "text", ".csv": "text"}
@@ -145,6 +145,18 @@ def html_text(raw):
     return tidy(title + "\n\n" + pick) if title else pick
 
 
+def plain_text(raw, path=""):
+    """Text formats as they are, except JSON, which is laid out one value per line so it can be searched and quoted."""
+    text = raw.decode("utf-8", "replace")
+    if path.lower().endswith(".json"):
+        try:
+            import json
+            text = json.dumps(json.loads(text), ensure_ascii=False, indent=1)
+        except ValueError:
+            pass
+    return tidy(text)
+
+
 def md_sections(text):
     """Yield (heading path, body) for text split at Markdown heading lines."""
     path, buf = [], []
@@ -219,7 +231,7 @@ def extract_all(items):
         with open(path, "rb") as f:
             raw = f.read()
         with open(c, "w", encoding="utf-8") as f:
-            f.write(html_text(raw) if k == "html" else tidy(raw.decode("utf-8", "replace")))
+            f.write(html_text(raw) if k == "html" else plain_text(raw, path))
     if pdfs:
         _pdfs(pdfs)
     out = {}

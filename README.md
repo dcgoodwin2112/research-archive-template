@@ -51,6 +51,7 @@ This removes the example, writes `archive.json`, `GOAL.md` and a new `README.md`
 | Command | Does |
 |---|---|
 | `python3 -I tools/add_source.py <url> --theme "..." --type ...` | One request, saves the copy, appends an `unreviewed` record; `--from-file` takes a copy you saved by hand |
+| `python3 -I tools/add_source.py --own sources/own--<name>/ --title "..." --theme "..." --type ...` | Records a dataset the archive produced itself |
 | `python3 -I tools/review.py <id> --verification verified --summary "..."` | Edits a record; `--attach` stores a hand-saved copy for a link-only record |
 | `python3 -I tools/points.py add <id> --point "..." --quote "..."` | Records one key point; refuses a quote that is not in the saved copy |
 | `python3 -I tools/questions.py add --question "..." --would-settle "..."` | Records an open question; `answer` needs a fact or checked point |

@@ -42,7 +42,7 @@ def build():
             lines.append("| Source | Publisher | Date | Type | Verification | Saved copy | Summary |\n|---|---|---|---|---|---|---|")
         for r in mine:
             title = esc(r["title"]).replace("[", "(").replace("]", ")")
-            lines.append(f"| [{title}](<{r['url']}>) `{r['id']}` | {esc(r['publisher'])} | {esc(r['date'])} | {r['type']} | "
+            lines.append(f"| [{title}](<{L.href(r, '../')}>) `{r['id']}` | {esc(r['publisher'])} | {esc(r['date'])} | {r['type']} | "
                          f"{r['verification']} | {copy_cell(r)} | {esc(r['summary'])} |")
         out[f"index/{t['slug']}.md"] = "\n".join(lines) + "\n"
 

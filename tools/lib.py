@@ -80,6 +80,16 @@ def origin(rec, cfg):
     return "third-party"
 
 
+def is_own(rec):
+    """An own dataset: the archive's own measurement, kept in sources/own--<name>/ and addressed by that path."""
+    return not rec["url"].startswith(("http://", "https://"))
+
+
+def href(rec, up=""):
+    """Link target for a record from a file `up` levels below the root: its web address, or its own-dataset folder."""
+    return rec["url"] if not is_own(rec) else up + rec["url"] + "README.md"
+
+
 def curl_version():
     return subprocess.run(["curl", "--version"], capture_output=True, text=True).stdout.split("\n")[0].split()[1]
 

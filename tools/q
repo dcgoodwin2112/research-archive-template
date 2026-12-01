@@ -208,6 +208,10 @@ def text(db, a):
                         near = sorted({j for i, l in enumerate(ls) if any(w in l.lower() for w in words)
                                        for j in range(max(0, i - 2), min(len(ls), i + 3))})
                         para = "\n".join(("[...]\n" if n and j - near[n - 1] > 1 else "") + ls[j] for n, j in enumerate(near))
+                        if len(para) > 3000:    # the lines themselves are huge: keep the text around each word
+                            spots = sorted(m.start() for w in words for m in re.finditer(re.escape(w), para.lower()))[:12]
+                            para = " [...] ".join(para[max(0, s - 150):s + 250] for n, s in enumerate(spots)
+                                                  if not n or s - spots[n - 1] > 250)
                     keep += ([head] if head else []) + [para]
                     head = None
             body = "\n\n".join(keep)

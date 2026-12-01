@@ -45,7 +45,7 @@ One JSON object per line. `tools/check_records.py` validates against `archive.js
 | Field | Required | Content |
 |---|---|---|
 | `id` | yes | Lower-case letters, digits, dots, hyphens; never reused. Generated from the URL unless `--id` is given |
-| `title`, `url`, `publisher` | yes | As the source states them |
+| `title`, `url`, `publisher` | yes | As the source states them. For an own dataset, `url` is its folder, `sources/own--<name>/` |
 | `date` | yes | Free text, for example `2026-03-04` or `undated; retrieved 2026-11-30` |
 | `sort_date` | yes | `YYYY-MM-DD`, `00` for an unknown month or day, or empty |
 | `type` | yes | One of `archive.json` `types` |
@@ -190,7 +190,7 @@ Results: `confirmed`, `corrected` (say how), `not supported`.
 Data the archive produces itself (a scan, a count, an API pull):
 
 - Put the files in `sources/own--<name>/` with a `README.md` stating the method, date, client or User-Agent sent, and limits. These directories are kept in git.
-- Add a record by hand with `"flags": ["own-measurement"]`, `local` pointing at the directory and `url` set to what was measured.
+- Record it: `python3 -I tools/add_source.py --own sources/own--<name>/ --title "..." --theme "<theme name>" --type <type>`. The record's address is the folder, its flag is `own-measurement` and its origin is `own`.
 - To query a CSV as a table, add `{"name": "table_name", "glob": "sources/own--*/results.csv"}` to `archive.json` `tables`.
 
 ## Origins

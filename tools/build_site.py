@@ -255,7 +255,8 @@ def build(out_dir):
                 f"<dt>Publisher</dt><dd>{e(r['publisher'])}</dd><dt>Date</dt><dd>{e(r['date'])}</dd>",
                 f"<dt>Type</dt><dd>{e(r['type'])}</dd><dt>Verification</dt><dd>{e(r['verification'])}</dd>",
                 f"<dt>Themes</dt><dd>{e('; '.join(r['themes']))}</dd>",
-                "<dt>Saved copy</dt><dd>" + ("Held in the archive; not published here." if r.get("local") else "None: " + e(r.get("link_only_reason", ""))) + "</dd>",
+                "<dt>Saved copy</dt><dd>" + ("Own dataset, held in the archive." if L.is_own(r) else "Held in the archive; not published here."
+                                             if r.get("local") else "None: " + e(r.get("link_only_reason", ""))) + "</dd>",
                 f'<dt>Id</dt><dd><code>{e(sid)}</code></dd></dl>',
                 f"<h2>Summary</h2><p>{il(r['summary'], up)}</p><h2>Credibility</h2><p>{il(r['credibility_note'], up)}</p>"]
         if mine:

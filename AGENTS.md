@@ -82,6 +82,7 @@ python3 -I tools/points.py review <point-id> --status checked --by <name> --log 
 
 To promote a checked point to a fact: `python3 -I tools/facts.py add --section "..." --fact "..." --as-of "..." --source <id> --point <point-id>` (the logged check is picked up from the point).
 
+- **Own data:** results the archive produces itself (a scan, a count) go in `sources/own--<name>/` with a `README.md` giving method, date and limits, then `python3 -I tools/add_source.py --own sources/own--<name>/ --title "..." --theme "..." --type <type>`.
 - **Refused pages:** when a site refuses the request, the record is link only. Tell the person; they can save the page from their own browser and hand you the file. Store it with `python3 -I tools/review.py <id> --attach <file>`, or for a new source `add_source.py <url> --from-file <file>`. Never fetch it another way yourself.
 - `python3 -I tools/recapture.py <id>` fetches a page again and reports whether its text changed. If it did, the output lists `points_gone`: key points whose quotation is no longer on the page. Settle each one (`tools/q points --stale` lists them):
   - same claim in new words: `python3 -I tools/points.py requote <point-id> --quote "the new words"` (it then needs a fresh check);

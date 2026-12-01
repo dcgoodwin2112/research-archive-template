@@ -31,7 +31,7 @@ def text_of(path):
         return None
     with open(path, "rb") as f:
         raw = f.read()
-    return X.html_text(raw) if k == "html" else X.tidy(raw.decode("utf-8", "replace"))
+    return X.html_text(raw) if k == "html" else X.plain_text(raw, path)
 
 
 def main():
@@ -48,7 +48,7 @@ def main():
             print(json.dumps({"id": rid, "result": "no such record"}))
             continue
         local = [i["path"] for i in r.get("local", [])]
-        if len(local) != 1 or local[0].endswith("/") or not os.path.isfile(L.P(local[0])):
+        if L.is_own(r) or len(local) != 1 or local[0].endswith("/") or not os.path.isfile(L.P(local[0])):
             print(json.dumps({"id": rid, "result": "skipped: needs exactly one saved file, present on disk"}))
             continue
         old = L.P(local[0])
