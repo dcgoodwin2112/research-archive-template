@@ -65,7 +65,7 @@ _MAP = str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"', "–": "-"
 
 def norm(s):
     s = X.PAGE.sub("\n", s)                              # "# Page N" lines are added by extraction, not by the source
-    s = re.sub(r"(^|\n)#{1,6} ", r"\1", s)                # so are the hashes in front of a heading
+    s = re.sub(r"(^|\n)\\?#{1,6} ", r"\1", s)             # so are the hashes in front of a heading (escaped in text files)
     s = re.sub(r"(?<=\s)\|(?=\s)", " ", s)              # so is the bar between the cells of a table row
     s = re.sub(r"\s+", " ", unicodedata.normalize("NFKC", s).translate(_MAP)).strip()
     return re.sub(r"(?<=\w)-\s*(?=\w)", "", s)           # a hyphen inside or across a line break: "800-\n63B" = "800-63B"

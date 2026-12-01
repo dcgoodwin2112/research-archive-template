@@ -1405,6 +1405,23 @@ def test_a_malformed_data_line_gives_one_clear_message(e):
     assert e.run("check_records.py")[0] == 0 and e.run("q", "stats")[0] == 0
 
 
+def test_text_file_comment_lines_are_not_headings_and_first_line_is_the_title(e):
+    e.page("conf.txt", "Marmalade board settings file\n\n# threshold comment\nthreshold = 42 percent of fruit\n\n## another comment\nlimit = 7\n")
+    out = first_json(e.add("conf.txt", "conf")[1])
+    assert out["record"]["title"] == "Marmalade board settings file" and "first line" in out["note"], out
+    assert e.records()[0]["title"] == "Marmalade board settings file"
+    code, p = point(e, quote="# threshold comment threshold = 42 percent of fruit", text="The threshold is 42 percent.", sid="conf")
+    assert code == 0 and "where" not in first_json(p), p                  # no section: the comment is not a heading
+    assert "### " not in e.run("q", "text", "conf")[1].split("page.txt", 1)[1]
+    e.page("doc.md", "# Real heading\n\nBody text about quince limits here.\n")
+    assert first_json(e.add("doc.md", "doc")[1])["record"]["title"] == "Real heading"
+    code, p = point(e, quote="Body text about quince limits here.", text="Quince is limited.", sid="doc")
+    assert first_json(p)["where"] == "Real heading", p
+    t = X.html_text(("<html><body><a href='#main'>Skip to main content</a><main><p>Real words here.</p>" + "<p>More body text.</p>" * 30
+                     + "</main></body></html>").encode())
+    assert "Skip to main content" not in t and "Real words here." in t, t[:200]
+
+
 def main():
     only = sys.argv[1] if len(sys.argv) > 1 else ""
     tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_") and only in n]

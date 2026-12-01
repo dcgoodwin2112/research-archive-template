@@ -17,7 +17,7 @@ from html.parser import HTMLParser
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lib as L
 
-VERSION = 6
+VERSION = 7
 CACHE = L.P("data", "cache", "text")
 TEXT_EXT = {".html": "html", ".htm": "html", ".xml": "html", ".pdf": "pdf", ".txt": "text", ".md": "text", ".rst": "text",
             ".json": "text", ".csv": "text"}
@@ -186,6 +186,7 @@ def html_text(raw, path=""):
         crude = tidy(html_lib.unescape(re.sub(r"(?s)<[^>]*>", "\n", crude)))
         if len(crude) > len(pick) * 2:
             pick = crude
+    pick = re.sub(r"(?im)^(skip|jump) to (the )?(main )?(content|navigation)\.?\n", "", pick + "\n")
     pick = re.sub(r" ?¶", "", pick)                     # permalink marks beside headings and paragraphs
     title = re.sub(r"\s+", " ", p.title).strip()
     return tidy(title + "\n\n" + pick) if title else pick
@@ -200,6 +201,8 @@ def plain_text(raw, path=""):
             text = json.dumps(json.loads(text), ensure_ascii=False, indent=1)
         except ValueError:
             pass
+    if not path.lower().endswith((".md", ".rst")):          # a "# comment" line in a text file is not a section heading
+        text = re.sub(r"(?m)^(?=#{1,6}\s)", r"\\", text)
     return tidy(text)
 
 

@@ -181,6 +181,14 @@ def main():
             if X.kind(full) == "pdf" and out["text_chars"] < 50:
                 out["warning"] = ("no text could be read from this PDF: it is scanned images, or no PDF text tool is installed "
                                   "(tools/q stats names the tool). It cannot be searched or quoted; record what a person reads from it.")
+            if rec["title"] == rec["url"] and not a.title:      # no <title>: the first line of a PDF or text file is often one
+                text = X.extract_all([(full, L.sha256(full))]).get(L.sha256(full), "")
+                first = next((re.sub(r"^\\?#+\s*", "", l).strip() for l in text.split("\n") if l.strip() and not X.PAGE.match(l)), "")
+                if 8 <= len(first) <= 150 and not first.startswith(("{", "[", "<")):
+                    recs = L.read_jsonl(L.RECORDS)
+                    next(r for r in recs if r["id"] == rec["id"])["title"] = rec["title"] = first
+                    L.write_jsonl(L.RECORDS, [L.ordered(r) for r in recs])
+                    out["note"] = "title taken from the file's first line; correct it with tools/review.py <id> --title \"...\" if it is not the title"
             if rec["title"] == rec["url"]:
                 out["note"] = "no title found in the file; set it with tools/review.py <id> --title \"...\" --publisher \"...\""
             if X.kind(full) == "html" and os.path.getsize(full) > 20000 and out["text_chars"] < 500:
