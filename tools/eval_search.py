@@ -38,7 +38,7 @@ def main():
             ok1, okk = bool(got[:1] and got[0] & want), any(g & want for g in got)
         top1, topk = top1 + ok1, topk + okk
         if not okk and not quiet:
-            first = [h.get("source_id") or h.get("path") for h in hits]
+            first = [h.get("heading") if h.get("kind") in ("fact", "point", "question") else h.get("source_id") or h.get("path") for h in hits]
             print(f"MISS: {e['q']!r} expected {sorted(want) or 'no hits'}; got {first or 'nothing'}")
     print(f"SEARCH EVAL: top1 {top1}/{len(qs)} | top{k} {topk}/{len(qs)} | questions {len(qs)}")
 
