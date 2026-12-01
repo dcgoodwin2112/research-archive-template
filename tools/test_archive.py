@@ -1632,6 +1632,27 @@ def test_synonym_groups_and_coverage_first_ordering(e):
     assert "- also f" in small and "tools/q facts <id>" in small, small
 
 
+def test_grep_word_matching_section_filter_config_files_and_identifiers(e):
+    import points as PT
+    assert PT.figures("Memorandum M-26-18 and rule CMS-9873-P set 31 August 2026") == {"31", "2026"}
+    e.page("w.html", "<html><body><main><h2>First part</h2><p>Agencies maintain plain pages for agents.</p><h2>Second part</h2>"
+           "<p>An AI tool reads them.</p>" + "<p>Padding sentence.</p>" * 150 + "</main></body></html>")
+    e.add("w.html", "w")
+    out = e.run("q", "text", "w", "--grep", "AI")[1]
+    assert "An AI tool" in out and "maintain plain" not in out, out           # "AI" is not found inside "maintain"
+    assert "maintain plain pages for agents" in e.run("q", "text", "w", "--grep", "agent")[1]   # a longer word may start a word
+    sec = e.run("q", "text", "w", "--section", "Second")[1]
+    assert "An AI tool" in sec and "maintain" not in sec, sec
+    assert e.run("q", "text", "w", "--section", "Nowhere")[0] != 0
+    e.page("s.toml", "[agent]\nipv4_prefixes = [\"192.0.2.0/24\", \"198.51.100.0/24\"]\nipv6_prefixes = []\n")
+    out = first_json(e.add("s.toml", "st")[1])
+    assert out["text_chars"] > 40 and point(e, quote='ipv6_prefixes = []', text="No IPv6 prefixes are listed.", sid="st")[0] == 0, out
+    e.page("b.bin", "\x00\x01binary")
+    e.run("review.py", "w", "--summary", "s")
+    code, msg = point(e, quote="words that are not in the page at all", sid="w")
+    assert code != 0 and "formats the tools cannot read" not in msg, msg
+
+
 def test_patch_files_are_read_and_quotable(e):
     e.page("c.patch", "From b73a762 Mon Sep 17 00:00:00 2001\nDate: Fri, 23 Jan 2026 09:47:00 -0800\nSubject: [PATCH] Update rules of use\n\n"
            "--- a/rules.md\n+++ b/rules.md\n@@ -1,2 +1,3 @@\n+Automated access to the service is strictly prohibited.\n")
@@ -1656,7 +1677,7 @@ def test_grouped_figures_outer_table_bars_file_filter_and_html_in_txt(e):
     out = e.run("q", "text", "tb", "--file", "page.html", "--grep", "Hosts")[1]
     assert "Hosts scanned | 105" in out, out
     code, out = e.run("q", "text", "tb", "--file", "README")
-    assert code != 0 and "no saved file whose path holds 'README'" in out, out
+    assert code != 0 and "no readable saved file whose path holds 'README'" in out, out
 
 
 def main():

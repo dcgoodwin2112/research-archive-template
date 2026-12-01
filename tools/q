@@ -243,10 +243,15 @@ def text(db, a):
                       "WHERE d.source_id = ? AND d.kind = 'source-copy' ORDER BY d.path, d.seq", (a.id,)).fetchall()
     if not rows:
         sys.exit(f"no extracted text for {a.id!r}: link only, not downloaded, or not a text format")
+    if a.section:                           # one section or PDF page: --section "Page 12"
+        rows = [r for r in rows if a.section.lower() in (r["heading"] or "").lower()]
+        if not rows:
+            sys.exit(f"{a.id} has no section whose heading holds {a.section!r}")
     if a.file:                              # a source with large data files: read only the files whose name holds this
         rows = [r for r in rows if a.file.lower() in r["path"].lower()]
         if not rows:
-            sys.exit(f"{a.id} has no saved file whose path holds {a.file!r}; `tools/q source {a.id}` lists its files")
+            sys.exit(f"{a.id} has no readable saved file whose path holds {a.file!r}; `tools/q source {a.id}` lists its files "
+                     "(a file with no text_chars is in a format the tools cannot read)")
     files, last = {}, None
     for r in rows:                          # a section's heading is printed once, above its first chunk
         mark = [f"### {r['heading']}"] if r["heading"] and (r["path"], r["heading"]) != last else []
@@ -258,7 +263,9 @@ def text(db, a):
         phrase = re.compile(r"\s+".join(re.escape(w) for w in words))
         hit = lambda t: bool(phrase.search(whole(t)))
     else:
-        hit = lambda t: all(w in whole(t) for w in words)
+        # a short word must stand alone ("AI" is not in "maintain"); a longer one may start a word ("agent" finds "agents")
+        pats = [re.compile((r"(?<!\w)" + re.escape(w) + (r"(?!\w)" if len(w) <= 3 else "")) if w[0].isalnum() else re.escape(w)) for w in words]
+        hit = lambda t: all(p.search(whole(t)) for p in pats)
     parts = []
     for path, chunks in files.items():
         body = "\n\n".join(chunks)
@@ -647,6 +654,7 @@ def main():
     s = sub.add_parser("text"); s.add_argument("id")
     s.add_argument("--grep", help="only paragraphs that hold every one of these words, in any order (a section heading counts)")
     s.add_argument("--file", help="only saved files whose path holds this text, such as README")
+    s.add_argument("--section", help='only sections whose heading holds this text, such as "Page 12" or a heading')
     s.add_argument("--phrase", action="store_true", help="with --grep: the words must appear together, in this order")
     s.add_argument("--context", type=int, default=0, help="with --grep: also print this many paragraphs before and after each match")
     s.add_argument("--max", type=int, default=20000, help="characters to print (default 20000)")

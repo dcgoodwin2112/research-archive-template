@@ -8,7 +8,7 @@ PDF: `pdftotext` (Poppler) when installed, else tools/pdf_text.swift (macOS PDFK
 "# Page N" line (N counts pages of the file, not the number printed on the page). A short line that opens or closes
 most pages (a running header, a page number) is dropped. Words hyphenated across a line
 stay as printed ("authen-" / "tication"); quote matching ignores that hyphen and break. With neither tool, PDFs get no text and are listed by `tools/q stats`.
-Text, Markdown, reStructuredText, CSV and patch files: as is. JSON: re-indented, one value per line. Files are parsed as data only; nothing in them is run.
+Text, Markdown, reStructuredText, CSV, patch and configuration files (TOML, YAML, INI): as is. JSON: re-indented, one value per line. Files are parsed as data only; nothing in them is run.
 Raise VERSION when extraction changes: cached text from an older version is ignored.
 """
 import html as html_lib
@@ -21,7 +21,8 @@ import lib as L
 VERSION = 10
 CACHE = L.P("data", "cache", "text")
 TEXT_EXT = {".html": "html", ".htm": "html", ".xml": "html", ".pdf": "pdf", ".txt": "text", ".md": "text", ".rst": "text",
-            ".json": "text", ".csv": "text", ".patch": "text", ".diff": "text"}
+            ".json": "text", ".csv": "text", ".patch": "text", ".diff": "text",
+            ".toml": "text", ".yaml": "text", ".yml": "text", ".ini": "text", ".tsv": "text", ".log": "text"}
 MAX_CHARS = 1_500_000   # per file; longer text is cut and counted in meta
 _HARD = {"script", "style", "noscript", "template", "svg", "iframe"}          # never text
 _CHROME = {"nav", "aside", "button", "select"}                               # page furniture anywhere

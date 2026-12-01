@@ -76,6 +76,7 @@ def norm(s):
 def figures(text):
     """Numbers of two or more digits in a statement, for warning when its evidence does not contain them."""
     text = re.sub(r"(§+|\b(Art|Abs|Nr|Sec|Section|Article|Paragraph)\b\.?)\s*\d+\w*", " ", text, flags=re.I)   # references, not figures
+    text = re.sub(r"\b[A-Za-z]+(?:-\d+[A-Za-z]*)+\b|\b\d+[A-Za-z]+\b", " ", text)                              # M-26-18, CMS-9873-P, 260a
     grouped = re.findall(r"\d{1,3}(?:[.,]\d{3})+(?!\d)", text)             # 6.000 and 38,545,326 are single figures
     out = {re.sub(r"[.,]", "", g) for g in grouped}
     for g in grouped:
@@ -312,8 +313,11 @@ def cmd_add(a):
         sys.exit(f"no extracted text for {a.source_id}: not downloaded, not a text format, or a scanned PDF. A point needs words to quote.")
     path = locate(a.quote, texts)
     if not path:
+        unread = sorted(os.path.basename(f) for i in r.get("local", []) for f in L.Saved().files(i["path"])
+                        if not X.kind(f) and not f.endswith(".hdr"))
         sys.exit("quote not found in the saved copy. Copy the words exactly; find them with: "
-                 f"tools/q text {a.source_id} --grep \"a few words\"")
+                 f"tools/q text {a.source_id} --grep \"a few words\""
+                 + (f". These saved files are in formats the tools cannot read, so words in them cannot be quoted: {', '.join(unread[:6])}" if unread else ""))
     if any(p["source_id"] == a.source_id and norm(p["quote"]) == norm(a.quote) and norm(p["point"]) == norm(a.point)
            and p.get("status") != "rejected" for p in points):
         sys.exit("this point is already recorded")

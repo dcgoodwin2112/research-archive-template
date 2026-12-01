@@ -111,7 +111,7 @@ def main():
     t0 = time.time()
     cfg = L.config()
     saved = L.Saved()
-    tmp = L.DB + ".tmp"
+    tmp = f"{L.DB}.{os.getpid()}.tmp"     # one per process: two queries may both find the database out of date
     if os.path.exists(tmp):
         os.remove(tmp)
     db = sqlite3.connect(tmp)
