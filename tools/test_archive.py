@@ -1289,6 +1289,7 @@ def test_point_reword_review_saw_and_number_note(e):
     e.run("points.py", "review", "p001", "--status", "checked", "--by", "reader-b", "--log", "notes/links.md", "--saw", "see [the page](docs/gone.md)")
     assert "[the page] (docs/gone.md)" in e.read("notes/links.md") and e.run("check_docs.py", e.path("notes/links.md"))[0] == 0
     assert "Heading, then: threshold is 42 percent" in row and "confirmed with doubt (point p001" in row, row
+    assert "note: 1999" in e.run("points.py", "reword", "p001", "--point", "Since 1999 the threshold is 42 percent.")[1]   # reword notes too
     code, out = e.run("points.py", "reword", "p001", "--point", "The threshold is 42 percent.")
     p = first_json(out)
     assert code == 0 and p["status"] == "extracted" and "check" not in p and "checked_by" not in p, out
@@ -1635,6 +1636,7 @@ def test_synonym_groups_and_coverage_first_ordering(e):
 def test_grep_word_matching_section_filter_config_files_and_identifiers(e):
     import points as PT
     assert PT.figures("Memorandum M-26-18 and rule CMS-9873-P set 31 August 2026") == {"31", "2026"}
+    assert PT.figures("As p491 and f013 say, 105 hosts") == {"105"}                 # the archive's own ids are not figures
     e.page("w.html", "<html><body><main><h2>First part</h2><p>Agencies maintain plain pages for agents.</p><h2>Second part</h2>"
            "<p>An AI tool reads them.</p>" + "<p>Padding sentence.</p>" * 150 + "</main></body></html>")
     e.add("w.html", "w")

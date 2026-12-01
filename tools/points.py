@@ -77,6 +77,7 @@ def figures(text):
     """Numbers of two or more digits in a statement, for warning when its evidence does not contain them."""
     text = re.sub(r"(§+|\b(Art|Abs|Nr|Sec|Section|Article|Paragraph)\b\.?)\s*\d+\w*", " ", text, flags=re.I)   # references, not figures
     text = re.sub(r"\b[A-Za-z]+(?:-\d+[A-Za-z]*)+\b|\b\d+[A-Za-z]+\b", " ", text)                              # M-26-18, CMS-9873-P, 260a
+    text = re.sub(r"\b[pfqc]\d{3,}\b", " ", text)                                                               # the archive's own ids: p491, f013
     grouped = re.findall(r"\d{1,3}(?:[.,]\d{3})+(?!\d)", text)             # 6.000 and 38,545,326 are single figures
     out = {re.sub(r"[.,]", "", g) for g in grouped}
     for g in grouped:
@@ -333,6 +334,11 @@ def cmd_add(a):
     with open(L.POINTS, "a", encoding="utf-8") as f:
         f.write(json.dumps(p, ensure_ascii=False) + "\n")
     print(json.dumps(p, ensure_ascii=False, indent=1))
+    figure_note(p)
+
+
+def figure_note(p):
+    """Say which figures a point states that its quote does not hold. A note, never a refusal."""
     extra = sorted(figures(p["point"]) - figures(p["quote"]) - set(re.findall(r"\d+", p.get("date", ""))))
     if extra:
         print(f"note: {', '.join(extra)} in the point is not in its quote. Quote the words that carry it, or record it "
@@ -352,6 +358,7 @@ def cmd_reword(a):
         p.pop(k, None)
     save(points)
     print(json.dumps({k: p[k] for k in ORDER if k in p}, ensure_ascii=False, indent=1))
+    figure_note(p)
 
 
 LOG_HEAD = ("# Verification log\n\nIndependent checks: each claim was reread in the saved copy by a reader who did not write it. "
