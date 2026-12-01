@@ -32,6 +32,44 @@ class Quiet(http.server.SimpleHTTPRequestHandler):
         self.send_header("Set-Cookie", "session=abc123; Path=/")
         super().end_headers()
 
+    def do_GET(self):                       # special paths for failure cases; anything else is a file
+        m = re.match(r"/(status|hop|loop|raw)/([^/?]+)(?:/(.*))?", self.path)
+        if not m:
+            return super().do_GET()
+        kind, arg, rest = m.groups()
+        if kind == "status":                # /status/403 answers 403 with a body large enough to look like a page
+            return self.answer(int(arg), "text/html", b"<html><body>" + b"<p>Access denied.</p>" * 200 + b"</body></html>")
+        if kind == "hop":                   # /hop/3/page.html redirects three times, then serves page.html
+            n = int(arg)
+            return self.answer(302, None, b"", f"/hop/{n - 1}/{rest}" if n > 1 else f"/{rest}")
+        if kind == "loop":
+            return self.answer(302, None, b"", self.path)
+        body, ctype = RAW[arg]              # /raw/<name>: bytes and content type from RAW
+        self.answer(200, ctype, body)
+
+    do_HEAD = do_GET
+
+    def answer(self, code, ctype, body, location=None):
+        self.send_response(code)
+        if ctype:
+            self.send_header("Content-Type", ctype)
+        if location:
+            self.send_header("Location", location)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+
+RAW = {"latin1": (("<html><head><title>Caf\xe9 r\xe8gles</title></head><body><main><h1>R\xe8gles</h1><p>Le seuil de la confiture "
+                   "est fix\xe9 \xe0 42 pour cent.</p>" + "<p>texte de remplissage</p>" * 150 + "</main></body></html>").encode("latin-1"),
+                  "text/html; charset=ISO-8859-1"),
+       "latin1-meta": (("<html><head><meta charset='windows-1252'><title>Caf\xe9</title></head><body><main><p>Le seuil est fix\xe9 "
+                        "\xe0 42 pour cent.</p>" + "<p>texte de remplissage</p>" * 150 + "</main></body></html>").encode("latin-1"), "text/html"),
+       "empty": (b"", "text/plain"),
+       "binary": (bytes(range(256)) * 40, "application/octet-stream"),
+       "big": (b"<html><body><main>" + b"<p>A long page sentence number one two three.</p>" * 60000 + b"<p>needle-at-the-end</p></main></body></html>", "text/html")}
+
 
 class Env:
     def __init__(self):
@@ -1291,6 +1329,80 @@ def test_goal_placeholders_fail_the_doc_check_until_written(e):
     e.write("GOAL.md", "# Goal: Trial\n\nFor the jam board, to set limits.\n")
     assert e.run("check_docs.py")[0] == 0
     assert "Replaces the default" in e.run("init.py", "--help")[1]
+
+
+# ------------------------------------------------------------------ failure paths
+def test_refusals_redirects_and_empty_bodies(e):
+    for code in ("401", "403", "500"):                              # refused or failing: link only, with the reason, no copy
+        out = first_json(e.add(f"status/{code}", "s" + code)[1])
+        assert out["record"]["link_only_reason"].startswith(f"HTTP {code} on") and "local" not in out["record"], out
+    assert first_json(e.add("hop/3/page.html", "hop")[1])["record"]["title"] == "Test page one"     # redirects are followed
+    for path in ("hop/9/page.html", "loop/x"):                      # too many: no record, a clear reason
+        code, out = e.add(path, "far")
+        assert code != 0 and "Maximum (5) redirects" in out and "no record written" in out, out
+    code, out = e.add("raw/empty", "emp")
+    assert first_json(out)["record"]["link_only_reason"].startswith("HTTP 200 with an empty body"), out
+    assert sorted(os.listdir(e.path("sources"))) == ["alpha--hop"] and e.run("check_records.py")[0] == 0
+    assert e.run("captures.py", "verify")[0] == 0
+    for url in ("hop/3/page.html/", "hop/3/page.html#part"):         # the same page under a trailing slash or fragment
+        code, out = e.add(url, "again")
+        assert code != 0 and "already recorded as hop" in out, out
+    code, out = e.add("page.html", "hop")
+    assert code != 0 and "id 'hop' is taken" in out, out
+    a = first_json(e.run("add_source.py", e.base + "page.html", "--theme", "Alpha theme", "--type", "press")[1])["record"]["id"]
+    b = first_json(e.run("add_source.py", e.base + "page.html?v=2", "--theme", "Alpha theme", "--type", "press")[1])["record"]["id"]
+    assert b == a + "-2", (a, b)                                     # two addresses that would get one id
+
+
+def test_pages_that_are_not_utf8_are_decoded(e):
+    for name in ("latin1", "latin1-meta"):                          # charset named in the response header, or only in a <meta>
+        out = first_json(e.add("raw/" + name, name)[1])
+        assert out["record"]["title"].startswith("Café"), out
+        assert point(e, quote="fixé à 42 pour cent", text="Le seuil est 42 pour cent.", sid=name)[0] == 0
+    assert "�" not in e.run("q", "text", "latin1")[1]
+    assert X.decode("naïve".encode("utf-8")) == "naïve" and X.decode("naïve".encode("cp1252")) == "naïve"
+    assert X.decode("﻿abc".encode("utf-8")) == "abc" and X.decode("é".encode("utf-8")[:1]) == "�"
+
+
+def test_pdf_without_a_text_layer_is_reported(e):
+    with open(os.path.join(e.web, "scan.pdf"), "wb") as f:           # one blank page, no text
+        f.write(b"%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n"
+                b"3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n")
+    out = first_json(e.add("scan.pdf", "scan")[1])
+    assert out["text_chars"] == 0 and "no text could be read from this PDF" in out["warning"], out
+    code, msg = point(e, sid="scan")
+    assert code != 0 and "scanned PDF" in msg, msg
+    assert e.run("check_records.py")[0] == 0
+
+
+def test_binary_and_very_long_copies_are_reported(e):
+    out = first_json(e.add("raw/binary", "bin")[1])
+    assert out["text_chars"] is None and "not searchable" in out["warning"], out
+    out = first_json(e.add("raw/big", "big")[1])
+    assert out["text_chars"] > 1_500_000 and "longer than 1,500,000 characters" in out["warning"], out
+    assert point(e, quote="needle-at-the-end", text="The page ends with a needle.", sid="big")[0] == 0   # past the search cut
+
+
+def test_a_malformed_data_line_gives_one_clear_message(e):
+    e.add_verified()
+    point(e)
+    for name in ("sources", "points", "facts", "questions", "conflicts", "captures"):
+        path = e.path(f"data/{name}.jsonl")
+        before = e.read(f"data/{name}.jsonl")
+        with open(path, "a", encoding="utf-8") as f:
+            f.write('{"id": "broken", \n')
+        n = before.count("\n") + 1
+        outs = [e.run(*t) for t in (("check_records.py",), ("points.py", "check"), ("facts.py", "check"), ("questions.py", "check"),
+                                    ("captures.py", "verify"), ("build_index.py",), ("q", "stats"))]
+        if name in ("sources", "captures"):                         # nothing fetched or written while the data is unreadable
+            dirs, lines = sorted(os.listdir(e.path("sources"))), e.read("data/sources.jsonl")
+            outs.append(e.run("add_source.py", e.base + "raw/latin1", "--theme", "Alpha theme", "--type", "press"))
+            assert outs[-1][0] != 0 and sorted(os.listdir(e.path("sources"))) == dirs and e.read("data/sources.jsonl") == lines, outs[-1]
+        assert not any("Traceback" in o for _, o in outs), (name, [o for _, o in outs if "Traceback" in o][0][-400:])
+        hit = [o for c, o in outs if c != 0 and f"data/{name}.jsonl line {n} is not valid JSON" in o]
+        assert hit, (name, outs)
+        e.write(f"data/{name}.jsonl", before)
+    assert e.run("check_records.py")[0] == 0 and e.run("q", "stats")[0] == 0
 
 
 def main():

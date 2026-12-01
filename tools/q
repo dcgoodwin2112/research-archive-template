@@ -70,7 +70,8 @@ def connect(path=None):
         path = L.DB
         if not os.path.isfile(path) or max(os.path.getmtime(p) for p in inputs()) > os.path.getmtime(path):
             print("rebuilding data/archive.db ...", file=sys.stderr)
-            subprocess.run([sys.executable, "-I", os.path.join(L.TOOLS, "build_db.py"), "--quiet"], check=True)
+            if subprocess.run([sys.executable, "-I", os.path.join(L.TOOLS, "build_db.py"), "--quiet"]).returncode:
+                sys.exit("the database could not be rebuilt (reason above); run tools/check.sh for the full picture")
     db = sqlite3.connect(f"file:{os.path.abspath(path)}?mode=ro", uri=True)
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA query_only = ON")

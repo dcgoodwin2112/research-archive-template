@@ -18,7 +18,8 @@ problems = []
 bad = lambda rid, msg: problems.append(f"{rid}: {msg}")
 try:
     recs = L.read_jsonl(L.RECORDS)
-except Exception as x:   # a malformed line stops every later step, so report it alone
+    L.read_jsonl(L.MANIFEST)
+except (Exception, SystemExit) as x:   # a malformed line stops every later step, so report it alone
     print(f"unreadable: {x}\nRECORD PROBLEMS: 1")
     sys.exit(1)
 ids, urls = {}, {}

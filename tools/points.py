@@ -302,7 +302,7 @@ def cmd_add(a):
     raws = source_texts(r, L.Saved(), raw=True)
     texts = {rel: norm(t) for rel, t in raws.items()}
     if not texts:
-        sys.exit(f"no extracted text for {a.source_id}: not downloaded, or not a text format")
+        sys.exit(f"no extracted text for {a.source_id}: not downloaded, not a text format, or a scanned PDF. A point needs words to quote.")
     path = locate(a.quote, texts)
     if not path:
         sys.exit("quote not found in the saved copy. Copy the words exactly; find them with: "

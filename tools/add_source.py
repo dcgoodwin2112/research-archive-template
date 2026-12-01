@@ -122,6 +122,7 @@ def main():
             sys.exit(f"id {a.id!r} is taken")
         rid, n = f"{base}-{n}", n + 1
 
+    L.read_jsonl(L.MANIFEST)                # a broken manifest must stop the run before anything is fetched or written
     dm = re.fullmatch(r"(\d{4})(-\d\d)?(-\d\d)?", a.date or "")
     rec = {"id": rid, "title": a.title or a.url, "url": a.url, "publisher": a.publisher or host,
            "date": a.date or f"undated; retrieved {L.TODAY}", "sort_date": dm.group(1) + (dm.group(2) or "-00") + (dm.group(3) or "-00") if dm else "",
@@ -156,7 +157,7 @@ def main():
                 t = _Title()
                 try:
                     with open(path, "rb") as f:
-                        t.feed(f.read(400_000).decode("utf-8", "replace"))
+                        t.feed(X.decode(f.read(400_000), path))
                 except Exception:
                     pass
                 title = re.sub(r"\s+", " ", t.title).strip()[:200]
@@ -174,6 +175,12 @@ def main():
         full = L.P(rec["local"][0]["path"])
         if X.kind(full):
             out["text_chars"] = len(X.extract_all([(full, L.sha256(full))]).get(L.sha256(full), ""))
+            if out["text_chars"] > X.MAX_CHARS:
+                out["warning"] = (f"the text is longer than {X.MAX_CHARS:,} characters; search and tools/q text see only the first "
+                                  f"{X.MAX_CHARS:,}. Quotes are still checked against the whole text.")
+            if X.kind(full) == "pdf" and out["text_chars"] < 50:
+                out["warning"] = ("no text could be read from this PDF: it is scanned images, or no PDF text tool is installed "
+                                  "(tools/q stats names the tool). It cannot be searched or quoted; record what a person reads from it.")
             if rec["title"] == rec["url"]:
                 out["note"] = "no title found in the file; set it with tools/review.py <id> --title \"...\" --publisher \"...\""
             if X.kind(full) == "html" and os.path.getsize(full) > 20000 and out["text_chars"] < 500:

@@ -31,7 +31,7 @@ def text_of(path):
         return None
     with open(path, "rb") as f:
         raw = f.read()
-    return X.html_text(raw) if k == "html" else X.plain_text(raw, path)
+    return X.html_text(raw, path) if k == "html" else X.plain_text(raw, path)
 
 
 def main():

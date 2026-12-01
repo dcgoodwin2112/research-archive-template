@@ -2,7 +2,7 @@
 
 PROJECT_ROOT in the environment points every tool at another tree (used by tools/test.sh).
 """
-import datetime, hashlib, json, os, re, subprocess
+import datetime, hashlib, json, os, re, subprocess, sys
 from urllib.parse import urlparse
 
 ROOT = os.environ.get("PROJECT_ROOT") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -38,8 +38,16 @@ def config():
 def read_jsonl(path):
     if not os.path.isfile(path):
         return []
+    rows = []
     with open(path, encoding="utf-8") as f:
-        return [json.loads(line) for line in f if line.strip()]
+        for n, line in enumerate(f, 1):
+            if line.strip():
+                try:
+                    rows.append(json.loads(line))
+                except ValueError as x:     # one bad line stops every tool, so say exactly where it is
+                    sys.exit(f"{os.path.relpath(path, ROOT)} line {n} is not valid JSON ({x}). Fix or remove that line; "
+                             "`git diff` shows what changed.")
+    return rows
 
 
 def write_jsonl(path, rows):
@@ -102,7 +110,7 @@ EXT = {"text/html": ".html", "application/xhtml+xml": ".html", "application/pdf"
 def fetch(url, dest_dir, stem="page"):
     """One GET with curl's own User-Agent, up to 5 redirects. Returns (path or None, reason if not saved).
 
-    Nothing else is tried: a non-200 answer, a failed request or an HTML page under 2 KB (a likely block page) is
+    Nothing else is tried: a non-200 answer, a failed request, an empty body or an HTML page under 2 KB (a likely block page) is
     reported as the reason and no file is kept. Response headers are saved beside the body as <stem>.hdr.
     """
     os.makedirs(dest_dir, exist_ok=True)
@@ -117,6 +125,8 @@ def fetch(url, dest_dir, stem="page"):
         reason = f"request failed on {TODAY} ({p.stderr.strip()[:120]})"
     elif status != "200":
         reason = f"HTTP {status} on {TODAY} to curl's own User-Agent"
+    elif os.path.getsize(body) == 0:
+        reason = f"HTTP 200 with an empty body on {TODAY}"
     elif ctype in ("text/html", "application/xhtml+xml", "") and os.path.getsize(body) < 2048:
         reason = f"HTTP 200 with a page under 2 KB on {TODAY} (possible block page)"
     if reason:

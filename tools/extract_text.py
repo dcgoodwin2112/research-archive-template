@@ -17,7 +17,7 @@ from html.parser import HTMLParser
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lib as L
 
-VERSION = 5
+VERSION = 6
 CACHE = L.P("data", "cache", "text")
 TEXT_EXT = {".html": "html", ".htm": "html", ".xml": "html", ".pdf": "pdf", ".txt": "text", ".md": "text", ".rst": "text",
             ".json": "text", ".csv": "text"}
@@ -136,6 +136,31 @@ class _Text(HTMLParser):
             self.put(data)
 
 
+def decode(raw, path=""):
+    """Text of a saved file. The charset comes from a byte-order mark, the saved response headers (<stem>.hdr), or a
+    <meta> tag near the top; otherwise UTF-8, and Windows-1252 when the bytes are not valid UTF-8."""
+    for bom, enc in ((b"\xef\xbb\xbf", "utf-8-sig"), (b"\xff\xfe", "utf-16"), (b"\xfe\xff", "utf-16")):
+        if raw.startswith(bom):
+            return raw.decode(enc, "replace")
+    named = []
+    hdr = os.path.splitext(path)[0] + ".hdr" if path else ""
+    if hdr and os.path.isfile(hdr):
+        with open(hdr, "rb") as f:
+            named += re.findall(rb"(?im)^content-type:[^\n]*charset=[\"']?([\w.:-]+)", f.read(20000))[-1:]   # the last response
+    named += re.findall(rb"(?i)<meta[^>]+charset=[\"']?([\w.:-]+)", raw[:4096])[:1]
+    for name in named:
+        try:
+            return raw.decode(name.decode("ascii"))
+        except (LookupError, UnicodeDecodeError):
+            pass
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError as x:
+        if "unexpected end" in x.reason:    # valid UTF-8 cut off mid-character
+            return raw.decode("utf-8", "replace")
+        return raw.decode("cp1252", "replace")
+
+
 def tidy(s):
     s = s.replace("\x00", "").replace("\r", "\n").replace("\x0c", "\n\n")
     s = re.sub(r"[ \t\xa0]+", " ", s)
@@ -144,10 +169,11 @@ def tidy(s):
     return re.sub(r"\n{3,}", "\n\n", s).strip()
 
 
-def html_text(raw):
+def html_text(raw, path=""):
+    text = decode(raw, path)
     p = _Text()
     try:
-        p.feed(raw.decode("utf-8", "replace"))
+        p.feed(text)
         p.close()
     except Exception:
         pass
@@ -156,7 +182,7 @@ def html_text(raw):
     if len(pick) < 200 and len(legacy) > len(pick):     # furniture-only or oddly marked-up page: keep everything
         pick = legacy
     if len(pick) < 200:                                 # broken markup (an element never closed): strip tags crudely
-        crude = re.sub(r"(?is)<(script|style)\b.*?</\1\s*>", " ", raw.decode("utf-8", "replace"))
+        crude = re.sub(r"(?is)<(script|style)\b.*?</\1\s*>", " ", text)
         crude = tidy(html_lib.unescape(re.sub(r"(?s)<[^>]*>", "\n", crude)))
         if len(crude) > len(pick) * 2:
             pick = crude
@@ -167,7 +193,7 @@ def html_text(raw):
 
 def plain_text(raw, path=""):
     """Text formats as they are, except JSON, which is laid out one value per line so it can be searched and quoted."""
-    text = raw.decode("utf-8", "replace")
+    text = decode(raw, path)
     if path.lower().endswith(".json"):
         try:
             import json
@@ -254,7 +280,7 @@ def extract_all(items):
         with open(path, "rb") as f:
             raw = f.read()
         with open(c, "w", encoding="utf-8") as f:
-            f.write(html_text(raw) if k == "html" else plain_text(raw, path))
+            f.write(html_text(raw, path) if k == "html" else plain_text(raw, path))
     if pdfs:
         _pdfs(pdfs)
     out = {}
