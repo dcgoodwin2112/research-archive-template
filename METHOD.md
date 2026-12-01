@@ -14,7 +14,7 @@ Work proceeds in rounds. Each round has one question, one batch name and one or 
 6. **Verify.** A different reader, human or agent, without the note author's context, rereads each point and claim in the saved copy, marks points `checked` or `rejected`, and writes a verification log.
 7. **Promote.** Checked points that a report will rely on become facts in `data/facts.jsonl`, with caveats and `point_ids`. Claims that fail go to the sheet's "Do not quote" list when they are tempting.
 8. **Synthesise.** When a theme has enough checked points and facts, write or revise its topic page in `topics/`: prose in which every paragraph cites the ids it rests on.
-9. **Write.** Reports in `reports/` take numbers, dates and quotations only from the facts sheet.
+9. **Write.** Reports in `reports/` take numbers, dates and quotations only from the facts sheet; `tools/check_reports.py` enforces it.
 10. **Maintain.** Recapture pages that matter (`tools/recapture.py`) and settle the stale points it reports. Recheck facts listed by `tools/q facts --stale`: those past their date and those promoted from a stale point.
 
 Step 6 is the step most often skipped and the one that catches the most errors: wrong dates, paraphrases presented as quotations, and claims taken from a search snippet.
@@ -97,6 +97,19 @@ The most consolidated layer: what the sources add up to on one subject, in prose
 - **Why this shape:** a synthesis written from other syntheses drifts from its sources. Here each paragraph points at an item that is itself tied to a quotation in a saved copy, so drift shows up as a warning on the page.
 
 The check proves a paragraph names its evidence, not that the paragraph says what the evidence says. `tools/topics.py show <slug>` prints the page with the cited text for a reader to compare.
+
+## Reports and the report check
+
+Reports in `reports/` are written for readers outside the archive. `tools/check_reports.py` reads every report and topic page and fails when a figure or a quotation is not in the facts:
+
+| Checked | Rule |
+|---|---|
+| Numbers | Two or more digits, any percentage, any decimal. Commas, `%` and ordinal endings are ignored; `2026-11-30` is compared whole |
+| Quotations | Double-quoted text of four words or more |
+| Where it must appear | In the facts or points the paragraph cites; for an uncited report paragraph, in any fact (statement, caveat, date, or the quotation of a point the fact was promoted from) |
+| Exempt | Headings, code, link addresses, ids, document numbers with letters (`M-11-15`), paragraphs containing `<!-- nolint -->`, files matching `archive.json` `lint_skip` |
+
+Limits: a single digit is not checked; a correct number attached to the wrong claim passes; a paraphrased figure ("about half") is not seen. The check removes the easy failures (a number typed from memory, a quotation tidied up) so that review can concentrate on meaning.
 
 ## Open questions (`data/questions.jsonl`)
 

@@ -61,6 +61,7 @@ This removes the example, writes `archive.json`, `GOAL.md` and a new `README.md`
 | `tools/q search\|source\|text\|points\|facts\|questions\|conflicts\|sql\|saved\|schema\|stats` | Queries the database (rebuilt automatically) |
 | `python3 -I tools/facts.py build` | Writes the facts sheet from `data/facts.jsonl` |
 | `python3 -I tools/link_check.py` | Checks source URLs; on request only |
+| `python3 -I tools/check_reports.py` | Fails when a number or quotation in a report or topic page is not in the facts it cites |
 | `python3 -I tools/eval_search.py` | Scores search against the known-answer questions in `queries/eval.jsonl` |
 | `tools/check.sh` | Runs every check; commit only on `check.sh: OK` |
 
@@ -71,6 +72,7 @@ This removes the example, writes `archive.json`, `GOAL.md` and a new `README.md`
 - **Polite fetching.** One request per page with curl's own User-Agent; cookies are not kept. A refusal (403, block page, login wall) is recorded as link only and not worked around. Many sites refuse, so a person can save the page in their own browser and attach it.
 - **Four levels of consolidation.** A summary per source, key points anchored to exact quotations, facts that passed an independent check, and topic pages whose every paragraph cites those. `tools/q brief` returns them most consolidated first, so an agent loads a few hundred tokens instead of whole documents.
 - **Gaps and disagreements are records.** Open questions say what would settle them; conflicts link the points that disagree. Briefs show both, so an agent sees where the evidence stops instead of filling the gap.
+- **Reports are held to the facts.** Every figure and quotation in `reports/` and `topics/` must appear in a fact, and in the fact cited for it.
 - **A fact needs a verified source and a logged check.** `tools/facts.py check` enforces both, and rejects a fact supported only by a weak source type such as an encyclopedia.
 - **Clean, sectioned text.** Menus, sidebars and footers are stripped from HTML; headings and PDF pages become sections that search hits and key points cite.
 - **Copies stay local.** Git holds records, hashes, notes and your own datasets (`sources/own--*/`), not other people's pages. Back up `sources/` yourself.

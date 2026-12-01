@@ -675,6 +675,53 @@ def test_topic_draft_show_and_brief(e):
     assert "- [The marmalade threshold](topics/threshold.md)" in e.read("INDEX.md") and e.run("check_docs.py")[0] == 0
 
 
+# ------------------------------------------------------------------ report linter
+def lint_setup(e):
+    """f001 "The threshold is 42 percent." (from p001, quote "The marmalade threshold is 42 percent.") and
+    f002 about 1,250 jars on 2026-03-04."""
+    stale_setup(e)
+    f2 = dict(FACT, id="f002", fact="Inspectors sampled 1,250 jars.", as_of="2026-03-04", caveat="One region; 3.5% failed")
+    e.write("data/facts.jsonl", json.dumps(dict(FACT, point_ids=["p001"])) + "\n" + json.dumps(f2) + "\n")
+
+
+def test_report_numbers_and_quotations_must_be_in_facts(e):
+    lint_setup(e)
+    e.write("reports/good.md", "# Good\n\nThe threshold is 42% and inspectors sampled 1250 jars on 2026-03-04; 3.5 percent failed.\n\n"
+            "The page says \"The marmalade threshold is 42 percent.\"\n\n1. First of 2 steps.\n2. See M-11-15 and section 260a, at https://example.org/2099/77.\n\n"
+            "```\ncode 9999\n```\n\n<!-- nolint --> Drafted 2031-01-01 by a team of 77.\n\n## Heading 1984\n\nA \"short title\" is fine.\n")
+    code, out = e.run("check_reports.py")
+    assert code == 0 and "REPORT PROBLEMS: 0 (files 1, numbers checked 5, quotations checked 1)" in out, out
+    e.write("reports/bad.md", "# Bad\n\nThe threshold is 43 percent.\n\nAbout 1,300 jars were sampled, said to be \"the largest survey of its kind\".\n\nDone on 2026-03-05.\n")
+    code, out = e.run("check_reports.py")
+    assert code == 1 and "REPORT PROBLEMS: 4" in out, out
+    for frag in ("reports/bad.md:3: number 43 is not in any fact", "reports/bad.md:5: number 1300 is not in any fact",
+                 'reports/bad.md:5: quotation "the largest survey of its kind" is not in any fact',
+                 "reports/bad.md:7: number 2026-03-05 is not in any fact"):
+        assert frag in out, (frag, out)
+    e.write("archive.json", json.dumps(dict(CONFIG, lint_skip=["reports/bad*.md"])))
+    assert e.run("check_reports.py")[0] == 0
+    assert e.run("check_reports.py", e.path("reports/bad.md"))[0] == 1            # a named file is always checked
+
+
+def test_cited_paragraph_must_match_the_cited_fact(e):
+    lint_setup(e)
+    e.write("reports/r.md", "# R\n\nThe threshold is 42 percent [f001].\n\nInspectors sampled 1,250 jars [f001].\n\n"
+            "Inspectors sampled 1,250 jars [f002], against a threshold of 42 percent [f001].\n")
+    code, out = e.run("check_reports.py")
+    assert code == 1 and "REPORT PROBLEMS: 1" in out, out
+    assert "reports/r.md:5: number 1250 is not in f001 (it is in another fact: cite that one)" in out, out
+
+
+def test_topic_pages_are_linted_against_what_they_cite(e):
+    lint_setup(e)
+    e.write("topics/t.md", "# T\n\nThe threshold is 42 percent, as the page says: \"The marmalade threshold is 42 percent.\" [p001]\n")
+    assert e.run("check_reports.py")[0] == 0
+    e.write("topics/t.md", "# T\n\nThe threshold rose to 45 percent [p001].\n")
+    code, out = e.run("check_reports.py")
+    assert code == 1 and "topics/t.md:3: number 45 is not in p001" in out, out
+    assert e.run("topics.py", "check")[0] == 0                                     # cited, so the topic check alone passes
+
+
 # ------------------------------------------------------------------ open questions and conflicts
 def test_question_lifecycle_and_rules(e):
     e.add_verified()
@@ -796,6 +843,7 @@ def test_init_replaces_example(e):
     point(e)
     e.run("questions.py", "add", "--question", "Old question?", "--would-settle", "x")
     e.write("topics/old.md", "# Old\n")
+    e.write("reports/old-report.md", "# Old report\n\nIt cites 99 things.\n")
     e.write("notes/old.md", "# Old\n")
     e.write(".gitignore", "/sources/*\n# example-begin\n!/sources/alpha--one/\n# example-end\n/private/\n")
     code, out = e.run("init.py", "--name", "New topic", "--topic", "About things.", "--theme", "First Theme!")
@@ -805,6 +853,7 @@ def test_init_replaces_example(e):
     assert e.read("data/points.jsonl") == "" and e.run("points.py", "check")[0] == 0
     assert e.read("queries/eval.jsonl") == "" and "questions 0" in e.run("eval_search.py")[1]
     assert not os.path.exists(e.path("topics/old.md")) and e.run("topics.py", "check")[0] == 0
+    assert not os.path.exists(e.path("reports/old-report.md")) and e.run("check_reports.py")[0] == 0
     assert e.read("data/questions.jsonl") == "" and e.read("data/conflicts.jsonl") == "" and e.run("questions.py", "check")[0] == 0
     assert "alpha--one" not in e.read(".gitignore") and "/private/" in e.read(".gitignore")
     assert "# Goal: New topic" in e.read("GOAL.md") and os.path.isfile(e.path("index/first-theme.md"))

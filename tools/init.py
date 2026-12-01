@@ -4,13 +4,13 @@
 Usage: python3 -I tools/init.py --name "Short archive name" --topic "One sentence on what it covers"
          --theme "First theme" [--theme "Second theme" ...] [--type government --type press ...] [--force]
 
-- Removes the example: its records, facts, key points, questions, conflicts, topic pages, saved copies, notes, and its lines in .gitignore.
+- Removes the example: its records, facts, key points, questions, conflicts, topic pages, reports, saved copies, notes, and its lines in .gitignore.
 - Writes archive.json (themes, source types, flags, origins), GOAL.md and README.md from templates/, an empty
   facts-sheet template, and rebuilds the index and facts sheet.
 - Refuses when archive.json is not the example's, unless --force (which deletes the records and notes).
 Edit archive.json afterwards to add themes, types, flags or origin rules; tools/check.sh validates records against it.
 """
-import argparse, json, os, shutil, subprocess, sys
+import argparse, glob, json, os, shutil, subprocess, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lib as L
@@ -69,7 +69,7 @@ def main():
         os.makedirs(L.P(top))
     with open(L.P("notes", "README.md"), "w", encoding="utf-8") as f:
         f.write("# Notes\n\nResearch notes and verification logs, one file per round. Format: `METHOD.md`.\n")
-    for f in (L.DB, L.SHEET):
+    for f in [L.DB] + glob.glob(L.P("reports", "*.md")):
         if os.path.exists(f):
             os.remove(f)
     gi = L.P(".gitignore")
