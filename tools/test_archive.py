@@ -889,6 +889,16 @@ def test_report_numbers_and_quotations_must_be_in_facts(e):
     assert e.run("check_reports.py", e.path("reports/bad.md"))[0] == 1            # a named file is always checked
 
 
+def test_quotation_with_a_figure_and_letter_is_compared_as_written(e):
+    e.add_verified()
+    e.write("notes/v.md", "| # | Claim |\n|---|---|\n| 1 | x |\n")
+    assert e.run("facts.py", "add", "--section", "S", "--fact", 'The operator says the site went "from 152K pages indexed to fewer than 1K".', "--as-of", "2026",
+                 "--source", "one", "--check", "notes/v.md #1")[0] == 0
+    e.write("reports/k.md", '# K\n\nThe site went "from 152K pages indexed to fewer than 1K" in three months [f001].\n')
+    code, out = e.run("check_reports.py")
+    assert code == 0 and "quotations checked 1" in out, out
+
+
 def test_cited_paragraph_must_match_the_cited_fact(e):
     lint_setup(e)
     e.write("reports/r.md", "# R\n\nThe threshold is 42 percent [f001].\n\nInspectors sampled 1,250 jars [f001].\n\n"

@@ -37,14 +37,15 @@ DOCNUM = re.compile(r"\b[A-Za-z]+(?:\.[A-Za-z]+)*\.?-\d[\w-]*|\b\d+[A-Za-z]\w*" 
                     r"|\b[A-Z][A-Za-z]*[A-Z]\w*[ \u00a0]\d+\.\d+\b")                   # a version in a name: OZG 2.0, TLS 1.3
 
 
-def clean(text):
-    """Paragraph text with everything that is not prose removed."""
+def clean(text, docnum=True):
+    """Paragraph text with everything that is not prose removed. Document numbers go too, except when the text
+    is wanted for its quotations, which must be compared as written ("from 152K pages")."""
     text = re.sub(r"<!--.*?-->", " ", text, flags=re.S)
     text = re.sub(r"`[^`\n]*`", " ", text)                    # inline code
     text = re.sub(r"\]\((<[^>]*>|[^)\s]*)\)", "]", text)      # link addresses
     text = re.sub(r"<https?://[^>]*>|https?://\S+", " ", text)
     text = CITE.sub(" ", text)
-    return DOCNUM.sub(" ", text)
+    return DOCNUM.sub(" ", text) if docnum else text
 
 
 def numbers(text):
@@ -122,7 +123,7 @@ def check(path, by, facts_text):
             if n not in nums:
                 hint = " (a fact has this figure: cite it if it is the same thing)" if ids and n in all_nums else ""
                 bad.append(f"{rel}:{line}: number {n} is not {where}{hint}")
-        for q in quotes(prose):
+        for q in quotes(clean(para, docnum=False)):
             n_quote += 1
             if qnorm(q) not in hay:
                 hint = " (it is in another fact: cite that one)" if ids and qnorm(q) in all_text else ""
