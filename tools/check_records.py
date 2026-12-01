@@ -29,8 +29,8 @@ for n, r in enumerate(recs, 1):
         if k not in r or (r[k] in ("", None, []) and k != "sort_date"):
             bad(rid, f"missing {k}")
     for k in r:
-        if k not in L.REQUIRED and k not in L.OPTIONAL:
-            bad(rid, f"unknown key {k}")
+        if k not in L.REQUIRED and k not in L.OPTIONAL and k not in cfg.get("extra_fields", []):
+            bad(rid, f"unknown key {k} (list it in archive.json extra_fields if the archive needs it)")
     if any(k not in r for k in L.REQUIRED):
         continue
     if not L.ID.match(rid):

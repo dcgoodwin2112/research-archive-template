@@ -34,16 +34,22 @@ def render(facts, recs):
     by = {r["id"]: r for r in recs}
     sections = {}
     for f in facts:
-        src = "; ".join("[{}]({})".format(esc(by[s]["title"]).replace("[", "(").replace("]", ")"), L.href(by[s], "../"))
+        src = f.get("source_text") or "; ".join("[{}]({})".format(esc(by[s]["title"]).replace("[", "(").replace("]", ")"), L.href(by[s], "../"))
                         if s in by else f"unknown source {s}" for s in f.get("source_ids", []))
         row = [("⟳ " if f.get("fast_changing") else "") + esc(f["fact"]), esc(f["as_of"]), src,
                esc(f.get("caveat", "")), esc(f["check"]), f.get("recheck_by") or ""]
         sections.setdefault(f["section"], []).append("| " + " | ".join(row) + " |")
-    body = "\n\n".join(f"## {name}\n\n| Fact | As of | Source | Caveat | Check | Recheck by |\n|---|---|---|---|---|---|\n"
-                       + "\n".join(rows) for name, rows in sections.items())
+    head = "| Fact | As of | Source | Caveat | Check | Recheck by |\n|---|---|---|---|---|---|\n"
     with open(L.SHEET_TEMPLATE, encoding="utf-8") as fh:
         tpl = fh.read()
-    assert "{{facts}}" in tpl, "templates/facts-sheet.md needs a {{facts}} line"
+    for name in list(sections):             # a section with its own {{facts:Name}} line is placed there, under the template's prose
+        mark = "{{facts:" + name + "}}"
+        if mark in tpl:
+            tpl = tpl.replace(mark, head + "\n".join(sections.pop(name)))
+    tpl = re.sub(r"\{\{facts:[^}\n]+\}\}", "No facts recorded yet.", tpl)
+    body = "\n\n".join(f"## {name}\n\n" + head + "\n".join(rows) for name, rows in sections.items())
+    assert "{{facts}}" in tpl or not sections, ("templates/facts-sheet.md needs a {{facts}} line, or a {{facts:Section}} line "
+                                               "for each of: " + "; ".join(sections))
     return tpl.replace("{{name}}", L.config()["name"]).replace("{{facts}}", body or "No facts recorded yet.")
 
 

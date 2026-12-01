@@ -1542,6 +1542,41 @@ def test_failed_request_message_names_the_no_fetch_route_and_text_says_when_cut(
     assert "tools/q search" in e.run("q", "brief", "zebra crossing")[1]
 
 
+# ------------------------------------------------------------------ extension points for an archive with its own tools
+def test_extra_fields_custom_index_and_facts_sheet_settings(e):
+    e.add_verified()
+    recs = e.records(); recs[0]["tag"] = "current-state"; e.set_records(recs)
+    code, out = e.run("check_records.py")
+    assert code == 1 and "unknown key tag (list it in archive.json extra_fields" in out, out
+    e.write("archive.json", json.dumps(dict(CONFIG, extra_fields=["tag"], index="custom", facts_sheet="reports/Verified facts sheet.md")))
+    assert e.run("check_records.py")[0] == 0
+    e.run("review.py", "one", "--summary", "Still has its extra field.")
+    assert e.records()[0]["tag"] == "current-state"                      # tools that rewrite records keep extra fields
+    e.write("INDEX.md", "# My own index\n")
+    e.write("index/mine.md", "# Kept\n")
+    out = e.run("build_index.py")[1]
+    assert "index is custom" in out and e.read("INDEX.md") == "# My own index\n" and os.path.isfile(e.path("index/mine.md")), out
+    assert os.path.isfile(e.path("index/open.md")) and os.path.isfile(e.path("index/timeline.md"))
+    assert not os.path.exists(e.path("index/alpha.md")) and e.run("build_index.py", "--check")[0] == 0
+    e.write("notes/v.md", "| # | Claim |\n|---|---|\n| 1 | x |\n")
+    e.write("templates/facts-sheet.md", "# Facts\n\n## Jam\n\nProse kept above the table.\n\n{{facts:Jam}}\n\n## Unused\n\n{{facts:Unused}}\n\n{{facts}}\n")
+    for sec, txt, extra in (("Jam", "The threshold is 42 percent.", []), ("Other", "A second fact.", [])):
+        assert e.run("facts.py", "add", "--section", sec, "--fact", txt, "--as-of", "2026", "--source", "one", "--check", "notes/v.md #1")[0] == 0
+    facts = [json.loads(l) for l in e.read("data/facts.jsonl").split("\n") if l.strip()]
+    facts[0]["source_text"] = "[the exact table](https://example.org/table.json)"
+    e.write("data/facts.jsonl", "".join(json.dumps(f) + "\n" for f in facts))
+    assert e.run("facts.py", "build")[0] == 0 and not os.path.exists(e.path("reports/facts-sheet.md"))
+    sheet = e.read("reports/Verified facts sheet.md")
+    assert "Prose kept above the table.\n\n| Fact | As of |" in sheet and "[the exact table](https://example.org/table.json)" in sheet, sheet
+    assert "## Unused\n\nNo facts recorded yet." in sheet and "## Other\n\n| Fact" in sheet and sheet.count("## Jam") == 1, sheet
+    assert e.run("facts.py", "check")[0] == 0
+
+
+def test_check_sh_runs_local_checks_when_present(e):
+    sh = open(os.path.join(TOOLS, "check.sh"), encoding="utf-8").read()
+    assert "tools/check-local.sh" in sh and "local checks FAIL" in sh and "local checks OK" in sh
+
+
 def main():
     only = sys.argv[1] if len(sys.argv) > 1 else ""
     tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_") and only in n]

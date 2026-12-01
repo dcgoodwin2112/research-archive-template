@@ -130,8 +130,11 @@ def build():
 
 def main():
     out, keep = build()
-    stale = [f for f in (os.listdir(L.P("index")) if os.path.isdir(L.P("index")) else [])
-             if f.endswith(".md") and f not in keep]
+    custom = L.config().get("index") == "custom"       # the archive builds INDEX.md and its theme pages itself
+    if custom:
+        out = {p: t for p, t in out.items() if p in ("index/open.md", "index/timeline.md")}
+    stale = [] if custom else [f for f in (os.listdir(L.P("index")) if os.path.isdir(L.P("index")) else [])
+                                if f.endswith(".md") and f not in keep]
     if "--check" in sys.argv:
         bad = [p for p, text in out.items()
                if not os.path.isfile(L.P(p)) or open(L.P(p), encoding="utf-8").read() != text]
@@ -146,7 +149,8 @@ def main():
     for p, text in out.items():
         with open(L.P(p), "w", encoding="utf-8") as f:
             f.write(text)
-    print(f"index written: {len(out) - 4} theme pages, index/open.md, index/timeline.md, INDEX.md, data/sources.csv")
+    print("index written: index/open.md, index/timeline.md (archive.json index is custom)" if custom else
+          f"index written: {len(out) - 4} theme pages, index/open.md, index/timeline.md, INDEX.md, data/sources.csv")
 
 
 if __name__ == "__main__":

@@ -25,9 +25,14 @@ lint=$(python3 -I tools/check_reports.py 2>&1) || { status=FAIL; printf '%s\n' "
 docs=$(python3 -I tools/check_docs.py 2>&1) || { status=FAIL; printf '%s\n' "$docs"; }
 say "regression tests"
 tests=$(tools/test.sh 2>&1) || { status=FAIL; printf '%s\n' "$tests"; }
+local_line=""
+if [ -x tools/check-local.sh ]; then        # the archive's own extra checks; not part of the template
+    say "tools/check-local.sh"
+    loc=$(tools/check-local.sh 2>&1) && local_line=" | local checks OK" || { status=FAIL; local_line=" | local checks FAIL"; printf '%s\n' "$loc"; }
+fi
 priv=$(python3 -I tools/privacy_scan.py 2>&1)
 evalr=$(python3 -I tools/eval_search.py --quiet 2>/dev/null | sed -n 's/^SEARCH EVAL: //p')   # a measurement, never a failure
 case "$evalr" in *"questions 0") evalr="no questions yet (add some to queries/eval.jsonl)";; esac
 
-echo "check.sh: $status | record problems $(num "$recs" 'RECORD PROBLEMS') | captures $(printf '%s\n' "$caps" | sed -n 's/^CAPTURES: //p') | point problems $(num "$points" 'POINT PROBLEMS') (stale $(num "$points" 'STALE POINTS')) | question problems $(num "$quest" 'QUESTION PROBLEMS') | fact problems $(num "$facts" 'FACT PROBLEMS') | topic problems $(num "$topics" 'TOPIC PROBLEMS') (warnings $(num "$topics" 'TOPIC WARNINGS')) | report problems $(num "$lint" 'REPORT PROBLEMS') | doc problems $(num "$docs" 'DOC PROBLEMS') | tests $(printf '%s\n' "$tests" | sed -n 's/^TESTS: //p') | personal hits $(num "$priv" 'PERSONAL HITS') | search eval ${evalr:-none}"
+echo "check.sh: $status | record problems $(num "$recs" 'RECORD PROBLEMS') | captures $(printf '%s\n' "$caps" | sed -n 's/^CAPTURES: //p') | point problems $(num "$points" 'POINT PROBLEMS') (stale $(num "$points" 'STALE POINTS')) | question problems $(num "$quest" 'QUESTION PROBLEMS') | fact problems $(num "$facts" 'FACT PROBLEMS') | topic problems $(num "$topics" 'TOPIC PROBLEMS') (warnings $(num "$topics" 'TOPIC WARNINGS')) | report problems $(num "$lint" 'REPORT PROBLEMS') | doc problems $(num "$docs" 'DOC PROBLEMS') | tests $(printf '%s\n' "$tests" | sed -n 's/^TESTS: //p') | personal hits $(num "$priv" 'PERSONAL HITS') | search eval ${evalr:-none}$local_line"
 [ "$status" = OK ]

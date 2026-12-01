@@ -17,7 +17,19 @@ def P(*parts):
 CONFIG, RECORDS, FACTS, MANIFEST, DB = (P("archive.json"), P("data", "sources.jsonl"), P("data", "facts.jsonl"),
                                          P("data", "captures.jsonl"), P("data", "archive.db"))
 POINTS, QUESTIONS, CONFLICTS = P("data", "points.jsonl"), P("data", "questions.jsonl"), P("data", "conflicts.jsonl")
-SHEET, SHEET_TEMPLATE = P("reports", "facts-sheet.md"), P("templates", "facts-sheet.md")
+SHEET_TEMPLATE = P("templates", "facts-sheet.md")
+
+
+def _sheet():
+    """The generated facts sheet: reports/facts-sheet.md, or the path in archive.json "facts_sheet"."""
+    try:
+        with open(CONFIG, encoding="utf-8") as f:
+            return P(*(json.load(f).get("facts_sheet") or "reports/facts-sheet.md").split("/"))
+    except (OSError, ValueError):
+        return P("reports", "facts-sheet.md")
+
+
+SHEET = _sheet()
 
 VERIFICATION = ("verified", "secondary", "snippet", "unreviewed")
 REQUIRED = ("id", "title", "url", "publisher", "date", "sort_date", "type", "verification", "themes", "added",
