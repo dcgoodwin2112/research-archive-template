@@ -2,7 +2,7 @@
 """Validate data/sources.jsonl against archive.json. Prints one line per problem and "RECORD PROBLEMS: n".
 
 Checks: required and known keys, controlled values (type, verification, theme, flag), date shapes, unique ids,
-unique URLs, every local and capture path exists (on disk, or in data/captures.jsonl when the source directory
+unique URLs (a record that states a `same_url` reason may share one), every local and capture path exists (on disk, or in data/captures.jsonl when the source directory
 is not downloaded), and each record has exactly one of a local copy and a link-only reason.
 Usage: python3 -I tools/check_records.py
 """
@@ -55,7 +55,8 @@ for n, r in enumerate(recs, 1):
                      "with the own-measurement flag and the same local path")
         elif os.path.isdir(L.P(r["url"])) and not os.path.isfile(L.P(r["url"], "README.md")):
             bad(rid, f"{r['url']} needs a README.md stating method, date and limits")
-    urls.setdefault(L.norm_url(r["url"]), []).append(rid)
+    if not r.get("same_url"):               # same_url: why this record shares its address (another query, another date)
+        urls.setdefault(L.norm_url(r["url"]), []).append(rid)
     for k in ("added", "checked", "modified"):
         if r.get(k) and not L.DATE.match(r[k]):
             bad(rid, f"{k} {r[k]!r}")
@@ -71,7 +72,7 @@ for n, r in enumerate(recs, 1):
         bad(rid, "needs exactly one of local and link_only_reason")
 for u, who in urls.items():
     if len(who) > 1:
-        bad(who[0], f"URL shared with {', '.join(who[1:])}: {u}")
+        bad(who[0], f"URL shared with {', '.join(who[1:])}: {u} (merge them, or give all but one a same_url reason)")
 for p in problems:
     print(p)
 print(f"records {len(recs)}")

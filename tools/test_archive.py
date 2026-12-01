@@ -152,6 +152,18 @@ def test_add_refuses_duplicate_url(e):
     assert code != 0 and "already recorded as one" in out and len(e.records()) == 1, out
 
 
+def test_two_records_may_share_a_url_only_with_a_stated_reason(e):
+    e.add("page.html", "one")
+    code, out = e.add("page.html", "two")
+    assert code != 0 and "--same-url" in out, out
+    code, out = e.add("page.html", "two", "--same-url", "second query to the same endpoint")
+    assert code == 0 and first_json(out)["record"]["same_url"].startswith("second query"), out
+    assert e.run("check_records.py")[0] == 0
+    recs = e.records(); del recs[1]["same_url"]; e.set_records(recs)
+    code, out = e.run("check_records.py")
+    assert code == 1 and "URL shared with two" in out and "same_url reason" in out, out
+
+
 def test_add_stops_on_404_unless_keep(e):
     code, out = e.add("missing.html")
     assert code != 0 and "HTTP 404" in out and "no record written" in out and not e.records(), out
@@ -1075,6 +1087,15 @@ def test_site_skip_leaves_pages_out_and_unlinks_them(e):
     page = e.read("dist/site/reports/links.html")
     assert "notes/verification" not in page and "the log" in page and 'href="../index.html"' in page, page
     assert "notes/" not in e.read("dist/site/facts.html").replace("notes/verification.md #1", "")   # the check reference stays as text
+
+
+def test_site_link_text_may_hold_code_and_emphasis(e):
+    site_setup(e)
+    e.write("reports/links.md", "# Links\n\nSee `first` then [the `robots.txt` **file** <b>](https://example.org/robots.txt) and `last`.\n")
+    assert e.run("build_site.py")[0] == 0
+    page = e.read("dist/site/reports/links.html")
+    assert '<a href="https://example.org/robots.txt">the <code>robots.txt</code> <strong>file</strong> &lt;b&gt;</a>' in page, page
+    assert "<code>first</code> then" in page and "and <code>last</code>." in page and "\x00" not in page, page
 
 
 def test_site_escapes_html_and_leaves_out_saved_copies(e):

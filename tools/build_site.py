@@ -79,9 +79,12 @@ class Site:
         return up + rel + ("#" + frag if frag else "")
 
 
-def inline(s, site, src_dir, up):
-    """Inline Markdown to HTML. Everything is escaped first; only the constructs below produce tags."""
-    keep = []
+def inline(s, site, src_dir, up, keep=None):
+    """Inline Markdown to HTML. Everything is escaped first; only the constructs below produce tags.
+    keep is passed by the call that converts a link's text, so both levels share one list of held-back HTML."""
+    outer = keep is None
+    keep = [] if outer else keep
+    s = s.replace("\x00", "") if outer else s
 
     def stash(h):
         keep.append(h)
@@ -95,7 +98,7 @@ def inline(s, site, src_dir, up):
 
     def link(m):
         href = site.link(m.group(2), src_dir, up)
-        text = inline(m.group(1), site, src_dir, up)
+        text = inline(m.group(1), site, src_dir, up, keep)
         return stash(f'<a href="{html.escape(href, quote=True)}">{text}</a>' if href else text)
 
     s = re.sub(r"`([^`\n]+)`", code, s)
@@ -105,7 +108,11 @@ def inline(s, site, src_dir, up):
     s = html.escape(s, quote=False)
     s = re.sub(r"\*\*([^*\n]+)\*\*", r"<strong>\1</strong>", s)
     s = re.sub(r"(?<![\w*])\*([^*\n]+)\*(?![\w*])", r"<em>\1</em>", s)
-    return re.sub(r"\x00(\d+)\x00", lambda m: keep[int(m.group(1))], s)
+    if not outer:
+        return s
+    while "\x00" in s:                      # held-back HTML can itself hold a marker (code inside a link's text)
+        s = re.sub(r"\x00(\d+)\x00", lambda m: keep[int(m.group(1))], s)
+    return s
 
 
 def cells(line):

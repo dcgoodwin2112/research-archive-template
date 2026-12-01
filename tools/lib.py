@@ -22,9 +22,9 @@ SHEET, SHEET_TEMPLATE = P("reports", "facts-sheet.md"), P("templates", "facts-sh
 VERIFICATION = ("verified", "secondary", "snippet", "unreviewed")
 REQUIRED = ("id", "title", "url", "publisher", "date", "sort_date", "type", "verification", "themes", "added",
             "credibility_note", "summary")
-OPTIONAL = ("other_urls", "flags", "local", "link_only_reason", "batch", "checked", "modified", "captures")
+OPTIONAL = ("other_urls", "flags", "local", "link_only_reason", "batch", "checked", "modified", "captures", "same_url")
 ORDER = ("id", "title", "url", "other_urls", "publisher", "date", "sort_date", "modified", "type", "verification",
-         "themes", "flags", "added", "batch", "checked", "local", "link_only_reason", "captures", "credibility_note",
+         "themes", "flags", "added", "batch", "checked", "same_url", "local", "link_only_reason", "captures", "credibility_note",
          "summary")
 DATE = re.compile(r"^\d{4}-\d\d-\d\d$")
 ID = re.compile(r"^[a-z0-9][a-z0-9.-]*$")

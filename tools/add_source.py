@@ -5,7 +5,7 @@ Usage: python3 -I tools/add_source.py --own sources/own--<name>/ --title "..." -
            record a dataset the archive produced itself (no request; the folder must hold a README.md)
        python3 -I tools/add_source.py <url> --theme "<theme name>" [--theme ...] --type <type>
          [--title ...] [--publisher ...] [--date YYYY-MM-DD] [--summary ...] [--id my-id] [--batch name]
-         [--flag name ...] [--no-fetch "reason" | --from-file PATH] [--keep]
+         [--flag name ...] [--no-fetch "reason" | --from-file PATH] [--keep] [--same-url "what differs"]
 
 - One GET with curl's own User-Agent (tools/lib.py, fetch), following up to 5 redirects. A refusal (HTTP 4xx/5xx, a block page, a login wall)
   is recorded as a link-only record with the reason; nothing else is tried.
@@ -91,6 +91,7 @@ def main():
         ap.add_argument("--" + f)
     ap.add_argument("--no-fetch", metavar="REASON", help="record as link only without a request")
     ap.add_argument("--from-file", metavar="PATH", help="use a copy saved by hand instead of making a request")
+    ap.add_argument("--same-url", help="record a second source at an address already held, stating what differs")
     ap.add_argument("--keep", action="store_true", help="record a 404 or 410 as link only instead of stopping")
     a = ap.parse_args()
     if a.own:
@@ -108,8 +109,9 @@ def main():
             sys.exit(f"unknown theme {t!r}; one of: " + "; ".join(themes))
     recs = L.read_jsonl(L.RECORDS)
     for r in recs:
-        if L.norm_url(r["url"]) == L.norm_url(a.url):
-            sys.exit(f"already recorded as {r['id']}; to save a new copy use tools/recapture.py {r['id']}")
+        if L.norm_url(r["url"]) == L.norm_url(a.url) and not a.same_url:
+            sys.exit(f"already recorded as {r['id']}; to save a new copy use tools/recapture.py {r['id']}. If this is a different "
+                     "document at the same address (another query, another date), add --same-url \"what differs\".")
     u = urlparse(a.url)
     host = (u.hostname or "").removeprefix("www.")
     base = a.id or L.make_id(a.url)
@@ -130,6 +132,8 @@ def main():
            "batch": a.batch or f"manual-{L.TODAY}"}
     if a.flag:
         rec["flags"] = sorted(set(a.flag))
+    if a.same_url:
+        rec["same_url"] = a.same_url
     ua = None
     if a.no_fetch:
         rec["link_only_reason"] = a.no_fetch

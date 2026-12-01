@@ -56,6 +56,7 @@ One JSON object per line. `tools/check_records.py` validates against `archive.js
 | `local` | one of these two | List of `{"path": "sources/<dir>/<file>"}`; a path ending `/` covers a directory |
 | `link_only_reason` | one of these two | Why no copy was saved |
 | `other_urls`, `flags`, `batch`, `checked`, `modified`, `captures` | no | Extra links; flags from `archive.json`; round name; last verified; page's last-change date; dated copies with hashes |
+| `same_url` | no | Why this record shares its address with another (a different query to one API endpoint, a different date). Without it two records may not share a URL |
 
 ## Key points (`data/points.jsonl`)
 
