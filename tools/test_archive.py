@@ -1611,6 +1611,25 @@ def test_check_sh_runs_local_checks_when_present(e):
     assert "tools/check-local.sh" in sh and "local checks FAIL" in sh and "local checks OK" in sh
 
 
+def test_synonym_groups_and_coverage_first_ordering(e):
+    e.add_verified()
+    e.write("notes/v.md", "| # | Claim |\n|---|---|\n| 1 | x |\n")
+    for text in ("19 of 105 hosts did not serve their home page to the test client.",
+                 "A county site is blocking news pages for AI crawlers and federal agents alike in a long rule.",
+                 "Marmalade agents sell jars."):
+        assert e.run("facts.py", "add", "--section", "S", "--fact", text, "--as-of", "2026", "--source", "one", "--check", "notes/v.md #1")[0] == 0
+    q = "how many federal sites block agents"
+    first = lambda: [l for l in e.run("q", "brief", q)[1].split("\n") if l.startswith("- f")][0]
+    assert first().startswith("- f002"), first()                    # holds the most question words; f001 shares none of the distinctive ones
+    e.write("archive.json", json.dumps(dict(CONFIG, synonyms=[["site", "host"], ["block", "did not serve", "refuse"]])))
+    out = e.run("q", "brief", "client blocking")[1]
+    assert [l for l in out.split("\n") if l.startswith("- f")][0].startswith("- f001"), out   # "blocking" finds the group listing "block"
+    res = first_json(e.run("q", "search", "sites that refuse their home page", "--kind", "fact")[1])
+    assert res["match"].startswith("all-words") and res["hits"][0]["heading"] == "f001", res
+    small = e.run("q", "brief", "agents hosts crawlers jars", "--budget", "40")[1]
+    assert "- also f" in small and "tools/q facts <id>" in small, small
+
+
 def main():
     only = sys.argv[1] if len(sys.argv) > 1 else ""
     tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_") and only in n]

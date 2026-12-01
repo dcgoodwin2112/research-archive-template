@@ -100,7 +100,41 @@ def out(obj, md=False, cols=None, width=None):
 
 STOP = set("der die das den dem des ein eine einen einem einer und oder ist sind war wird werden wie wer wo wann für von mit zu im auf bis nicht "
            "a an and are as at be been by can did do does for from had has have how in is it its of on or that the "
-           "their there these this to was were what when where which who whom why will with would must should".split())
+           "their there these this to was were what when where which who whom why will with would must should "
+           "many much any some about".split())
+
+
+def synonyms():
+    """{word: [word and its alternatives]} from archive.json "synonyms": lists of words or phrases an archive's sources
+    use for the same thing (["site", "host", "website"]). A query word in a list also matches the others."""
+    out = {}
+    try:
+        groups = L.config().get("synonyms", [])
+    except (OSError, ValueError):
+        groups = []
+    for g in groups:
+        for w in g:
+            out[_stem(w)] = g
+    return out
+
+
+def _stem(w):
+    """A rough stem, so "blocking" and "sites" find the groups that list "block" and "site"."""
+    w = w.lower()
+    for end in ("ing", "ed"):
+        if w.endswith(end) and len(w) - len(end) >= 3:
+            w = w[:-len(end)]
+            break
+    else:
+        if w.endswith(("ses", "xes", "zes", "ches", "shes")):
+            w = w[:-2]
+        elif w.endswith("s") and not w.endswith("ss") and len(w) > 3:
+            w = w[:-1]
+    return w[:-1] if w.endswith("e") and len(w) > 3 else w
+
+
+def content_terms(words):
+    return [t.strip("?.,;:!") for t in words.split() if t.lower().strip("?.,;:!") not in STOP and t.strip("?.,;:!")] or words.split()
 
 
 def fts_query(words, any_word=False, phrase=False, title=False, exclude=None):
@@ -110,8 +144,12 @@ def fts_query(words, any_word=False, phrase=False, title=False, exclude=None):
     elif re.search(r'["*()]|\b(AND|OR|NOT|NEAR)\b', words):
         q = words                          # the caller wrote FTS5 syntax
     else:                                  # a question typed in plain words: its function words carry no meaning
-        terms = [t for t in words.split() if t.lower().strip("?.,;:!") not in STOP] or words.split()
-        q = (" OR " if any_word else " ").join(quote(t) for t in terms)
+        syn = synonyms()
+
+        def alt(t):                        # the word, or the group of words the archive treats as the same thing
+            group = syn.get(_stem(t))
+            return "(" + " OR ".join(quote(w) for w in dict.fromkeys([t] + list(group))) + ")" if group else quote(t)
+        q = (" OR " if any_word else " AND ").join(alt(t) for t in content_terms(words))   # AND spelled out: groups need it
     if title:
         q = "{title heading} : (" + q + ")"
     if exclude:
@@ -372,7 +410,26 @@ def ranked(db, kind, words, theme, limit=60):
             sys.exit(f"search syntax: {x}")
         if ids or len(words.split()) < 2:
             break
-    return list(dict.fromkeys(ids))
+    ids = list(dict.fromkeys(ids))
+    terms = content_terms(words)
+    if any_word and ids and 1 < len(terms) <= 12:       # no item holds every word: put those holding the most words first
+        score = dict.fromkeys(ids, 0.0)
+        one = f"SELECT {col} FROM docs_fts JOIN docs d ON d.id = docs_fts.rowid WHERE docs_fts MATCH ? AND d.kind = ?"
+
+        def holding(part, t):
+            try:
+                return {r[0] for r in db.execute(one, (part + " : (" + fts_query(t) + ")", kind))}
+            except sqlite3.OperationalError:
+                return set()
+        for t in terms:
+            own = holding("{title heading text}", t)            # the item's own words count for more than its source's
+            for i in score:
+                score[i] += 1.0 if i in own else 0.0
+            for i in holding("{context}", t) - own:
+                if i in score:
+                    score[i] += 0.4
+        ids.sort(key=lambda i: -score[i])               # stable: equal scores keep their relevance order
+    return ids
 
 
 def short_location(loc, room=48):
@@ -487,7 +544,14 @@ def brief(db, a):
         spare = max(0, allow - sum(map(len, shown)))
         lines += ["", f"## {title} ({len(shown)} shown of {len(ids)} matching)", note] + (shown or ["- none found"])
         if len(shown) < len(ids):
-            lines.append(f"- ... {len(ids) - len(shown)} more: raise --budget or narrow the question")
+            rest = ids[len(shown):]
+            if title == "Facts":            # the next few in brief, so the reader can ask for the one they need
+                lines += [f"- also {i}: {all_facts[i]['fact'][:90].rstrip()}…" for i in rest[:8]]
+                rest = rest[8:]
+            if rest:
+                lines.append(f"- ... {len(rest)} more: raise --budget or narrow the question")
+            elif title == "Facts":
+                lines.append("- (shortened above; `tools/q facts <id>` prints one in full with its caveat)")
         if title == "Facts" and a.words and len(ids) < len(all_facts):
             lines.append(f"- ({len(all_facts) - len(ids)} of the archive's {len(all_facts)} facts did not match; list all with `tools/q facts`)")
     if a.words and not (f_ids or p_ids or s_ids or t_paths):
