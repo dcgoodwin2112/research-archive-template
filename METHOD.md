@@ -221,4 +221,7 @@ Data the archive produces itself (a scan, a count, an API pull):
 
 ## Origins
 
+An origin in `archive.json` may list `except_suffixes`: hosts under its suffixes that publish other people's documents (a comment docket, a paper index), which then count as third-party.
+
+
 `archive.json` `origins` labels a source by host suffix (for example `government` for `.gov`). Everything else is `third-party`; own measurements are `own`. Use `--origin` in searches to limit results to text you are free to quote at length.

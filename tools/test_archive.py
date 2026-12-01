@@ -1597,6 +1597,15 @@ def test_secondary_facts_symlinked_notes_and_docs_skip(e):
     assert e.run("check_docs.py")[0] == 0
 
 
+def test_origin_exception_hosts(e):
+    import importlib, lib
+    cfg = {"origins": [{"name": "government", "host_suffixes": [".gov"], "except_suffixes": ["regulations.gov"]}]}
+    o = lambda u, f=(): lib.origin({"url": u, "flags": list(f)}, cfg)
+    assert o("https://www.nist.gov/x") == "government" and o("https://www.regulations.gov/doc") == "third-party"
+    assert o("https://example.org/") == "third-party" and o("https://www.nist.gov/x", ["own-measurement"]) == "own"
+    assert lib.origin({"url": "https://a.gov/"}, {"origins": [{"name": "government", "host_suffixes": [".gov"]}]}) == "government"
+
+
 def test_check_sh_runs_local_checks_when_present(e):
     sh = open(os.path.join(TOOLS, "check.sh"), encoding="utf-8").read()
     assert "tools/check-local.sh" in sh and "local checks FAIL" in sh and "local checks OK" in sh

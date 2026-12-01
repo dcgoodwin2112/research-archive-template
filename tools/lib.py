@@ -90,12 +90,13 @@ def sha256(path):
 
 
 def origin(rec, cfg):
-    """own (the archive's own measurement), a name from archive.json "origins" matched on host, or third-party."""
+    """own (the archive's own measurement), a name from archive.json "origins" matched on host, or third-party.
+    An origin may list except_suffixes: hosts under its suffixes that publish other people's documents."""
     if "own-measurement" in rec.get("flags", []):
         return "own"
     host = (urlparse(rec["url"]).hostname or "").lower()
     for o in cfg.get("origins", []):
-        if host.endswith(tuple(o["host_suffixes"])):
+        if host.endswith(tuple(o["host_suffixes"])) and not host.endswith(tuple(o.get("except_suffixes", [])) or ("\x00",)):
             return o["name"]
     return "third-party"
 
