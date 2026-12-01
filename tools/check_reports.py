@@ -10,7 +10,8 @@ What is checked, paragraph by paragraph:
   checked; a lone digit such as 4 is not). Commas and a trailing % or ordinal ending are ignored when comparing;
   a date written 2026-11-30 is compared whole; the parts of 111-274 are compared separately.
 - Quotations: text in double quotation marks that is at least four words long. Shorter quoted words are treated
-  as titles or terms.
+  as titles or terms. Marks are paired in order within a paragraph, across line breaks; a paragraph with an odd
+  number of straight marks (an inch sign, say) is misread, so write such a sign another way.
 Where it must be found:
 - If the paragraph cites ids ([f003], [p012], ...), in the text of those items: a fact's statement, caveat and
   date, plus the quotations of the points it was promoted from; a point's statement and quotation; a question's
@@ -32,7 +33,7 @@ import points as PT
 CITE = re.compile(r"\[((?:[fpqc]\d{3,})(?:\s*,\s*[fpqc]\d{3,})*)\](?!\()")
 NUM = re.compile(r"(?<![\w.,/])(\d[\d,]*(?:\.\d+)?)(%|st|nd|rd|th)?(?![\w/]|[.,]\d)")
 ISO = re.compile(r"(?<![\w-])\d{4}-\d\d-\d\d(?![\w-])")     # a date written 2026-11-30 is one figure, not three
-QUOTE = re.compile(r'"([^"\n]{15,600})"|“([^”\n]{15,600})”')
+QUOTE = re.compile(r'"([^"]*)"|“([^”]*)”')      # every pair in the paragraph, short ones too, so the marks stay paired
 DOCNUM = re.compile(r"\b[A-Za-z]+(?:\.[A-Za-z]+)*\.?-\d[\w-]*|\b\d+[A-Za-z]\w*"      # M-11-15, 260a
                     r"|\b[A-Z][A-Za-z]*[A-Z]\w*[ \u00a0]\d+\.\d+\b")                   # a version in a name: OZG 2.0, TLS 1.3
 
@@ -58,7 +59,7 @@ def numbers(text):
 
 
 def quotes(text):
-    return [q for m in QUOTE.finditer(text) for q in [m.group(1) or m.group(2)] if len(q.split()) >= 4]
+    return [q for m in QUOTE.finditer(text) for q in [m.group(1) or m.group(2) or ""] if len(q) >= 15 and len(q.split()) >= 4]
 
 
 def qnorm(s):

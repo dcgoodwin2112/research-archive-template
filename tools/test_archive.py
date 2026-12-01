@@ -899,6 +899,20 @@ def test_quotation_with_a_figure_and_letter_is_compared_as_written(e):
     assert code == 0 and "quotations checked 1" in out, out
 
 
+def test_short_quoted_terms_do_not_shift_the_pairing_of_quotation_marks(e):
+    e.add_verified()
+    e.write("notes/v.md", "| # | Claim |\n|---|---|\n| 1 | x |\n")
+    assert e.run("facts.py", "add", "--section", "S", "--fact", 'The page says "quince keeps well through the winter" and no more.', "--as-of", "2026",
+                 "--source", "one", "--check", "notes/v.md #1")[0] == 0
+    e.write("reports/k.md", '# K\n\nThe label "AI" is used here, and the term "SI" where a reader needs it to find a source. '
+            'The page says "quince keeps well\nthrough the winter" in its second section.\n')
+    code, out = e.run("check_reports.py")                    # the prose between "AI" and "SI" is not a quotation; the real one spans a line break
+    assert code == 0 and "quotations checked 1" in out, out
+    e.write("reports/k.md", '# K\n\nThe label "AI" is used, and the page says "quince never keeps at all" somewhere.\n')
+    code, out = e.run("check_reports.py")
+    assert code == 1 and 'quotation "quince never keeps at all"' in out and "is used" not in out, out
+
+
 def test_cited_paragraph_must_match_the_cited_fact(e):
     lint_setup(e)
     e.write("reports/r.md", "# R\n\nThe threshold is 42 percent [f001].\n\nInspectors sampled 1,250 jars [f001].\n\n"
