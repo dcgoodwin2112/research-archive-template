@@ -12,7 +12,7 @@ Work proceeds in rounds. Each round has one question, one batch name and one or 
 4. **Extract key points.** For each source the round relies on, record what it says with `tools/points.py add`: one statement per point, each with the exact supporting words from the copy.
 5. **Note.** Write `notes/<round>-<subject>.md`: numbered findings, each naming its source or point ids. Record gaps as questions (`tools/questions.py add`) and disagreements between sources as conflicts (`tools/points.py conflict`).
 6. **Verify.** A different reader, human or agent, without the note author's context, rereads each point and claim in the saved copy, marks points `checked` or `rejected`, and writes a verification log.
-7. **Promote.** Checked points that a report will rely on become facts in `data/facts.jsonl`, with caveats and `point_ids`. Claims that fail go to the sheet's "Do not quote" list when they are tempting.
+7. **Promote.** Checked points that a report will rely on become facts, with caveats: `tools/facts.py add --section ... --fact ... --as-of ... --source <id> --point <id> --check "notes/<log>.md #<n>"`. Claims that fail go to the sheet's "Do not quote" list when they are tempting.
 8. **Synthesise.** When a theme has enough checked points and facts, write or revise its topic page in `topics/`: prose in which every paragraph cites the ids it rests on.
 9. **Write.** Reports in `reports/` take numbers, dates and quotations only from the facts sheet; `tools/check_reports.py` enforces it.
 10. **Maintain.** Recapture pages that matter (`tools/recapture.py`) and settle the stale points it reports. Recheck facts listed by `tools/q facts --stale`: those past their date and those promoted from a stale point.
@@ -68,6 +68,7 @@ The layer between a source's full text and the facts sheet. A summary says what 
 | `point` | One statement in your words |
 | `quote` | 12 to 600 characters copied from the saved copy; checked word for word on every `tools/check.sh` (spacing, line breaks and curly quotation marks aside) |
 | `kind` | `finding`, `number`, `date`, `definition`, `quotation`, `recommendation`, `limitation` |
+| `date` | Optional: when the thing described happened (`YYYY`, `YYYY-MM` or `YYYY-MM-DD`), not when the source was published. Feeds `tools/q timeline` and `index/timeline.md` |
 | `status` | `extracted`, `checked` or `rejected` |
 | `extracted_by`, `checked_by` | Who wrote it and who checked it; they must differ |
 | `check`, `path`, `where`, `added` | Verification-log row; the file the quote was found in; its section heading or `Page N`; date |
@@ -97,6 +98,11 @@ The most consolidated layer: what the sources add up to on one subject, in prose
 - **Why this shape:** a synthesis written from other syntheses drifts from its sources. Here each paragraph points at an item that is itself tied to a quotation in a saved copy, so drift shows up as a warning on the page.
 
 The check proves a paragraph names its evidence, not that the paragraph says what the evidence says. `tools/topics.py show <slug>` prints the page with the cited text for a reader to compare.
+
+## Keeping up with an archive
+
+- `tools/q changes --since YYYY-MM-DD` prints what moved since a date: sources added, pages that changed, points added or gone stale, facts added, questions and conflicts opened and closed, and facts due a recheck. It reads the dates the records carry, so it works on any clone.
+- `tools/q timeline` and `index/timeline.md` list dated key points in order; `--sources` adds publication dates.
 
 ## Reports and the report check
 
@@ -148,6 +154,7 @@ While a conflict is open, briefs mark its points `DISPUTED` and no fact may be p
 | `source_ids` | Record ids; at least one must be `verified` and not of a weak type |
 | `caveat` | What the fact does not show |
 | `check` | Verification-log row, as `notes/<file>.md #<n>` |
+| `added` | Date recorded; set by `tools/facts.py add`. Feeds `tools/q changes` |
 | `point_ids` | Optional: the checked points this fact was promoted from; none may be in an open conflict |
 | `fast_changing`, `recheck_by` | `true` and a date for facts that go stale |
 

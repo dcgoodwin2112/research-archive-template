@@ -53,6 +53,7 @@ def build():
            f"**unreviewed:** {sum(r['verification'] == 'unreviewed' for r in recs)}",
            f"- **Open:** {sum(q['status'] == 'open' for q in L.read_jsonl(L.QUESTIONS))} questions, "
            f"{sum(c['status'] == 'open' for c in L.read_jsonl(L.CONFLICTS))} conflicts: [index/open.md](index/open.md)",
+           "- **Timeline:** [index/timeline.md](index/timeline.md); recent changes: `tools/q changes`",
            "- **Search:** `tools/q brief \"question\"`; a number to quote: [reports/facts-sheet.md](reports/facts-sheet.md)\n",
            "## Themes\n", "| Theme | Sources (primary) | Sources (any) |\n|---|---|---|"]
     for t in cfg["themes"]:
@@ -98,6 +99,16 @@ def build():
                  f"{esc(x.get('answer') or x.get('resolution', ''))} | {x.get('closed', '')} |" for x in closed]
     out["index/open.md"] = "\n".join(page) + "\n"
 
+    dated = sorted((x for x in pts.values() if x.get("date") and x["status"] != "rejected"), key=lambda x: (x["date"], x["id"]))
+    tl = [HEAD, "# Timeline\n", "Key points that carry the date of what they describe, in order. Back to [INDEX.md](../INDEX.md). "
+          "Add a date with `tools/points.py set-date`.\n"]
+    if dated:
+        tl.append("| Date | What | Point | Source | Status |\n|---|---|---|---|---|")
+        tl += [f"| {x['date']} | {esc(x['point'])} | `{x['id']}` | `{x['source_id']}` | {x['status']} |" for x in dated]
+    else:
+        tl.append("No dated key points yet.")
+    out["index/timeline.md"] = "\n".join(tl) + "\n"
+
     buf = io.StringIO()
     w = csv.writer(buf, lineterminator="\n")
     w.writerow(CSV_COLS)
@@ -106,7 +117,7 @@ def build():
                    archived=int(archived[r["id"]]))
         w.writerow([row.get(c, "") or "" if c != "archived" else row[c] for c in CSV_COLS])
     out["data/sources.csv"] = buf.getvalue()
-    return out, {t["slug"] + ".md" for t in cfg["themes"]} | {"open.md"}
+    return out, {t["slug"] + ".md" for t in cfg["themes"]} | {"open.md", "timeline.md"}
 
 
 def main():
@@ -127,7 +138,7 @@ def main():
     for p, text in out.items():
         with open(L.P(p), "w", encoding="utf-8") as f:
             f.write(text)
-    print(f"index written: {len(out) - 3} theme pages, index/open.md, INDEX.md, data/sources.csv")
+    print(f"index written: {len(out) - 4} theme pages, index/open.md, index/timeline.md, INDEX.md, data/sources.csv")
 
 
 if __name__ == "__main__":

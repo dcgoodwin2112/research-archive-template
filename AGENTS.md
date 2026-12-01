@@ -20,6 +20,8 @@ tools/q search "words" --verified
 - `tools/q source <id>`: full record, saved files, facts citing it.
 - `tools/q text <id> [--grep "words"]`: the extracted text of a source's saved copies, by section (page headings; `Page N` for PDFs), without menus and footers. Read sources this way, not as raw HTML.
 - `tools/q points [words] [--source ID] [--status checked]`: key points with their quotations.
+- `tools/q changes [--since YYYY-MM-DD]`: what was added, checked, closed or went stale since a date (default: the last 7 days). Read it when you return to the archive, and use it for progress reports.
+- `tools/q timeline [--theme NAME] [--sources]`: dated key points in order.
 - `tools/q questions [words] [--status open]` and `tools/q conflicts [--status open]`: what is not known, and where sources disagree.
 - `tools/q facts [words] [--fast] [--stale]`: facts with their source ids; `--stale` lists facts whose recheck date has passed.
 - `tools/q sql "SELECT ..."`: read-only SQL. `tools/q schema` prints tables, values in use and example queries.
@@ -36,9 +38,9 @@ A clone without `sources/` still works: records, notes and facts are searchable,
 |---|---|---|
 | `data/sources.jsonl` (one source per line) | `INDEX.md`, `index/*`, `data/sources.csv` | `python3 -I tools/build_index.py` |
 | `data/points.jsonl`, `data/conflicts.jsonl` (through `tools/points.py`) | | |
-| `data/questions.jsonl` (through `tools/questions.py`) | `index/open.md` | `python3 -I tools/build_index.py` |
+| `data/questions.jsonl` (through `tools/questions.py`) | `index/open.md`, `index/timeline.md` | `python3 -I tools/build_index.py` |
 | `topics/*.md` (prose; every paragraph cites ids) | | checked by `python3 -I tools/topics.py check` |
-| `data/facts.jsonl`, `templates/facts-sheet.md` | `reports/facts-sheet.md` | `python3 -I tools/facts.py build` |
+| `data/facts.jsonl` (through `tools/facts.py add`, or by hand), `templates/facts-sheet.md` | `reports/facts-sheet.md` | `python3 -I tools/facts.py build` |
 | the files above, `notes/`, `reports/` | `data/archive.db` | automatic, or `python3 -I tools/build_db.py` |
 
 Record and fact fields: `METHOD.md`.
@@ -64,6 +66,8 @@ python3 -I tools/points.py add <id> --point "One statement." --quote "exact word
 ```
 
 5. Run `tools/check.sh`.
+
+When a point describes something that happened on a date (a law approved, a figure measured), add `--date YYYY-MM-DD` (or `YYYY-MM`, `YYYY`): the date of the event, not of the source. Dated points make the timeline.
 
 Key points are how the archive remembers what a source says. Extract them for every source a round relies on: the findings, numbers, dates, definitions and stated limitations a later reader would otherwise have to reread the source to find. The tool refuses a quote that is not in the saved copy. Do not mark your own points checked; a different reader does that with `tools/points.py review <point-id> --status checked --by <name>`.
 

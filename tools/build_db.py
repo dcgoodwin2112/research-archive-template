@@ -33,7 +33,8 @@ CREATE TABLE source_urls (source_id TEXT, url TEXT, label TEXT, is_primary INTEG
 CREATE TABLE captures (            -- one row per saved file
   source_id TEXT, path TEXT, sha256 TEXT, bytes INTEGER,
   fetched TEXT,                    -- from the record when stated, else the date the file entered the manifest
-  text_chars INTEGER);             -- NULL: not a text format or not downloaded; 0: no text extracted
+  text_chars INTEGER,              -- NULL: not a text format or not downloaded; 0: no text extracted
+  later_copy INTEGER);             -- 1: a copy kept by tools/recapture.py because the page changed
 CREATE TABLE docs (                -- one row per searchable chunk; text is in docs_fts (same rowid)
   id INTEGER PRIMARY KEY, kind TEXT,   -- record | source-copy | point | fact | question | topic | note | report | guide
   source_id TEXT, path TEXT, heading TEXT, origin TEXT, seq INTEGER, chars INTEGER);
@@ -43,7 +44,8 @@ CREATE VIRTUAL TABLE docs_fts USING fts5(title, heading, text,
 CREATE TABLE facts (               -- from data/facts.jsonl
   id TEXT PRIMARY KEY, section TEXT, fact TEXT, as_of TEXT, caveat TEXT, check_ref TEXT,
   fast_changing INTEGER,
-  recheck_by TEXT);                -- YYYY-MM-DD, or '' when no recheck is scheduled
+  recheck_by TEXT,                 -- YYYY-MM-DD, or '' when no recheck is scheduled
+  added TEXT);                     -- date the fact was recorded; '' for facts older than this field
 CREATE TABLE fact_sources (fact_id TEXT, source_id TEXT);
 CREATE TABLE fact_points (fact_id TEXT, point_id TEXT);
 CREATE TABLE points (              -- from data/points.jsonl: one statement per row, anchored to a quotation
@@ -54,7 +56,8 @@ CREATE TABLE points (              -- from data/points.jsonl: one statement per 
   extracted_by TEXT, checked_by TEXT, check_ref TEXT, added TEXT,
   gone_from TEXT, gone_on TEXT,    -- newest copy that no longer holds the quote, and when that was noticed; '' otherwise
   historical TEXT,                 -- reason the point is kept although the page no longer says it; '' otherwise
-  stale INTEGER);                  -- 1: quote gone from the newest copy and not yet settled
+  stale INTEGER,                   -- 1: quote gone from the newest copy and not yet settled
+  event_date TEXT);                -- when the thing described happened (YYYY, YYYY-MM or YYYY-MM-DD); '' if undated
 CREATE INDEX i_points_source ON points(source_id);
 CREATE TABLE questions (           -- from data/questions.jsonl: what the archive does not know yet
   id TEXT PRIMARY KEY, question TEXT, status TEXT,   -- open | answered | dropped
@@ -123,6 +126,7 @@ def main():
 
     # ---------------------------------------------------------------- sources
     recs = L.read_jsonl(L.RECORDS)
+    later = set()                             # copies kept after the first, because the page changed
     files, origin_of, title_of, context_of = {}, {}, {}, {}   # files: path -> [(source id, stated capture or None)]
     for r in recs:
         sid = r["id"]
@@ -145,6 +149,7 @@ def main():
         add_doc("record", sid, "data/sources.jsonl", "", org, 0, r["title"],
                 f"{r['summary']}\n\n{r['credibility_note']}\n\n{r['publisher']}. {r['date']}.")
         stated = {c["path"]: c for c in r.get("captures", [])}
+        later |= {c for c in stated if c not in local}
         for p in local + [c for c in stated if c not in local]:
             for rel in saved.files(p):
                 files.setdefault(rel, []).append((sid, stated.get(rel)))
@@ -170,8 +175,9 @@ def main():
         if text is not None and len(text) > X.MAX_CHARS:
             text, cut = text[:X.MAX_CHARS], cut + 1
         for osid, cap in files[rel]:
-            db.execute("INSERT INTO captures VALUES (?,?,?,?,?,?)",
-                       (osid, rel, sha, size, (cap or {}).get("fetched") or seen, None if text is None else len(text)))
+            db.execute("INSERT INTO captures VALUES (?,?,?,?,?,?,?)",
+                       (osid, rel, sha, size, (cap or {}).get("fetched") or seen, None if text is None else len(text),
+                        int(rel in later)))
         if text is None:
             continue
         if not text.strip():
@@ -210,20 +216,21 @@ def main():
     # ---------------------------------------------------------------- facts
     facts = L.read_jsonl(L.FACTS)
     for f in facts:
-        db.execute("INSERT INTO facts VALUES (?,?,?,?,?,?,?,?)",
+        db.execute("INSERT INTO facts VALUES (?,?,?,?,?,?,?,?,?)",
                    (f["id"], f["section"], f["fact"], f["as_of"], f.get("caveat", ""), f["check"],
-                    int(bool(f.get("fast_changing"))), f.get("recheck_by") or ""))
+                    int(bool(f.get("fast_changing"))), f.get("recheck_by") or "", f.get("added", "")))
         db.executemany("INSERT INTO fact_sources VALUES (?,?)", [(f["id"], s) for s in f["source_ids"]])
         db.executemany("INSERT INTO fact_points VALUES (?,?)", [(f["id"], x) for x in f.get("point_ids", [])])
         add_doc("fact", None, "data/facts.jsonl", f["id"], "own", 0, f["section"],
                 f"{f['fact']}\n\n{f.get('caveat', '')}")
     points = L.read_jsonl(L.POINTS)
     for x in points:
-        db.execute("INSERT INTO points VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        db.execute("INSERT INTO points VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                    (x["id"], x["source_id"], x["point"], x["quote"], x.get("kind", "finding"), x["status"],
                     x.get("path"), x.get("where", ""), x.get("extracted_by"), x.get("checked_by"), x.get("check"), x.get("added"),
                     x.get("gone_from", ""), x.get("gone_on", ""), x.get("historical", ""),
-                    int(bool(x.get("gone_from")) and not x.get("historical") and x["status"] != "rejected")))
+                    int(bool(x.get("gone_from")) and not x.get("historical") and x["status"] != "rejected"),
+                    x.get("date", "")))
         if x["status"] != "rejected" and x["source_id"] in title_of:
             add_doc("point", x["source_id"], "data/points.jsonl", x["id"], origin_of[x["source_id"]], 0,
                     title_of[x["source_id"]], f"{x['point']}\n\n{x['quote']}")

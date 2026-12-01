@@ -56,10 +56,12 @@ This removes the example, writes `archive.json`, `GOAL.md` and a new `README.md`
 | `python3 -I tools/questions.py add --question "..." --would-settle "..."` | Records an open question; `answer` needs a fact or checked point |
 | `python3 -I tools/points.py conflict p003 p010 --about "..."` | Links points that disagree; `resolve` closes it |
 | `python3 -I tools/topics.py draft <slug> --title "..."` | Starts a topic page from the available evidence; `check` enforces citations, `show` prints the cited text |
+| `tools/q changes --since 2026-11-01` | Digest of what was added, changed, closed or went stale since a date |
+| `tools/q timeline` | Dated key points in order (also `index/timeline.md`) |
 | `tools/q brief "question" --budget 1500` | Context pack: facts, key points, source summaries, within a token budget |
 | `python3 -I tools/recapture.py <id>` | Fetches again, keeps a new copy if the text changed, and marks key points whose quotation is gone |
 | `tools/q search\|source\|text\|points\|facts\|questions\|conflicts\|sql\|saved\|schema\|stats` | Queries the database (rebuilt automatically) |
-| `python3 -I tools/facts.py build` | Writes the facts sheet from `data/facts.jsonl` |
+| `python3 -I tools/facts.py add --section ... --fact ... --source <id> --check ...` | Appends a fact if it meets the rules and rebuilds the facts sheet (`build` rebuilds only) |
 | `python3 -I tools/link_check.py` | Checks source URLs; on request only |
 | `python3 -I tools/check_reports.py` | Fails when a number or quotation in a report or topic page is not in the facts it cites |
 | `python3 -I tools/eval_search.py` | Scores search against the known-answer questions in `queries/eval.jsonl` |

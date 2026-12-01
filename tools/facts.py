@@ -3,9 +3,14 @@
 
 Usage: python3 -I tools/facts.py build      write the sheet
        python3 -I tools/facts.py check      exit 1 if the sheet is out of step or a fact breaks a rule
+       python3 -I tools/facts.py add --section "..." --fact "..." --as-of "..." --source ID [--source ID ...]
+                                     --check "notes/<file>.md #<n>" [--point p004 ...] [--caveat "..."]
+                                     [--recheck-by YYYY-MM-DD]
+                                            append a fact (refused if it breaks a rule) and rebuild the sheet;
+                                            --recheck-by marks it fast-changing
 
-Fact fields: id, section, fact, as_of, source_ids (record ids), caveat, check, and optional fast_changing (true)
-with recheck_by (YYYY-MM-DD). Rules checked:
+Fact fields: id, section, fact, as_of, source_ids (record ids), caveat, check, added, and optional fast_changing
+(true) with recheck_by (YYYY-MM-DD). Rules checked:
 - ids are unique; every source id is a record; at least one of them has verification "verified" and a type
   that is not in archive.json "weak_types" (for example an encyclopedia: fine for leads, not as sole support);
 - `check` names at least one verification-log row as "notes/<file>.md #<n>", and that file has a table row
@@ -99,8 +104,37 @@ def problems(facts, recs):
     return bad
 
 
+def add(argv):
+    import argparse, json
+    ap = argparse.ArgumentParser(prog="facts.py add")
+    for k in ("section", "fact", "as-of", "check"):
+        ap.add_argument("--" + k, required=True)
+    ap.add_argument("--source", action="append", required=True)
+    ap.add_argument("--point", action="append", default=[])
+    ap.add_argument("--caveat", default="")
+    ap.add_argument("--recheck-by")
+    a = ap.parse_args(argv)
+    facts, recs = L.read_jsonl(L.FACTS), L.read_jsonl(L.RECORDS)
+    n = max([int(f["id"][1:]) for f in facts if re.fullmatch(r"f\d+", f.get("id", ""))] or [0]) + 1
+    f = {"id": f"f{n:03d}", "section": a.section, "fact": a.fact.strip(), "as_of": a.as_of, "source_ids": a.source,
+         "caveat": a.caveat, "check": a.check, "added": L.TODAY}
+    if a.point:
+        f["point_ids"] = a.point
+    if a.recheck_by:
+        f.update(fast_changing=True, recheck_by=a.recheck_by)
+    bad = [b for b in problems(facts + [f], recs) if b.startswith(f["id"] + ":")]
+    if bad:
+        sys.exit("not saved: " + "; ".join(bad))
+    L.write_jsonl(L.FACTS, facts + [f])
+    with open(L.SHEET, "w", encoding="utf-8") as fh:
+        fh.write(render(facts + [f], recs))
+    print(json.dumps(f, ensure_ascii=False, indent=1))
+
+
 def main():
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
+    if cmd == "add":
+        return add(sys.argv[2:])
     if cmd not in ("build", "check"):
         sys.exit(__doc__)
     facts, recs = L.read_jsonl(L.FACTS), L.read_jsonl(L.RECORDS)

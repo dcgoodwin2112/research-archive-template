@@ -11,6 +11,9 @@
                                  then source summaries, cut to about --budget tokens. Start here; drill down with `text` and `source`.
   tools/q points [words] [--source ID] [--status extracted|checked|rejected] [--stale]   key points with their quotations;
                                  --stale: the quote is gone from the newest copy of the page
+  tools/q changes [--since YYYY-MM-DD]   what was added, checked, answered or went stale since a date (default: 7 days ago)
+  tools/q timeline [--theme NAME] [--from YYYY] [--to YYYY] [--sources]
+                                 dated key points in order; --sources adds each source's publication date
   tools/q questions [words] [--status open|answered|dropped] [--theme NAME]   what is not known, and what would settle it
   tools/q conflicts [--status open|resolved|not-a-conflict]   points that disagree, with both quotations
   tools/q facts [words] [--fast] [--stale]   words match fact, caveat, section and source id; --stale: recheck date
@@ -259,6 +262,54 @@ def conflicts(db, a):
     return {"rows": res}
 
 
+def changes(db, a):
+    """Markdown digest of what changed since a date, from the dates the records carry."""
+    since = a.since or (datetime.date.today() - datetime.timedelta(days=7)).isoformat()
+    sec = []
+
+    def add(title, sql, fmt):
+        rows = db.execute(sql, (since,)).fetchall()
+        if rows:
+            sec.append(f"\n## {title} ({len(rows)})\n" + "\n".join("- " + fmt(r) for r in rows))
+
+    add("Sources added", "SELECT id, verification, title, archived FROM sources WHERE added >= ? ORDER BY added, id",
+        lambda r: f"{r['id']} ({r['verification']}{'' if r['archived'] else ', link only'}): {r['title']}")
+    add("Pages that changed", "SELECT source_id, path, fetched FROM captures WHERE later_copy = 1 AND fetched >= ? "
+        "ORDER BY fetched, source_id", lambda r: f"{r['source_id']}: new copy {r['path']} ({r['fetched']})")
+    add("Key points added", "SELECT id, status, source_id, point FROM points WHERE added >= ? AND status <> 'rejected' ORDER BY id",
+        lambda r: f"{r['id']} {r['status']} [{r['source_id']}]: {r['point']}")
+    add("Key points gone stale", "SELECT id, source_id, gone_on, point FROM points WHERE gone_on >= ? AND stale = 1 ORDER BY id",
+        lambda r: f"{r['id']} [{r['source_id']}] since {r['gone_on']}: {r['point']}")
+    add("Facts added", "SELECT id, fact, as_of FROM facts WHERE added >= ? ORDER BY id",
+        lambda r: f"{r['id']}: {r['fact']} (as of {r['as_of']})")
+    add("Questions opened", "SELECT id, question FROM questions WHERE added >= ? AND status = 'open' ORDER BY id",
+        lambda r: f"{r['id']}: {r['question']}")
+    add("Questions closed", "SELECT id, status, question, answer FROM questions WHERE closed >= ? AND status <> 'open' ORDER BY id",
+        lambda r: f"{r['id']} {r['status']}: {r['question']} {r['answer']}")
+    add("Conflicts opened", "SELECT id, about FROM conflicts WHERE added >= ? AND status = 'open' ORDER BY id",
+        lambda r: f"{r['id']}: {r['about']}")
+    add("Conflicts closed", "SELECT id, status, about, resolution FROM conflicts WHERE closed >= ? AND status <> 'open' ORDER BY id",
+        lambda r: f"{r['id']} {r['status']}: {r['about']} {r['resolution']}")
+    due = db.execute("SELECT id, recheck_by, fact FROM facts WHERE recheck_by <> '' AND recheck_by <= ? ORDER BY recheck_by",
+                     (datetime.date.today().isoformat(),)).fetchall()
+    if due:
+        sec.append(f"\n## Facts due a recheck ({len(due)})\n" + "\n".join(f"- {r['id']} (by {r['recheck_by']}): {r['fact']}" for r in due))
+    print(f"# Changes since {since}\n" + ("\n".join(sec) if sec else "\nNothing recorded since then."))
+
+
+def timeline_rows(db, theme=None, start=None, end=None, sources=False):
+    rows = [dict(date=r["event_date"], id=r["id"], kind=r["status"] + " point", source=r["source_id"], text=r["point"])
+            for r in db.execute("SELECT * FROM points WHERE event_date <> '' AND status <> 'rejected'")]
+    if sources:
+        rows += [dict(date=r["sort_date"], id=r["id"], kind="published", source=r["id"], text=r["title"])
+                 for r in db.execute("SELECT id, sort_date, title FROM sources WHERE sort_date <> ''")]
+    if theme:
+        ok = {r[0] for r in db.execute("SELECT source_id FROM source_themes WHERE theme LIKE ?", (f"%{theme}%",))}
+        rows = [r for r in rows if r["source"] in ok]
+    rows = [r for r in rows if (not start or r["date"] >= start) and (not end or r["date"][:len(end)] <= end)]
+    return sorted(rows, key=lambda r: (r["date"], r["id"]))
+
+
 def ranked(db, kind, words, theme, limit=60):
     """Ids of facts or points (docs.heading) or sources (docs.source_id) matching the words, best first."""
     col = "d.source_id" if kind == "record" else "d.heading"
@@ -451,6 +502,9 @@ def main():
     s = sub.add_parser("text"); s.add_argument("id"); s.add_argument("--grep")
     s.add_argument("--max", type=int, default=20000); s.add_argument("--offset", type=int, default=0)
     s = sub.add_parser("facts"); s.add_argument("words", nargs="?"); s.add_argument("--fast", action="store_true"); s.add_argument("--stale", action="store_true")
+    s = sub.add_parser("changes"); s.add_argument("--since", type=since)
+    s = sub.add_parser("timeline"); s.add_argument("--theme"); s.add_argument("--from", dest="start"); s.add_argument("--to", dest="end")
+    s.add_argument("--sources", action="store_true")
     s = sub.add_parser("questions"); s.add_argument("words", nargs="?"); s.add_argument("--theme")
     s.add_argument("--status", choices=("open", "answered", "dropped"))
     s = sub.add_parser("conflicts"); s.add_argument("--status", choices=("open", "resolved", "not-a-conflict"))
@@ -481,6 +535,12 @@ def main():
         out(facts(db, a), a.md)
     elif a.cmd == "points":
         out(points(db, a), a.md)
+    elif a.cmd == "changes":
+        changes(db, a)
+    elif a.cmd == "timeline":
+        rows = timeline_rows(db, a.theme, a.start, a.end, a.sources)
+        print("\n".join(f"{r['date']:<10}  {r['id']} ({r['kind']}" + ("" if r["kind"] == "published" else f", {r['source']}") + f"): {r['text']}"
+                        for r in rows) or "No dated key points. Add a date with: python3 -I tools/points.py set-date <point-id> YYYY-MM-DD")
     elif a.cmd == "questions":
         out(questions(db, a), a.md)
     elif a.cmd == "conflicts":

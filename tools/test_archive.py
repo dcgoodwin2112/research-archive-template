@@ -722,6 +722,63 @@ def test_topic_pages_are_linted_against_what_they_cite(e):
     assert e.run("topics.py", "check")[0] == 0                                     # cited, so the topic check alone passes
 
 
+# ------------------------------------------------------------------ changes digest, timeline, adding facts
+def test_facts_add_validates_and_rebuilds_sheet(e):
+    e.add_verified()
+    point(e)
+    e.write("notes/verification.md", LOG)
+    args = ["facts.py", "add", "--section", "S", "--fact", "The threshold is 42 percent.", "--as-of", "2026",
+            "--source", "one", "--check", "notes/verification.md #1"]
+    code, out = e.run(*args, "--point", "p001")
+    assert code != 0 and "point p001 must be checked" in out and e.read("data/facts.jsonl") == "", out
+    e.run("points.py", "review", "p001", "--status", "checked", "--by", "reader-b")
+    code, out = e.run(*args, "--point", "p001", "--recheck-by", "2027-01-01")
+    f = first_json(out)
+    assert code == 0 and f["id"] == "f001" and f["added"] and f["fast_changing"] is True, out
+    assert e.run("facts.py", "check")[0] == 0 and "The threshold is 42 percent." in e.read("reports/facts-sheet.md")
+    assert first_json(e.run(*args)[1])["id"] == "f002"
+    assert e.run(*args[:-1], "notes/verification.md #9")[0] != 0
+
+
+def test_changes_digest_lists_what_moved_since_a_date(e):
+    stale_setup(e)
+    e.run("questions.py", "add", "--question", "Is it enforced?", "--would-settle", "A record.")
+    e.run("questions.py", "add", "--question", "Is it old?", "--would-settle", "x")
+    e.run("questions.py", "drop", "q002", "--reason", "Not needed.")
+    e.page("page.html", PAGE.replace("42 percent", "45 percent"))
+    e.run("recapture.py", "one")
+    out = e.run("q", "changes", "--since", "2020-01-01")[1]
+    for frag in ("# Changes since 2020-01-01", "## Sources added (1)", "- one (verified): Test page one", "## Pages that changed (1)",
+                 "- one: new copy sources/alpha--one/page.", "## Key points added (2)", "## Key points gone stale (1)",
+                 "- p001 [one] since", "## Questions opened (1)", "- q001: Is it enforced?", "## Questions closed (1)",
+                 "- q002 dropped: Is it old? Not needed."):
+        assert frag in out, (frag, out)
+    assert "\n\n## Key points added" in out and "Facts added" not in out          # the test fact carries no added date
+    future = e.run("q", "changes", "--since", "2099-01-01")[1]
+    assert "Nothing recorded since then." in future and "# Changes since" in e.run("q", "changes")[1]
+
+
+def test_timeline_orders_dated_points(e):
+    e.add_verified()
+    assert first_json(point(e, text="Threshold adopted.")[1]).get("date") is None
+    code, out = e.run("points.py", "add", "one", "--point", "Heading added.", "--quote", "Heading The marmalade threshold",
+                      "--date", "2019-06")
+    assert code == 0 and first_json(out)["date"] == "2019-06", out
+    assert e.run("points.py", "add", "one", "--point", "Bad date.", "--quote", "filler text filler text", "--date", "June 2019")[0] != 0
+    assert first_json(e.run("points.py", "set-date", "p001", "2021-03-04")[1])["date"] == "2021-03-04"
+    assert e.run("points.py", "set-date", "p001", "soon")[0] != 0
+    out = e.run("q", "timeline")[1].strip().split("\n")
+    assert out[0].startswith("2019-06     p002 (extracted point, one): Heading added.") and out[1].startswith("2021-03-04  p001"), out
+    assert e.run("q", "timeline", "--from", "2020")[1].count("\n") == 1 and "p002" in e.run("q", "timeline", "--to", "2019")[1]
+    assert "No dated key points" in e.run("q", "timeline", "--theme", "Beta")[1]
+    e.run("review.py", "one", "--date", "2018-01-02")
+    assert e.run("q", "timeline", "--sources")[1].startswith("2018-01-02  one (published): Test page one")
+    e.run("build_index.py")
+    page = e.read("index/timeline.md")
+    assert page.index("| 2019-06 |") < page.index("| 2021-03-04 |") and "index/timeline.md" in e.read("INDEX.md"), page
+    assert e.run("points.py", "check")[0] == 0 and e.run("build_index.py", "--check")[0] == 0
+
+
 # ------------------------------------------------------------------ open questions and conflicts
 def test_question_lifecycle_and_rules(e):
     e.add_verified()

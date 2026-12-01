@@ -4,7 +4,8 @@ copy. Stored in data/points.jsonl. Facts are points that passed an independent c
 
 Usage: python3 -I tools/points.py add <source-id> --point "One statement." --quote "exact words from the copy"
                                       [--kind finding|number|date|definition|quotation|recommendation|limitation]
-                                      [--by NAME]
+                                      [--by NAME] [--date YYYY[-MM[-DD]]]
+       python3 -I tools/points.py set-date <point-id> YYYY[-MM[-DD]]
        python3 -I tools/points.py review <point-id> --status checked|rejected --by NAME [--check "notes/x.md #3"]
        python3 -I tools/points.py recheck [<source-id> ...]
        python3 -I tools/points.py requote <point-id> --quote "the words in the newest copy"
@@ -19,6 +20,8 @@ Rules (add refuses, check reports):
   line breaks, runs of spaces and the difference between straight and curly quotation marks, nothing else.
   A quote is 12 to 600 characters: long enough to locate, short enough to stay a quotation.
 - A point belongs to one source that has a saved copy. Link-only sources cannot carry points.
+- date is optional: when the thing the point describes happened (a law approved, a figure measured), not when
+  the source was published. Dated points make the timeline (tools/q timeline, index/timeline.md).
 - status is extracted (default), checked or rejected. checked needs checked_by, and it must differ from
   extracted_by: the reader who checks a point is not the one who wrote it.
 - When the copy is not downloaded, or no text could be extracted from it, the quote is reported as not
@@ -47,7 +50,8 @@ import extract_text as X
 
 KINDS = ("finding", "number", "date", "definition", "quotation", "recommendation", "limitation")
 STATUS = ("extracted", "checked", "rejected")
-ORDER = ("id", "source_id", "point", "quote", "kind", "status", "path", "where", "extracted_by", "checked_by",
+EVENT = re.compile(r"^\d{4}(-(0[1-9]|1[0-2])(-(0[1-9]|[12]\d|3[01]))?)?$")
+ORDER = ("id", "source_id", "point", "quote", "kind", "date", "status", "path", "where", "extracted_by", "checked_by",
          "check", "added", "gone_from", "gone_on", "historical")
 _MAP = str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"', "–": "-", "—": "-",
                       "‑": "-", " ": " "})
@@ -186,6 +190,8 @@ def problems(points, recs):
             bad.append(f"{pid}: a checked point needs checked_by, different from extracted_by")
         if not 12 <= len(norm(p["quote"])) <= 600:
             bad.append(f"{pid}: quote must be 12 to 600 characters")
+        if p.get("date") and not EVENT.match(p["date"]):
+            bad.append(f"{pid}: date must be YYYY, YYYY-MM or YYYY-MM-DD")
         r = by.get(p["source_id"])
         if not r:
             bad.append(f"{pid}: unknown source {p['source_id']}")
@@ -278,6 +284,8 @@ def cmd_add(a):
         sys.exit(f"{a.source_id} is link only; a point needs a saved copy (tools/review.py --attach)")
     if not 12 <= len(norm(a.quote)) <= 600:
         sys.exit("quote must be 12 to 600 characters")
+    if a.date and not EVENT.match(a.date):
+        sys.exit("--date must be YYYY, YYYY-MM or YYYY-MM-DD")
     raws = source_texts(r, L.Saved(), raw=True)
     texts = {rel: norm(t) for rel, t in raws.items()}
     if not texts:
@@ -295,6 +303,9 @@ def cmd_add(a):
          "extracted_by": a.by, "added": L.TODAY}
     if not p["where"]:
         del p["where"]
+    if a.date:
+        p["date"] = a.date
+    p = {k: p[k] for k in ORDER if k in p}
     with open(L.POINTS, "a", encoding="utf-8") as f:
         f.write(json.dumps(p, ensure_ascii=False) + "\n")
     print(json.dumps(p, ensure_ascii=False, indent=1))
@@ -320,6 +331,8 @@ def main():
     s = sub.add_parser("add"); s.add_argument("source_id")
     s.add_argument("--point", required=True); s.add_argument("--quote", required=True)
     s.add_argument("--kind", choices=KINDS, default="finding"); s.add_argument("--by", default="unnamed")
+    s.add_argument("--date")
+    s = sub.add_parser("set-date"); s.add_argument("id"); s.add_argument("date")
     s = sub.add_parser("review"); s.add_argument("id")
     s.add_argument("--status", required=True, choices=("checked", "rejected")); s.add_argument("--by", required=True)
     s.add_argument("--check")
@@ -335,6 +348,14 @@ def main():
         cmd_add(a)
     elif a.cmd == "review":
         cmd_review(a)
+    elif a.cmd == "set-date":
+        points = L.read_jsonl(L.POINTS)
+        p = next((x for x in points if x["id"] == a.id), None)
+        if not p or not EVENT.match(a.date):
+            sys.exit(f"no point {a.id!r}" if not p else "date must be YYYY, YYYY-MM or YYYY-MM-DD")
+        p["date"] = a.date
+        save(points)
+        print(json.dumps({k: p[k] for k in ORDER if k in p}, ensure_ascii=False, indent=1))
     elif a.cmd == "recheck":
         res = recheck(a.sources)
         print(json.dumps(res, ensure_ascii=False, indent=1))
