@@ -18,7 +18,7 @@ from html.parser import HTMLParser
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lib as L
 
-VERSION = 10
+VERSION = 11
 CACHE = L.P("data", "cache", "text")
 TEXT_EXT = {".html": "html", ".htm": "html", ".xml": "html", ".pdf": "pdf", ".txt": "text", ".md": "text", ".rst": "text",
             ".json": "text", ".csv": "text", ".patch": "text", ".diff": "text",
@@ -59,6 +59,7 @@ class _Text(HTMLParser):
         self.h, self.hbuf = 0, []
         self.cell = 0           # open table cells: a block inside one must not break the row's line
         self.row = False        # inside a <tr>: line breaks in the markup are not line breaks in the text
+        self.pre = 0            # inside <pre>: a line starting with # is a code comment, not a heading
 
     def put(self, s):
         hard = any(x[2] for x in self.skip)
@@ -90,6 +91,8 @@ class _Text(HTMLParser):
             self.skip.append([tag, 1, False])
         elif tag in _MAIN or role == "main":
             self.mains.append([tag, 1])
+        if tag == "pre":
+            self.pre += 1
         if tag in _CELL:
             self.cell += 1
         elif tag == "tr":
@@ -106,6 +109,8 @@ class _Text(HTMLParser):
     def handle_endtag(self, tag):
         if tag == "title":
             self.in_title = False
+        if tag == "pre":
+            self.pre = max(0, self.pre - 1)
         if tag in _H and self.h:
             text = re.sub(r"\s+", " ", "".join(self.hbuf)).strip()
             if text:
@@ -135,6 +140,8 @@ class _Text(HTMLParser):
                 data = re.sub(r"\s+", " ", data)
                 if not self.cell and not data.strip():
                     return
+            if self.pre:
+                data = re.sub(r"(?m)^(?=#{1,6}\s)", r"\\", data)
             self.put(data)
 
 
@@ -213,9 +220,11 @@ def plain_text(raw, path=""):
 
 def md_sections(text):
     """Yield (heading path, body) for text split at Markdown heading lines."""
-    path, buf = [], []
+    path, buf, fence = [], [], False
     for line in text.split("\n"):
-        m = re.match(r"^(#{1,6})\s+(.*)", line)
+        if line.lstrip().startswith(("```", "~~~")):     # a fenced code block: its # lines are comments
+            fence = not fence
+        m = None if fence else re.match(r"^(#{1,6})\s+(.*)", line)
         if m:
             if "".join(buf).strip():
                 yield " > ".join(p for p in path if p), "\n".join(buf).strip()

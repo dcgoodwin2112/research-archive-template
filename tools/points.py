@@ -10,6 +10,7 @@ Usage: python3 -I tools/points.py add <source-id> --point "One statement." --quo
                                          [--log notes/verification-<round>.md [--result "confirmed"] [--saw "..."]]
                                          [--check "notes/x.md #3"]
        python3 -I tools/points.py reword <point-id> --point "The corrected statement."   (needs a new check)
+       python3 -I tools/points.py withdraw <point-id>      remove a point added by mistake, before anyone has reviewed it
        python3 -I tools/points.py recheck [<source-id> ...]
        python3 -I tools/points.py requote <point-id> --quote "the words in the newest copy"
        python3 -I tools/points.py keep <point-id> --reason "why the point still stands as history"
@@ -78,11 +79,29 @@ def figures(text):
     text = re.sub(r"(§+|\b(Art|Abs|Nr|Sec|Section|Article|Paragraph)\b\.?)\s*\d+\w*", " ", text, flags=re.I)   # references, not figures
     text = re.sub(r"\b[A-Za-z]+(?:-\d+[A-Za-z]*)+\b|\b\d+[A-Za-z]+\b", " ", text)                              # M-26-18, CMS-9873-P, 260a
     text = re.sub(r"\b[pfqc]\d{3,}\b", " ", text)                                                               # the archive's own ids: p491, f013
-    grouped = re.findall(r"\d{1,3}(?:[.,]\d{3})+(?!\d)", text)             # 6.000 and 38,545,326 are single figures
-    out = {re.sub(r"[.,]", "", g) for g in grouped}
+    text = re.sub(r"\b[A-Z]{2,}\s\d+(?:-\d+)+\b", " ", text)                # FCSM 25-03: a document number
+    grouped = re.findall(r"\d{1,3}(?:[.,\u00a0\u202f ]\d{3})+(?!\d)", text)  # 6.000, 38,545,326 and the French 74 000 are single figures
+    out = {re.sub(r"\D", "", g) for g in grouped}
     for g in grouped:
         text = text.replace(g, " ")
     return out | {r for r in re.findall(r"\d+", text) if len(r) >= 2}
+
+
+def cmd_withdraw(a):
+    """Remove a point its author added by mistake. Only an unchecked point that nothing refers to."""
+    points = L.read_jsonl(L.POINTS)
+    p = next((x for x in points if x["id"] == a.id), None)
+    if not p:
+        sys.exit(f"no point {a.id!r}")
+    if p["status"] != "extracted":
+        sys.exit(f"{a.id} is {p['status']}; only a point that has not been reviewed can be withdrawn")
+    used = [f["id"] for f in L.read_jsonl(L.FACTS) if a.id in f.get("point_ids", [])]
+    used += [c["id"] for c in L.read_jsonl(L.CONFLICTS) if a.id in c.get("point_ids", [])]
+    used += [q["id"] for q in L.read_jsonl(L.QUESTIONS) if a.id in q.get("point_ids", [])]
+    if used:
+        sys.exit(f"{a.id} is referred to by {', '.join(used)}")
+    save([x for x in points if x["id"] != a.id])
+    print(f"withdrawn {a.id}; its number will not be reused while later points exist")
 
 
 def where(quote, raw):
@@ -165,8 +184,10 @@ def cmd_requote(a):
     raws = source_texts({"local": [{"path": newest}]}, L.Saved(), raw=True)
     if not 12 <= len(norm(a.quote)) <= 600:
         sys.exit("quote must be 12 to 600 characters")
-    if newest not in raws or norm(a.quote) not in norm(raws[newest]):
+    hit = next((rel for rel, t in sorted(raws.items()) if norm(a.quote) in norm(t)), None)   # the newest copy may be a folder
+    if not hit:
         sys.exit(f"quote not found in the newest copy ({newest}). Find the words with: tools/q text {r['id']} --grep \"...\"")
+    newest = hit
     p.update(quote=a.quote.strip(), path=newest, status="extracted")
     for k in ("gone_from", "gone_on", "historical", "checked_by", "check", "where"):
         p.pop(k, None)
@@ -419,6 +440,7 @@ def main():
     s.add_argument("--saw", help="the row's 'What the saved copy says' text, when the checker read more than the stored quote")
     s.add_argument("--check", help='reference to a log row written by hand, as "notes/x.md #3" (not needed with --log)')
     s = sub.add_parser("reword"); s.add_argument("id"); s.add_argument("--point", required=True)
+    s = sub.add_parser("withdraw"); s.add_argument("id")
     s = sub.add_parser("recheck"); s.add_argument("sources", nargs="*")
     s = sub.add_parser("requote"); s.add_argument("id"); s.add_argument("--quote", required=True)
     s = sub.add_parser("keep"); s.add_argument("id"); s.add_argument("--reason", required=True)
@@ -433,6 +455,8 @@ def main():
         cmd_review(a)
     elif a.cmd == "reword":
         cmd_reword(a)
+    elif a.cmd == "withdraw":
+        cmd_withdraw(a)
     elif a.cmd == "set-date":
         points = L.read_jsonl(L.POINTS)
         p = next((x for x in points if x["id"] == a.id), None)

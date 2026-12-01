@@ -1510,6 +1510,8 @@ def test_german_quotation_marks_invisible_characters_and_number_forms(e):
 
 def test_rejected_point_can_be_replaced_and_a_date_removed(e):
     e.add_verified()
+    point(e, text="A trial point added by mistake.")
+    assert "withdrawn p001" in e.run("points.py", "withdraw", "p001")[1] and e.read("data/points.jsonl") == ""
     point(e)
     e.run("points.py", "set-date", "p001", "2026-03")
     e.run("points.py", "review", "p001", "--status", "rejected", "--by", "reader-b")
@@ -1635,6 +1637,11 @@ def test_synonym_groups_and_coverage_first_ordering(e):
 
 def test_grep_word_matching_section_filter_config_files_and_identifiers(e):
     import points as PT
+    assert PT.figures("390 000 visites et 74\u00a0000 appels (FCSM 25-03)") == {"390000", "74000"}
+    assert [h for h, _ in X.md_sections("# Real\n\nText.\n\n```\n# Start the server first\nrun\n```\n\nMore.")] == ["Real"]
+    t = X.html_text(("<html><body><main><h2>Usage</h2><pre># Save or process the rows here.\nrun()</pre><p>After the code block.</p>"
+                     + "<p>Padding sentence here.</p>" * 30 + "</main></body></html>").encode())
+    assert [h for h, _ in X.md_sections(t)] == ["Usage"] and "Save or process the rows here." in t, t[:200]
     assert PT.figures("Memorandum M-26-18 and rule CMS-9873-P set 31 August 2026") == {"31", "2026"}
     assert PT.figures("As p491 and f013 say, 105 hosts") == {"105"}                 # the archive's own ids are not figures
     e.page("w.html", "<html><body><main><h2>First part</h2><p>Agencies maintain plain pages for agents.</p><h2>Second part</h2>"
@@ -1680,6 +1687,16 @@ def test_grouped_figures_outer_table_bars_file_filter_and_html_in_txt(e):
     assert "Hosts scanned | 105" in out, out
     code, out = e.run("q", "text", "tb", "--file", "README")
     assert code != 0 and "no readable saved file whose path holds 'README'" in out, out
+
+
+def test_requote_works_on_a_source_recorded_as_a_folder(e):
+    e.write("archive.json", json.dumps(dict(CONFIG, flags=["own-measurement", "vendor"])))
+    e.write("sources/own--count/README.md", "# Count\n\nMethod: rows were counted by hand on one date.\n\nResult: 12 hosts answered and 3 hosts refused the request.\n")
+    code, out = e.run("add_source.py", "--own", "sources/own--count/", "--title", "A count", "--theme", "Alpha theme", "--type", "government")
+    assert code == 0, out
+    assert point(e, quote="Result: 12 hosts answered", text="Twelve hosts answered.", sid="own-count")[0] == 0
+    code, out = e.run("points.py", "requote", "p001", "--quote", "12 hosts answered and 3 hosts refused the request.")
+    assert code == 0 and first_json(out)["path"].endswith("README.md"), out
 
 
 def main():
