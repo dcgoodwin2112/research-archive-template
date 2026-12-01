@@ -1425,16 +1425,22 @@ def test_text_file_comment_lines_are_not_headings_and_first_line_is_the_title(e)
 def main():
     only = sys.argv[1] if len(sys.argv) > 1 else ""
     tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_") and only in n]
-    passed = 0
-    for name, fn in tests:
+
+    def one(item):                          # each test has its own tree and server, so they can run side by side
+        name, fn = item
         e = Env()
         try:
             fn(e)
-            passed += 1
         except Exception as x:
-            print(f"FAIL {name}: {type(x).__name__}: {str(x)[:600]}")
+            return f"FAIL {name}: {type(x).__name__}: {str(x)[:600]}"
         finally:
             e.close()
+
+    import concurrent.futures
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 2)) as pool:
+        fails = [r for r in pool.map(one, tests) if r]
+    print("\n".join(fails), end="\n" if fails else "")
+    passed = len(tests) - len(fails)
     print(f"TESTS: {passed}/{len(tests)}")
     sys.exit(0 if passed == len(tests) else 1)
 

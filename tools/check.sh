@@ -23,7 +23,7 @@ topics=$(python3 -I tools/topics.py check 2>&1) || { status=FAIL; printf '%s\n' 
 facts=$(python3 -I tools/facts.py check 2>&1) || { status=FAIL; printf '%s\n' "$facts"; }
 lint=$(python3 -I tools/check_reports.py 2>&1) || { status=FAIL; printf '%s\n' "$lint"; }
 docs=$(python3 -I tools/check_docs.py 2>&1) || { status=FAIL; printf '%s\n' "$docs"; }
-say "regression tests (the slow part)"
+say "regression tests"
 tests=$(tools/test.sh 2>&1) || { status=FAIL; printf '%s\n' "$tests"; }
 priv=$(python3 -I tools/privacy_scan.py 2>&1)
 evalr=$(python3 -I tools/eval_search.py --quiet 2>/dev/null | sed -n 's/^SEARCH EVAL: //p')   # a measurement, never a failure
