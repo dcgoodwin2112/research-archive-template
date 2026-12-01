@@ -66,7 +66,7 @@ The layer between a source's full text and the facts sheet. A summary says what 
 | `id` | `p001`, `p002`, ... assigned by `tools/points.py add` |
 | `source_id` | One record with a saved copy |
 | `point` | One statement in your words |
-| `quote` | 12 to 600 characters copied from the saved copy; checked word for word on every `tools/check.sh` (spacing, line breaks, table-cell bars, hyphens within a word or at a line end, and curly quotation marks aside) |
+| `quote` | 12 to 600 characters copied from the saved copy; checked word for word on every `tools/check.sh` (spacing, line breaks, table-cell bars, hyphens within a word or at a line end, invisible joiners, and the style of quotation mark aside) |
 | `kind` | `finding`, `number`, `date`, `definition`, `quotation`, `recommendation`, `limitation` |
 | `date` | Optional: when the thing described happened (`YYYY`, `YYYY-MM` or `YYYY-MM-DD`), not when the source was published. Feeds `tools/q timeline` and `index/timeline.md` |
 | `status` | `extracted`, `checked` or `rejected` |
@@ -190,7 +190,7 @@ Results: `confirmed`, `corrected` (say how), `not supported`.
 - **Long files:** search and `tools/q text` see the first 1,500,000 characters of a file; quotes are checked against all of it. `tools/add_source.py` warns when a copy is longer.
 - **Other text formats:** `.txt`, `.md`, `.rst`, `.json` and `.csv` are indexed as they are; `.xml` has its tags removed.
 - **Check the result.** `tools/add_source.py` reports `text_chars` and warns when a large page yields almost no text; `tools/q stats` counts such files (`saved_files_little_text`). Pages drawn by scripts need a copy saved from a browser.
-- **PDF:** each page is a section named `Page N`, counting the pages of the file; the number printed on a page is often different. Words hyphenated across a line stay as printed. Form-like pages can lose the pairing of a label with its value.
+- **PDF:** each page is a section named `Page N`, counting the pages of the file; the number printed on a page is often different. Words hyphenated across a line stay as printed, and are also indexed joined. A short line that opens or closes most pages (a running header, a page number) is dropped. Form-like pages can lose the pairing of a label with its value.
 - **Saved files:** each fetched copy is `page.<ext>` plus `page.hdr`, the response headers with cookies removed; both are counted in the capture manifest.
 - **Index:** text is split by section, and every chunk is indexed with its source's title, publisher, date and summary, so a search can match what a passage is from as well as what it says.
 - **Measure before changing.** `queries/eval.jsonl` holds questions with the ids that should come back (`{"q": "...", "expect": ["source-id"], "kind": "source-copy"}`; an empty `expect` means nothing should match). `python3 -I tools/eval_search.py` prints the misses and a score; `tools/check.sh` shows the score. Raise `VERSION` in `tools/extract_text.py` when extraction changes, so cached text is rebuilt.

@@ -18,7 +18,7 @@ tools/q search "words" --verified
 
 - Output is JSON; add `--md` for a table (`brief`, `text` and `changes` are always Markdown). Pipe long output through `head`.
 - `tools/q source <id>`: full record, saved files, facts citing it.
-- `tools/q text <id> [--grep "words"]`: the extracted text of a source's saved copies, by section (page headings; `Page N` for PDFs, counting the file's pages), without menus and footers. Read sources this way, not as raw HTML. `--grep` keeps paragraphs that hold every word in any order; add `--phrase` for the exact phrase and `--context 1` for the paragraphs around each match.
+- `tools/q text <id> [--grep "words"]`: the extracted text of a source's saved copies, by section (page headings; `Page N` for PDFs, counting the file's pages), without menus and footers. Read sources this way, not as raw HTML. `--grep` keeps paragraphs that hold every word in any order; add `--phrase` for the exact phrase and `--context 1` for the paragraphs around each match, as in `tools/q text <id> --grep "exact words" --phrase`. Long text is cut at 20,000 characters and the first line says so; continue with `--offset`, or raise `--max`.
 - `tools/q points [words] [--source ID] [--status checked]`: key points with their quotations.
 - `tools/q changes [--since YYYY-MM-DD]`: what was added, checked, closed or went stale since a date (default: the last 7 days). Read it when you return to the archive, and use it for progress reports.
 - `tools/q timeline [--theme NAME] [--sources]`: dated key points in order.
@@ -27,7 +27,7 @@ tools/q search "words" --verified
 - `tools/q sql "SELECT ..."`: read-only SQL. `tools/q schema` prints tables, values in use and example queries.
 - `tools/q saved [name]`: saved queries in `queries/`.
 - Search filters: `--kind record|source-copy|point|fact|question|topic|note|report|guide`, `--origin`, `--theme`, `--type`, `--flag`, `--since YYYY-MM`, `--limit N`, `--sort date`, `--title`, `--phrase`, `--exclude "words"`.
-- Search matches all words, with stemming; question words such as "what" and "is" are ignored. A source-text hit names its section in `heading`. Read the summary before treating a hit as on topic.
+- Search matches all words, with English stemming; question words such as "what" and "is" are ignored. Other languages match by exact word form, with accents ignored, so search for the form the source uses; a point or fact written in English is found by English words only, so include the original term in the point when it matters. Briefs draw on facts, points and record summaries, not on source text. A source-text hit names its section in `heading`. Read the summary before treating a hit as on topic.
 - When a search you expected to work returns the wrong thing, add the question and the expected id to `queries/eval.jsonl`; `python3 -I tools/eval_search.py` lists the misses.
 
 A clone without `sources/` still works: records, notes and facts are searchable, the text of saved copies is not.
@@ -85,7 +85,7 @@ Add `--saw "..."` when the checker read more than the stored quote, and `--resul
 To promote a checked point to a fact: `python3 -I tools/facts.py add --section "..." --fact "..." --as-of "..." --source <id> --point <point-id>` (the logged check is picked up from the point).
 
 - **Own data:** results the archive produces itself (a scan, a count) go in `sources/own--<name>/` with a `README.md` giving method, date and limits, then `python3 -I tools/add_source.py --own sources/own--<name>/ --title "..." --theme "..." --type <type>`.
-- **Refused pages:** when a site refuses the request, the record is link only. Tell the person; they can save the page from their own browser and hand you the file. Store it with `python3 -I tools/review.py <id> --attach <file>`, or for a new source `add_source.py <url> --from-file <file>`. Never fetch it another way yourself.
+- **Refused pages:** when a site refuses the request (401, 403, a challenge page; some sites answer 400 to every non-browser client), the record is link only. A timeout or failed connection writes no record: if the address is right, record it with `--no-fetch "reason"` instead of asking again. Redirects are followed, up to five. Tell the person; they can save the page from their own browser and hand you the file. Store it with `python3 -I tools/review.py <id> --attach <file>`, or for a new source `add_source.py <url> --from-file <file>`. Never fetch it another way yourself.
 - `python3 -I tools/recapture.py <id>` fetches a page again and reports whether its text changed. If it did, the output lists `points_gone`: key points whose quotation is no longer on the page. Settle each one (`tools/q points --stale` lists them):
   - same claim in new words: `python3 -I tools/points.py requote <point-id> --quote "the new words"` (it then needs a fresh check);
   - the page dropped the claim but the point matters as history: `python3 -I tools/points.py keep <point-id> --reason "..."`;
@@ -104,7 +104,7 @@ python3 -I tools/questions.py add --question "..." --would-settle "the evidence 
 
 - **An answer:** `python3 -I tools/questions.py answer <id> --answer "..." --fact f004` (or `--point`, checked points only). An answer with no fact or checked point behind it is refused.
 - **A disagreement:** when two points cannot both be right, link them: `python3 -I tools/points.py conflict p003 p010 --about "what differs"`. Resolve with `tools/points.py resolve <id> --resolution "..."`; add `--not-a-conflict` when the difference is only dates, scope or wording.
-- **A rule that changed between versions:** date each version's point, link them as a conflict, and resolve it naming the version in force and from when. Both points can then support facts.
+- **A rule that changed between versions:** date each version's point, link them as a conflict, and resolve it naming the version in force and from when. Both points can then support facts. A consolidated text does not date its sentences: leave such a point undated and add a separate dated point quoting the text's "as amended" line.
 - At the start of a round, read `tools/q questions --status open`: these are the round's candidates.
 
 ## Write or revise a topic page

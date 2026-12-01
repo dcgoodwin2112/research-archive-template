@@ -1461,6 +1461,66 @@ def test_update_brings_an_older_archive_up_to_date(e):
     assert bad.returncode != 0 and "not an archive made from this template" in bad.stderr, bad.stderr
 
 
+# ------------------------------------------------------------------ non-English sources (third cold-agent trial)
+GERMAN = ("<html><head><meta charset='utf-8'><title>Gesetz über Maße</title></head><body><main><h1>§ 2 Begriffe</h1>"
+          "<p>Ein „Postfach“ ist eine Einrichtung nach⁠ § 43 Abs. 1; «Nutzer» zahlen 6.000 Euro, also 27,4 Prozent, ab dem 14.8.2017.</p>"
+          "<p>Die Länder sind ein wichtiger An-\ntriebsfaktor der Reform.</p>" + "<p>Fülltext für die Seite.</p>" * 150 + "</main></body></html>")
+
+
+def test_german_quotation_marks_invisible_characters_and_number_forms(e):
+    e.page("de.html", GERMAN)
+    e.add("de.html", "de")
+    code, out = point(e, sid="de", quote='Ein "Postfach" ist eine Einrichtung nach § 43 Abs. 1; "Nutzer" zahlen 6.000 Euro',
+                      text="A mailbox is a facility under § 43(1); users pay 6000 euros, 27.4 percent, from 14 August 2017.")
+    assert code == 0, out                                           # straight marks for „ “ « »; the word joiner is ignored
+    assert "note:" in out and "27" in out.split("note:")[1] and "6000" not in out.split("note:")[1] and "43" not in out.split("note:")[1], out
+    code, out = point(e, sid="de", quote="Nutzer» zahlen 6.000 Euro, also 27,4 Prozent, ab dem 14.8.2017.",
+                      text="Users pay 6000 euros, 27.4 percent, from 14 August 2017 (§ 43).")
+    assert code == 0 and "note:" not in out, out                    # 6.000 = 6000, 27,4 = 27.4, 14.8.2017 holds 14 and 2017; § 43 is a reference
+    assert "⁠" not in e.run("q", "text", "de")[1]
+    assert point(e, sid="de", quote="Ein Postfach ist eine Einrichtung", text="No marks.")[0] != 0     # the marks themselves still count
+    hits = first_json(e.run("q", "search", "Antriebsfaktor", "--kind", "source-copy")[1])["hits"]
+    assert hits and hits[0]["source_id"] == "de", hits              # a word split by a line-end hyphen is still found
+    assert "triebsfaktor" in e.run("q", "text", "de", "--grep", "Antriebsfaktor")[1]
+
+
+def test_rejected_point_can_be_replaced_and_a_date_removed(e):
+    e.add_verified()
+    point(e)
+    e.run("points.py", "set-date", "p001", "2026-03")
+    e.run("points.py", "review", "p001", "--status", "rejected", "--by", "reader-b")
+    code, out = point(e)                                            # the same statement and quote, after the first was rejected
+    assert code == 0 and first_json(out)["id"] == "p002", out
+    e.run("points.py", "set-date", "p002", "2026")
+    code, out = e.run("points.py", "set-date", "p002", "none")
+    assert code == 0 and "date" not in first_json(out), out
+
+
+def test_pdf_running_headers_are_dropped_and_versions_in_names_pass_the_report_check(e):
+    WORDS = ["", "Apple", "Pear", "Quince", "Medlar", "Damson", "Sloe", "Plum", "Cherry"]
+    raw = "\x0c".join(f"{'Drucksache 20/8093' if n % 2 else 'Deutscher Bundestag – 20. Wahlperiode'}\n\n– {n} –\n\n{WORDS[n]} is the subject of page {n}.\n{WORDS[n]} keeps well.\n\nFooter note {n}"
+                      for n in range(1, 9))
+    alike = X.pages_text("\x0c".join(f"Slide {n}\n\nSlide {n}" for n in range(1, 9)))
+    assert "# Page 8\n\nSlide 8" in alike, alike[-60:]                     # a page is never emptied
+    t = X.pages_text(raw)
+    assert "Drucksache" not in t and "Wahlperiode" not in t and "– 3 –" not in t, t[:300]
+    assert "# Page 3\n\nQuince is the subject of page 3.\nQuince keeps well." in t and "Footer note 3" not in t, t[:300]
+    short = X.pages_text("Title\n\nBody one.\x0cTitle\n\nBody two.")       # too few pages to judge: nothing dropped
+    assert short.count("Title") == 2, short
+    e.write("reports/v.md", "# V\n\nThe OZG 2.0 amendment and TLS 1.3 are names. Growth was 2.5 percent.\n")
+    out = e.run("check_reports.py")[1]
+    assert "number 2.5 is not in any fact" in out and "2.0" not in out and "1.3" not in out, out
+
+
+def test_failed_request_message_names_the_no_fetch_route_and_text_says_when_cut(e):
+    code, out = e.run("add_source.py", "http://127.0.0.1:9/x", "--theme", "Alpha theme", "--type", "press")
+    assert code != 0 and "--no-fetch" in out and "no record written" in out, out
+    e.add_verified()
+    first = e.run("q", "text", "one", "--max", "50")[1].split("\n")[0]
+    assert "SHOWING 0 TO 50 ONLY; continue with --offset 50" in first, first
+    assert "tools/q search" in e.run("q", "brief", "zebra crossing")[1]
+
+
 def main():
     only = sys.argv[1] if len(sys.argv) > 1 else ""
     tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_") and only in n]

@@ -5,7 +5,7 @@ copy. Stored in data/points.jsonl. Facts are points that passed an independent c
 Usage: python3 -I tools/points.py add <source-id> --point "One statement." --quote "exact words from the copy"
                                       [--kind finding|number|date|definition|quotation|recommendation|limitation]
                                       [--by NAME] [--date YYYY[-MM[-DD]]]
-       python3 -I tools/points.py set-date <point-id> YYYY[-MM[-DD]]
+       python3 -I tools/points.py set-date <point-id> YYYY[-MM[-DD]] | none
        python3 -I tools/points.py review <point-id> --status checked|rejected --by NAME
                                          [--log notes/verification-<round>.md [--result "confirmed"] [--saw "..."]]
                                          [--check "notes/x.md #3"]
@@ -20,8 +20,8 @@ Usage: python3 -I tools/points.py add <source-id> --point "One statement." --quo
 
 Rules (add refuses, check reports):
 - The quote must appear word for word in the extracted text of one of the source's saved copies. Matching ignores
-  line breaks, runs of spaces, the bar between table cells, hyphens inside a word or at a line break, and the difference between straight
-  and curly quotation marks, nothing else.
+  line breaks, runs of spaces, the bar between table cells, hyphens inside a word or at a line break, invisible joiners and soft hyphens, and the
+  kind of quotation mark (straight, curly, low „ or angled «), nothing else.
   A quote is 12 to 600 characters: long enough to locate, short enough to stay a quotation.
 - A point belongs to one source that has a saved copy. Link-only sources cannot carry points.
 - date is optional: when the thing the point describes happened (a law approved, a figure measured), not when
@@ -59,8 +59,10 @@ STATUS = ("extracted", "checked", "rejected")
 EVENT = re.compile(r"^\d{4}(-(0[1-9]|1[0-2])(-(0[1-9]|[12]\d|3[01]))?)?$")
 ORDER = ("id", "source_id", "point", "quote", "kind", "date", "status", "path", "where", "extracted_by", "checked_by",
          "check", "added", "gone_from", "gone_on", "historical")
-_MAP = str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"', "–": "-", "—": "-",
-                      "‑": "-", " ": " "})
+_MAP = str.maketrans({"\u2018": "'", "\u2019": "'", "\u201a": "'", "\u2039": "'", "\u203a": "'",
+                      "\u201c": '"', "\u201d": '"', "\u201e": '"', "\u00ab": '"', "\u00bb": '"',
+                      "\u2013": "-", "\u2014": "-", "\u2011": "-", "\u00a0": " ",
+                      "\u2060": None, "\u200b": None, "\u200c": None, "\u200d": None, "\u00ad": None, "\ufeff": None})
 
 
 def norm(s):
@@ -73,7 +75,10 @@ def norm(s):
 
 def figures(text):
     """Numbers of two or more digits in a statement, for warning when its evidence does not contain them."""
-    return set(re.findall(r"(?<![\w.])\d[\d,]*\d(?:\.\d+)?(?![\w])", text.replace(",", "")))
+    text = re.sub(r"(§+|\b(Art|Abs|Nr|Sec|Section|Article|Paragraph)\b\.?)\s*\d+\w*", " ", text, flags=re.I)   # references, not figures
+    runs = re.findall(r"\d+", text)
+    joined = [re.sub(r"[.,\s]", "", m) for m in re.findall(r"\d+(?:[.,]\d{3})+", text)]   # 6.000 and 6,000 are 6000
+    return {r for r in runs + joined if len(r) >= 2}
 
 
 def where(quote, raw):
@@ -308,7 +313,7 @@ def cmd_add(a):
         sys.exit("quote not found in the saved copy. Copy the words exactly; find them with: "
                  f"tools/q text {a.source_id} --grep \"a few words\"")
     if any(p["source_id"] == a.source_id and norm(p["quote"]) == norm(a.quote) and norm(p["point"]) == norm(a.point)
-           for p in points):
+           and p.get("status") != "rejected" for p in points):
         sys.exit("this point is already recorded")
     n = max([int(p["id"][1:]) for p in points if re.fullmatch(r"p\d+", p.get("id", ""))] or [0]) + 1
     p = {"id": f"p{n:03d}", "source_id": a.source_id, "point": a.point.strip(), "quote": a.quote.strip(),
@@ -322,7 +327,7 @@ def cmd_add(a):
     with open(L.POINTS, "a", encoding="utf-8") as f:
         f.write(json.dumps(p, ensure_ascii=False) + "\n")
     print(json.dumps(p, ensure_ascii=False, indent=1))
-    extra = sorted(figures(p["point"]) - figures(p["quote"]))
+    extra = sorted(figures(p["point"]) - figures(p["quote"]) - set(re.findall(r"\d+", p.get("date", ""))))
     if extra:
         print(f"note: {', '.join(extra)} in the point is not in its quote. Quote the words that carry it, or record it "
               "as a second point; a checker will look for it.", file=sys.stderr)
@@ -418,9 +423,11 @@ def main():
     elif a.cmd == "set-date":
         points = L.read_jsonl(L.POINTS)
         p = next((x for x in points if x["id"] == a.id), None)
-        if not p or not EVENT.match(a.date):
-            sys.exit(f"no point {a.id!r}" if not p else "date must be YYYY, YYYY-MM or YYYY-MM-DD")
+        if not p or not (EVENT.match(a.date) or a.date == "none"):
+            sys.exit(f"no point {a.id!r}" if not p else "date must be YYYY, YYYY-MM or YYYY-MM-DD, or none to remove it")
         p["date"] = a.date
+        if a.date == "none":
+            del p["date"]
         save(points)
         print(json.dumps({k: p[k] for k in ORDER if k in p}, ensure_ascii=False, indent=1))
     elif a.cmd == "recheck":

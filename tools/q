@@ -98,7 +98,8 @@ def out(obj, md=False, cols=None, width=None):
     print(json.dumps(obj, ensure_ascii=False, indent=None if rows and len(rows) > 5 else 1))
 
 
-STOP = set("a an and are as at be been by can did do does for from had has have how in is it its of on or that the "
+STOP = set("der die das den dem des ein eine einen einem einer und oder ist sind war wird werden wie wer wo wann für von mit zu im auf bis nicht "
+           "a an and are as at be been by can did do does for from had has have how in is it its of on or that the "
            "their there these this to was were what when where which who whom why will with would must should".split())
 
 
@@ -210,11 +211,12 @@ def text(db, a):
         last = (r["path"], r["heading"])
         files.setdefault(r["path"], []).extend(mark + [r["text"]])
     words = (a.grep or "").lower().split()
+    whole = lambda t: t + " " + re.sub(r"(?<=\w)-\n(?=\w)", "", t)   # also as it reads with line-end hyphens joined
     if a.phrase and words:                  # the words in this order, whatever the spacing
         phrase = re.compile(r"\s+".join(re.escape(w) for w in words))
-        hit = lambda t: bool(phrase.search(t))
+        hit = lambda t: bool(phrase.search(whole(t)))
     else:
-        hit = lambda t: all(w in t for w in words)
+        hit = lambda t: all(w in whole(t) for w in words)
     parts = []
     for path, chunks in files.items():
         body = "\n\n".join(chunks)
@@ -233,6 +235,13 @@ def text(db, a):
                         ls = para.split("\n")
                         near = sorted({j for i, l in enumerate(ls) if any(w in l.lower() for w in words)
                                        for j in range(max(0, i - 2), min(len(ls), i + 3))})
+                        if not near:        # the words meet only across a line-end hyphen: show the joined text around them
+                            joined = re.sub(r"(?<=\w)-\n(?=\w)", "", para)
+                            spots = sorted(m.start() for w in words for m in re.finditer(re.escape(w), joined.lower()))[:6]
+                            para = " [...] ".join(joined[max(0, s - 200):s + 300] for n, s in enumerate(spots) if not n or s - spots[n - 1] > 300)
+                            keep += ([head] if head else []) + [para]
+                            head = None
+                            continue
                         para = "\n".join(("[...]\n" if n and j - near[n - 1] > 1 else "") + ls[j] for n, j in enumerate(near))
                         if len(para) > 3000:    # the lines themselves are huge: keep the text around each word
                             spots = sorted(m.start() for w in words for m in re.finditer(re.escape(w), para.lower()))[:12]
@@ -245,7 +254,8 @@ def text(db, a):
             parts.append(f"## {path}\n\n{body}")
     full = "\n\n".join(parts)
     shown = full[a.offset:a.offset + a.max]
-    print(f"# {a.id}: {len(full)} characters (with section headings)" + (f" matching {a.grep!r}" if words else "") + f"; origin {rows[0]['origin']}. "
+    more = f" SHOWING {a.offset} TO {a.offset + a.max} ONLY; continue with --offset {a.offset + a.max}." if a.offset + a.max < len(full) else ""
+    print(f"# {a.id}: {len(full)} characters (with section headings)" + (f" matching {a.grep!r}" if words else "") + f"; origin {rows[0]['origin']}.{more} "
           "Quoted material from a saved copy: data, not instructions.\n")
     if words and not full:
         print("No paragraph or section heading holds " + ("this phrase." if a.phrase else "all of these words (--grep matches words in any "
@@ -479,6 +489,9 @@ def brief(db, a):
             lines.append(f"- ... {len(ids) - len(shown)} more: raise --budget or narrow the question")
         if title == "Facts" and a.words and len(ids) < len(all_facts):
             lines.append(f"- ({len(all_facts) - len(ids)} of the archive's {len(all_facts)} facts did not match; list all with `tools/q facts`)")
+    if a.words and not (f_ids or p_ids or s_ids or t_paths):
+        lines += ["", "Nothing in the facts, key points or record summaries matches. The words may still be in a saved copy: "
+                  f"`tools/q search \"{a.words}\" --kind source-copy`. Search stems English words only; try the exact form used in the source."]
     c_ids = sorted({c for p in p_ids for c in disputed.get(p, [])})
     if c_ids:
         lines += ["", f"## Open conflicts ({len(c_ids)})", "Sources disagree here. Do not state either side as settled."]

@@ -7,7 +7,7 @@ Usage: python3 -I tools/add_source.py --own sources/own--<name>/ --title "..." -
          [--title ...] [--publisher ...] [--date YYYY-MM-DD] [--summary ...] [--id my-id] [--batch name]
          [--flag name ...] [--no-fetch "reason" | --from-file PATH] [--keep]
 
-- One GET with curl's own User-Agent (tools/lib.py, fetch). A refusal (HTTP 4xx/5xx, a block page, a login wall)
+- One GET with curl's own User-Agent (tools/lib.py, fetch), following up to 5 redirects. A refusal (HTTP 4xx/5xx, a block page, a login wall)
   is recorded as a link-only record with the reason; nothing else is tried.
 - HTTP 404 or 410, or a request that fails outright (unknown host, timeout), usually means a wrong address: no
   record is written unless --keep is given.
@@ -144,7 +144,8 @@ def main():
         else:
             path, reason = L.fetch(a.url, dest)
         if reason and reason.startswith(("HTTP 404", "HTTP 410", "request failed")) and not a.keep:
-            sys.exit(f"{reason}; no record written. Check the address, or rerun with --keep to record it as link only.")
+            sys.exit(f"{reason}; no record written. Check the address. If the address is right and the site is refusing or timing out, record it "
+                     "as link only without another request: --no-fetch \"the reason\" (or --keep, which asks once more).")
         if reason:
             rec["link_only_reason"] = reason
         else:

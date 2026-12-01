@@ -188,7 +188,8 @@ def main():
         n = 0
         for heading, body in X.md_sections(text):
             for ch in X.chunks(body):
-                add_doc("source-copy", sid, rel, heading, origin_of[sid], n, title_of[sid], ch, context_of[sid])
+                add_doc("source-copy", sid, rel, heading, origin_of[sid], n, title_of[sid], ch,
+                        (context_of[sid] + " " + X.joined_words(ch)).strip())
                 n += 1
 
     # ---------------------------------------------------------------- notes, reports, guides

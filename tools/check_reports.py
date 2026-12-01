@@ -16,7 +16,8 @@ Where it must be found:
   date, plus the quotations of the points it was promoted from; a point's statement and quotation; a question's
   text; a conflict's text and the points it links.
 - If it cites nothing (reports only; topic pages must cite), in any fact.
-Not checked: headings, code, link addresses, ids, document numbers written with letters (M-11-15), and any
+Not checked: headings, code, link addresses, ids, document numbers written with letters (M-11-15), a version
+number after an acronym (OZG 2.0, TLS 1.3), and any
 paragraph that contains <!-- nolint --> (for example a dated note about the report itself).
 
 The check is mechanical. It catches a figure or quotation that is in no fact, or not in the fact cited for it.
@@ -32,7 +33,8 @@ CITE = re.compile(r"\[((?:[fpqc]\d{3,})(?:\s*,\s*[fpqc]\d{3,})*)\](?!\()")
 NUM = re.compile(r"(?<![\w.,/])(\d[\d,]*(?:\.\d+)?)(%|st|nd|rd|th)?(?![\w/]|[.,]\d)")
 ISO = re.compile(r"(?<![\w-])\d{4}-\d\d-\d\d(?![\w-])")     # a date written 2026-11-30 is one figure, not three
 QUOTE = re.compile(r'"([^"\n]{15,600})"|“([^”\n]{15,600})”')
-DOCNUM = re.compile(r"\b[A-Za-z]+(?:\.[A-Za-z]+)*\.?-\d[\w-]*|\b\d+[A-Za-z]\w*")   # M-11-15, 260a
+DOCNUM = re.compile(r"\b[A-Za-z]+(?:\.[A-Za-z]+)*\.?-\d[\w-]*|\b\d+[A-Za-z]\w*"      # M-11-15, 260a
+                    r"|\b[A-Z][A-Za-z]*[A-Z]\w*[ \u00a0]\d+\.\d+\b")                   # a version in a name: OZG 2.0, TLS 1.3
 
 
 def clean(text):

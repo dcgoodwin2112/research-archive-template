@@ -40,7 +40,7 @@ This removes the example, writes `archive.json`, `GOAL.md` and a new `README.md`
 3. Point git at your own repository: `git remote set-url origin <your repository>`, or `git remote remove origin` to keep it local.
 4. Read [METHOD.md](METHOD.md).
 
-`tools/check.sh` takes about ten seconds; most of that is the regression tests. `.github/workflows/check.yml` runs it on GitHub for every push, on Python 3.9 and the newest release.
+`tools/check.sh` takes 10 to 30 seconds, depending on the machine; most of that is the regression tests. `.github/workflows/check.yml` runs it on GitHub for every push, on Python 3.9 and the newest release.
 
 ## Update an archive to a newer template
 
