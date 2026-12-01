@@ -42,6 +42,16 @@ This removes the example, writes `archive.json`, `GOAL.md` and a new `README.md`
 
 `tools/check.sh` takes about ten seconds; most of that is the regression tests. `.github/workflows/check.yml` runs it on GitHub for every push, on Python 3.9 and the newest release.
 
+## Update an archive to a newer template
+
+From a current checkout of this template, name the archive:
+
+```bash
+python3 -I tools/update.py /path/to/my-archive --dry-run
+```
+
+Without `--dry-run` it replaces the archive's `tools/`, shipped queries, skeletons and method documents, leaves its records, notes, reports, `GOAL.md`, `README.md` and `archive.json` alone, runs the archive's check and commits nothing. Details: `tools/update.py --help`.
+
 ## How it works
 
 | Layer | Files | Rule |

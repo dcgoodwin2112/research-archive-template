@@ -1433,6 +1433,34 @@ def test_text_file_comment_lines_are_not_headings_and_first_line_is_the_title(e)
     assert "Skip to main content" not in t and "Real words here." in t, t[:200]
 
 
+def test_update_brings_an_older_archive_up_to_date(e):
+    for d in ("tools", "queries", "templates"):
+        os.makedirs(e.path(d), exist_ok=True)
+    shutil.copy(os.path.join(TOOLS, "lib.py"), e.path("tools/lib.py"))
+    e.write("tools/q", "old query tool\n")
+    e.write("tools/retired.py", "# a tool the template no longer ships\n")
+    e.write("queries/mine.sql", "-- my own query\nSELECT 1;\n")
+    e.write("templates/facts-sheet.md", "# My sheet\n\n{{facts}}\n")
+    e.write("AGENTS.md", "old guide\n")
+    e.write(".gitignore", "/sources/*\n")
+    os.remove(e.path("data/points.jsonl"))
+    up = lambda *a: subprocess.run([sys.executable, "-I", os.path.join(TOOLS, "update.py"), e.root, *a], capture_output=True, text=True)
+    dry = up("--dry-run").stdout
+    assert "changed: tools/q" in dry and "new: tools/points.py" in dry and "left alone): tools/retired.py" in dry, dry
+    assert e.read("tools/q") == "old query tool\n"                              # a dry run changes nothing
+    out = up("--keep-docs").stdout
+    assert "created empty data/points.jsonl" in out and "check.sh:" in out and "Nothing is committed" in out, out
+    assert e.read("tools/q").startswith("#!/usr/bin/env python3") and os.access(e.path("tools/q"), os.X_OK)
+    assert e.read("AGENTS.md") == "old guide\n" and e.read("templates/facts-sheet.md") == "# My sheet\n\n{{facts}}\n"
+    assert e.read("queries/mine.sql").startswith("-- my own") and os.path.isfile(e.path("queries/stale-points.sql"))
+    assert os.path.isfile(e.path("tools/retired.py")) and "/dist/" in e.read(".gitignore") and "/sources/*" in e.read(".gitignore")
+    assert json.loads(e.read("archive.json"))["name"] == "Trial"
+    assert "Instructions for AI agents" in (up().stdout and e.read("AGENTS.md"))  # without --keep-docs the guides are replaced
+    assert "0 files changed, 0 new" in up().stdout
+    bad = subprocess.run([sys.executable, "-I", os.path.join(TOOLS, "update.py"), e.web], capture_output=True, text=True)
+    assert bad.returncode != 0 and "not an archive made from this template" in bad.stderr, bad.stderr
+
+
 def main():
     only = sys.argv[1] if len(sys.argv) > 1 else ""
     tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_") and only in n]
