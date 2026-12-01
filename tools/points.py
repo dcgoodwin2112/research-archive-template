@@ -68,7 +68,7 @@ _MAP = str.maketrans({"\u2018": "'", "\u2019": "'", "\u201a": "'", "\u2039": "'"
 def norm(s):
     s = X.PAGE.sub("\n", s)                              # "# Page N" lines are added by extraction, not by the source
     s = re.sub(r"(^|\n)\\?#{1,6} ", r"\1", s)             # so are the hashes in front of a heading (escaped in text files)
-    s = re.sub(r"(?<=\s)\|(?=\s)", " ", s)              # so is the bar between the cells of a table row
+    s = re.sub(r"(?<=\s)\|(?=\s)|^\s*\||\|\s*$", " ", s)   # so is the bar between, before or after the cells of a table row
     s = re.sub(r"\s+", " ", unicodedata.normalize("NFKC", s).translate(_MAP)).strip()
     return re.sub(r"(?<=\w)-\s*(?=\w)", "", s)           # a hyphen inside or across a line break: "800-\n63B" = "800-63B"
 
@@ -76,9 +76,11 @@ def norm(s):
 def figures(text):
     """Numbers of two or more digits in a statement, for warning when its evidence does not contain them."""
     text = re.sub(r"(§+|\b(Art|Abs|Nr|Sec|Section|Article|Paragraph)\b\.?)\s*\d+\w*", " ", text, flags=re.I)   # references, not figures
-    runs = re.findall(r"\d+", text)
-    joined = [re.sub(r"[.,\s]", "", m) for m in re.findall(r"\d+(?:[.,]\d{3})+", text)]   # 6.000 and 6,000 are 6000
-    return {r for r in runs + joined if len(r) >= 2}
+    grouped = re.findall(r"\d{1,3}(?:[.,]\d{3})+(?!\d)", text)             # 6.000 and 38,545,326 are single figures
+    out = {re.sub(r"[.,]", "", g) for g in grouped}
+    for g in grouped:
+        text = text.replace(g, " ")
+    return out | {r for r in re.findall(r"\d+", text) if len(r) >= 2}
 
 
 def where(quote, raw):

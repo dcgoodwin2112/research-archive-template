@@ -1630,6 +1630,24 @@ def test_synonym_groups_and_coverage_first_ordering(e):
     assert "- also f" in small and "tools/q facts <id>" in small, small
 
 
+def test_grouped_figures_outer_table_bars_file_filter_and_html_in_txt(e):
+    import points as PT
+    assert PT.figures("38,545,326 of 1,897,603,207 visits") == {"38545326", "1897603207"}
+    assert PT.figures("6.000 Euro and 27,4 Prozent on 14.8.2017") == {"6000", "27", "14", "2017"}
+    assert "38545326" in PT.figures('"visits": 38545326') and PT.norm("| a | b |") == PT.norm("a b")
+    e.page("t.html", "<html><body><main><table><tr><td>Hosts scanned</td><td>105</td></tr></table>" + "<p>Padding sentence.</p>" * 150 + "</main></body></html>")
+    e.add("t.html", "tb")
+    code, out = point(e, quote="| Hosts scanned | 105 |", text="105 hosts were scanned.", sid="tb")
+    assert code == 0 and "note:" not in out, out
+    e.page("n.txt", "<p>Applicants use <a href='https://example.org/'>America.gov</a> to begin.</p>" + "<p>Filler line of text.</p>" * 30)
+    e.add("n.txt", "nt")
+    assert point(e, quote="Applicants use America.gov to begin.", text="Applicants start at America.gov.", sid="nt")[0] == 0
+    out = e.run("q", "text", "tb", "--file", "page.html", "--grep", "Hosts")[1]
+    assert "Hosts scanned | 105" in out, out
+    code, out = e.run("q", "text", "tb", "--file", "README")
+    assert code != 0 and "no saved file whose path holds 'README'" in out, out
+
+
 def main():
     only = sys.argv[1] if len(sys.argv) > 1 else ""
     tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_") and only in n]

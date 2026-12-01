@@ -18,7 +18,7 @@ from html.parser import HTMLParser
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lib as L
 
-VERSION = 9
+VERSION = 10
 CACHE = L.P("data", "cache", "text")
 TEXT_EXT = {".html": "html", ".htm": "html", ".xml": "html", ".pdf": "pdf", ".txt": "text", ".md": "text", ".rst": "text",
             ".json": "text", ".csv": "text"}
@@ -197,6 +197,8 @@ def html_text(raw, path=""):
 def plain_text(raw, path=""):
     """Text formats as they are, except JSON, which is laid out one value per line so it can be searched and quoted."""
     text = decode(raw, path)
+    if path.lower().endswith(".txt") and len(re.findall(r"</?(p|a|div|span|br|li|td|h[1-6])\b", text[:20000], re.I)) > 20:
+        return html_text(raw, path)                          # HTML saved under a .txt name
     if path.lower().endswith(".json"):
         try:
             import json
