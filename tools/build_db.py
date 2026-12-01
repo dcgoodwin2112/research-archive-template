@@ -165,7 +165,7 @@ def main():
     todo = [(full, sha) for rel, full, sha in hashed if full and X.kind(rel)]
     say(f"sources {len(recs)} | saved files {len(files)} | extracting text from {len(todo)} (cached by hash)")
     texts = X.extract_all(todo)
-    no_text, cut = [], 0
+    no_text, little, cut = [], [], 0
     for rel, full, sha in hashed:
         sid = files[rel][0][0]              # text is indexed under the first record that links the file
         man = saved.man.get(rel) or {}
@@ -183,6 +183,8 @@ def main():
         if not text.strip():
             no_text.append(rel)
             continue
+        if X.kind(rel) == "html" and size > 20000 and len(text) < 500:
+            little.append(rel)
         n = 0
         for heading, body in X.md_sections(text):
             for ch in X.chunks(body):
@@ -222,7 +224,8 @@ def main():
         db.executemany("INSERT INTO fact_sources VALUES (?,?)", [(f["id"], s) for s in f["source_ids"]])
         db.executemany("INSERT INTO fact_points VALUES (?,?)", [(f["id"], x) for x in f.get("point_ids", [])])
         add_doc("fact", None, "data/facts.jsonl", f["id"], "own", 0, f["section"],
-                f"{f['fact']}\n\n{f.get('caveat', '')}")
+                f"{f['fact']}\n\n{f.get('caveat', '')}",
+                " ".join(f"{title_of[s]}. {context_of[s]}" for s in f["source_ids"] if s in title_of))
     points = L.read_jsonl(L.POINTS)
     for x in points:
         db.execute("INSERT INTO points VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -233,7 +236,7 @@ def main():
                     x.get("date", "")))
         if x["status"] != "rejected" and x["source_id"] in title_of:
             add_doc("point", x["source_id"], "data/points.jsonl", x["id"], origin_of[x["source_id"]], 0,
-                    title_of[x["source_id"]], f"{x['point']}\n\n{x['quote']}")
+                    title_of[x["source_id"]], f"{x['point']}\n\n{x['quote']}", context_of[x["source_id"]])
     questions, conflicts = L.read_jsonl(L.QUESTIONS), L.read_jsonl(L.CONFLICTS)
     for x in questions:
         db.execute("INSERT INTO questions VALUES (?,?,?,?,?,?,?,?,?)",
@@ -275,14 +278,14 @@ def main():
         "built": datetime.datetime.now().strftime("%Y-%m-%d %H:%M"), "git_commit": commit,
         "sources": len(recs), "sources_archived": one("SELECT coalesce(sum(archived), 0) FROM sources"),
         "saved_files": len(files), "saved_files_not_downloaded": sum(1 for _, full, _ in hashed if not full),
-        "saved_files_no_text": len(no_text), "saved_files_text_cut": cut,
+        "saved_files_no_text": len(no_text), "saved_files_little_text": len(little), "saved_files_text_cut": cut,
         "extract_version": X.VERSION, "pdf_extractor": X.pdf_tool() or ("none: PDF text is not searchable" if pdfs else "none"),
         "docs": one("SELECT count(*) FROM docs"), "facts": len(facts), "points": len(points),
         "points_checked": sum(x["status"] == "checked" for x in points),
         "points_stale": one("SELECT count(*) FROM points WHERE stale = 1"),
         "questions_open": sum(x["status"] == "open" for x in questions),
         "conflicts_open": sum(x["status"] == "open" for x in conflicts), "tables": json.dumps(tables),
-        "no_text_files": json.dumps(no_text),
+        "no_text_files": json.dumps(no_text), "little_text_files": json.dumps(little),
     }
     db.executemany("INSERT INTO meta VALUES (?,?)", [(k, str(v)) for k, v in meta.items()])
     db.commit()
@@ -290,7 +293,7 @@ def main():
     db.commit()
     db.close()
     os.replace(tmp, L.DB)
-    say(" | ".join(f"{k} {v}" for k, v in meta.items() if k != "no_text_files"))
+    say(" | ".join(f"{k} {v}" for k, v in meta.items() if k not in ("no_text_files", "little_text_files")))
     say(f"built data/archive.db in {time.time() - t0:.1f} s")
 
 

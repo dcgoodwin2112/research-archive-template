@@ -203,6 +203,11 @@ def text(db, a):
                 if para.startswith("### "):
                     head = para
                 elif all(w in para.lower() for w in words):
+                    if len(para) > 1200:    # a wall of lines (a text file, a contents list): only the lines near a match
+                        ls = para.split("\n")
+                        near = sorted({j for i, l in enumerate(ls) if any(w in l.lower() for w in words)
+                                       for j in range(max(0, i - 2), min(len(ls), i + 3))})
+                        para = "\n".join(("[...]\n" if n and j - near[n - 1] > 1 else "") + ls[j] for n, j in enumerate(near))
                     keep += ([head] if head else []) + [para]
                     head = None
             body = "\n\n".join(keep)
@@ -397,6 +402,14 @@ def brief(db, a):
         t_paths = list(dict.fromkeys(r[0] for q in (fts_query(a.words), fts_query(a.words, True)) for r in db.execute(t_sql, (q,))))[:3]
     else:
         t_paths = [r[0] for r in db.execute("SELECT path FROM topics ORDER BY path")][:5]
+    if a.words and t_paths:                 # what a matching topic page cites is relevant even when its words differ
+        for r in db.execute("SELECT ref_id FROM topic_cites WHERE path IN (%s)" % ",".join("?" * len(t_paths)), t_paths):
+            i = r[0]
+            if i in all_facts and i not in f_ids and (in_theme is None or set(fact_src.get(i, [])) & in_theme):
+                f_ids.append(i)
+            elif i in all_points and i not in p_ids and (in_theme is None or all_points[i]["source_id"] in in_theme) \
+                    and (not a.checked or all_points[i]["status"] == "checked"):
+                p_ids.append(i)
     if t_paths:
         lines += ["", f"## Topic pages ({len(t_paths)})", "Written syntheses; every paragraph cites facts or key points. Read the page if it covers the question."]
         for t in t_paths:
@@ -418,6 +431,8 @@ def brief(db, a):
         lines += ["", f"## {title} ({len(shown)} of {len(ids)})", note] + (shown or ["- none found"])
         if len(shown) < len(ids):
             lines.append(f"- ... {len(ids) - len(shown)} more: raise --budget or narrow the question")
+        if title == "Facts" and a.words and len(ids) < len(all_facts):
+            lines.append(f"- ({len(all_facts) - len(ids)} other facts did not match these words; list all with `tools/q facts`)")
     c_ids = sorted({c for p in p_ids for c in disputed.get(p, [])})
     if c_ids:
         lines += ["", f"## Open conflicts ({len(c_ids)})", "Sources disagree here. Do not state either side as settled."]

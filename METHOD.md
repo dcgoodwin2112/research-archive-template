@@ -11,8 +11,8 @@ Work proceeds in rounds. Each round has one question, one batch name and one or 
 3. **Read and record.** Read each saved copy (`tools/q text <id>`). Update its record with `tools/review.py`: a summary of what it says, a credibility note (who wrote it, why it can or cannot be trusted, what was not read), dates, and `verification`.
 4. **Extract key points.** For each source the round relies on, record what it says with `tools/points.py add`: one statement per point, each with the exact supporting words from the copy.
 5. **Note.** Write `notes/<round>-<subject>.md`: numbered findings, each naming its source or point ids. Record gaps as questions (`tools/questions.py add`) and disagreements between sources as conflicts (`tools/points.py conflict`).
-6. **Verify.** A different reader, human or agent, without the note author's context, rereads each point and claim in the saved copy, marks points `checked` or `rejected`, and writes a verification log.
-7. **Promote.** Checked points that a report will rely on become facts, with caveats: `tools/facts.py add --section ... --fact ... --as-of ... --source <id> --point <id> --check "notes/<log>.md #<n>"`. Claims that fail go to the sheet's "Do not quote" list when they are tempting.
+6. **Verify.** A different reader, human or agent, without the note author's context, rereads each point and claim in the saved copy and marks points `checked` or `rejected`. `tools/points.py review <id> --status checked --by <name> --log notes/verification-<round>.md` records the verdict and writes the verification-log row.
+7. **Promote.** Checked points that a report will rely on become facts, with caveats: `tools/facts.py add --section ... --fact ... --as-of ... --source <id> --point <id>`. The check reference comes from the point's logged check, or from `--check "notes/<log>.md #<n>"`. Claims that fail go to the sheet's "Do not quote" list when they are tempting.
 8. **Synthesise.** When a theme has enough checked points and facts, write or revise its topic page in `topics/`: prose in which every paragraph cites the ids it rests on.
 9. **Write.** Reports in `reports/` take numbers, dates and quotations only from the facts sheet; `tools/check_reports.py` enforces it.
 10. **Maintain.** Recapture pages that matter (`tools/recapture.py`) and settle the stale points it reports. Recheck facts listed by `tools/q facts --stale`: those past their date and those promoted from a stale point.
@@ -165,7 +165,7 @@ While a conflict is open, briefs mark its points `DISPUTED` and no fact may be p
 
 ## Verification logs (`notes/verification-<date>.md`)
 
-One table; the first column is the row number that `check` cites.
+One table; the first column is the row number that `check` cites. `tools/points.py review --log` appends rows in this format; rows for claims that are not points are written by hand.
 
 ```markdown
 | # | Claim | Source id | What the saved copy says | Result |
@@ -177,7 +177,9 @@ Results: `confirmed`, `corrected` (say how), `not supported`.
 
 ## Text extraction and search
 
-- **HTML:** scripts, navigation, sidebars, buttons, and headers and footers outside the main content are dropped. When a page has a `<main>` or `<article>` with real content, only that is kept. Headings become section headings. A page that comes out nearly empty keeps everything.
+- **HTML:** scripts, navigation, sidebars, buttons, headers and footers outside the main content, and elements with well-known furniture class names (banners, breadcrumbs, skip links, wiki menus) are dropped. When a page has a `<main>` or `<article>` with real content, only that is kept. Headings become section headings; a table row stays on one line with ` | ` between cells. A page that comes out nearly empty keeps everything.
+- **Other text formats:** `.txt`, `.md`, `.rst`, `.json` and `.csv` are indexed as they are; `.xml` has its tags removed.
+- **Check the result.** `tools/add_source.py` reports `text_chars` and warns when a large page yields almost no text; `tools/q stats` counts such files (`saved_files_little_text`). Pages drawn by scripts need a copy saved from a browser.
 - **PDF:** each page is a section named `Page N`.
 - **Index:** text is split by section, and every chunk is indexed with its source's title, publisher, date and summary, so a search can match what a passage is from as well as what it says.
 - **Measure before changing.** `queries/eval.jsonl` holds questions with the ids that should come back (`{"q": "...", "expect": ["source-id"], "kind": "source-copy"}`; an empty `expect` means nothing should match). `python3 -I tools/eval_search.py` prints the misses and a score; `tools/check.sh` shows the score. Raise `VERSION` in `tools/extract_text.py` when extraction changes, so cached text is rebuilt.

@@ -7,7 +7,10 @@ Usage: python3 -I tools/add_source.py <url> --theme "<theme name>" [--theme ...]
 
 - One GET with curl's own User-Agent (tools/lib.py, fetch). A refusal (HTTP 4xx/5xx, a block page, a login wall)
   is recorded as a link-only record with the reason; nothing else is tried.
-- HTTP 404 or 410 usually means a wrong address: no record is written unless --keep is given.
+- HTTP 404 or 410, or a request that fails outright (unknown host, timeout), usually means a wrong address: no
+  record is written unless --keep is given.
+- The output reports text_chars, the amount of text the tools can read from the copy. A low figure for a large
+  page means the page is built by scripts or laid out unusually: read it in a browser and consider --from-file.
 - --from-file PATH: no request; PATH is a copy a person saved by hand (for example from their own browser after
   the site refused this tool). The record says so.
 - The id comes from the URL (tools/lib.py, make_id); pass --id when it reads badly.
@@ -23,6 +26,7 @@ from urllib.parse import urlparse
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lib as L
 import captures
+import extract_text as X
 
 
 class _Title(HTMLParser):
@@ -81,9 +85,9 @@ def main():
             sys.exit(f"id {a.id!r} is taken")
         rid, n = f"{base}-{n}", n + 1
 
-    dated = bool(a.date and L.DATE.match(a.date))
+    dm = re.fullmatch(r"(\d{4})(-\d\d)?(-\d\d)?", a.date or "")
     rec = {"id": rid, "title": a.title or a.url, "url": a.url, "publisher": a.publisher or host,
-           "date": a.date or f"undated; retrieved {L.TODAY}", "sort_date": a.date if dated else "",
+           "date": a.date or f"undated; retrieved {L.TODAY}", "sort_date": dm.group(1) + (dm.group(2) or "-00") + (dm.group(3) or "-00") if dm else "",
            "type": a.type, "verification": "unreviewed", "themes": a.theme, "added": L.TODAY,
            "batch": a.batch or f"manual-{L.TODAY}"}
     if a.flag:
@@ -101,7 +105,7 @@ def main():
             ua, path, reason = None, L.copy_in(a.from_file, dest), None
         else:
             path, reason = L.fetch(a.url, dest)
-        if reason and reason.startswith(("HTTP 404", "HTTP 410")) and not a.keep:
+        if reason and reason.startswith(("HTTP 404", "HTTP 410", "request failed")) and not a.keep:
             sys.exit(f"{reason}; no record written. Check the address, or rerun with --keep to record it as link only.")
         if reason:
             rec["link_only_reason"] = reason
@@ -128,7 +132,17 @@ def main():
     with open(L.RECORDS, "a", encoding="utf-8") as f:
         f.write(json.dumps(rec, ensure_ascii=False) + "\n")
     captures.update()
-    print(json.dumps({"user_agent": ua or "no request made", "record": rec}, ensure_ascii=False, indent=1))
+    out = {"user_agent": ua or "no request made", "record": rec}
+    if rec.get("local"):
+        full = L.P(rec["local"][0]["path"])
+        if X.kind(full):
+            out["text_chars"] = len(X.extract_all([(full, L.sha256(full))]).get(L.sha256(full), ""))
+            if X.kind(full) == "html" and os.path.getsize(full) > 20000 and out["text_chars"] < 500:
+                out["warning"] = "very little text was extracted from this page; check it in a browser"
+        else:
+            out["text_chars"] = None
+            out["warning"] = "this file format is not searchable; record its key points from a reading of the file"
+    print(json.dumps(out, ensure_ascii=False, indent=1))
 
 
 if __name__ == "__main__":

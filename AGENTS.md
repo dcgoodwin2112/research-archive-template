@@ -56,7 +56,7 @@ Record and fact fields: `METHOD.md`.
 python3 -I tools/add_source.py <url> --theme "<theme name>" --type <type> --batch <name>
 ```
 
-1. The tool saves one copy, appends a record marked `unreviewed` and updates the manifest. A 404 or 410 writes no record: check the address (`--keep` records it anyway).
+1. The tool saves one copy, appends a record marked `unreviewed` and updates the manifest. A 404, a 410 or a request that fails outright writes no record: check the address (`--keep` records it anyway). The output gives `text_chars`, the amount of readable text; a warning there means the page is built by scripts or is not a text format, so ask the person for a browser-saved copy or read the file another way.
 2. Read the copy with `tools/q text <id>`.
 3. Record what you read:
 
@@ -74,7 +74,13 @@ python3 -I tools/points.py add <id> --point "One statement." --quote "exact word
 
 When a point describes something that happened on a date (a law approved, a figure measured), add `--date YYYY-MM-DD` (or `YYYY-MM`, `YYYY`): the date of the event, not of the source. Dated points make the timeline.
 
-Key points are how the archive remembers what a source says. Extract them for every source a round relies on: the findings, numbers, dates, definitions and stated limitations a later reader would otherwise have to reread the source to find. The tool refuses a quote that is not in the saved copy. Do not mark your own points checked; a different reader does that with `tools/points.py review <point-id> --status checked --by <name>`.
+Key points are how the archive remembers what a source says. Extract them for every source a round relies on: the findings, numbers, dates, definitions and stated limitations a later reader would otherwise have to reread the source to find. The tool refuses a quote that is not in the saved copy. Do not mark your own points checked; a different reader does that, and logs the check in one step:
+
+```bash
+python3 -I tools/points.py review <point-id> --status checked --by <name> --log notes/verification-<round>.md
+```
+
+To promote a checked point to a fact: `python3 -I tools/facts.py add --section "..." --fact "..." --as-of "..." --source <id> --point <point-id>` (the logged check is picked up from the point).
 
 - **Refused pages:** when a site refuses the request, the record is link only. Tell the person; they can save the page from their own browser and hand you the file. Store it with `python3 -I tools/review.py <id> --attach <file>`, or for a new source `add_source.py <url> --from-file <file>`. Never fetch it another way yourself.
 - `python3 -I tools/recapture.py <id>` fetches a page again and reports whether its text changed. If it did, the output lists `points_gone`: key points whose quotation is no longer on the page. Settle each one (`tools/q points --stale` lists them):

@@ -9,15 +9,17 @@ PDF: `pdftotext` (Poppler) when installed, else tools/pdf_text.swift (macOS PDFK
 Text and Markdown: as is. Files are parsed as data only; nothing in them is run.
 Raise VERSION when extraction changes: cached text from an older version is ignored.
 """
+import html as html_lib
 import os, re, shutil, subprocess, sys, tempfile
 from html.parser import HTMLParser
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lib as L
 
-VERSION = 2
+VERSION = 3
 CACHE = L.P("data", "cache", "text")
-TEXT_EXT = {".html": "html", ".htm": "html", ".pdf": "pdf", ".txt": "text", ".md": "text"}
+TEXT_EXT = {".html": "html", ".htm": "html", ".xml": "html", ".pdf": "pdf", ".txt": "text", ".md": "text", ".rst": "text",
+            ".json": "text", ".csv": "text"}
 MAX_CHARS = 1_500_000   # per file; longer text is cut and counted in meta
 _HARD = {"script", "style", "noscript", "template", "svg", "iframe"}          # never text
 _CHROME = {"nav", "aside", "button", "select"}                               # page furniture anywhere
@@ -25,7 +27,13 @@ _OUTER = {"header", "footer"}                                                # f
 _ROLES = {"navigation", "banner", "contentinfo", "search", "complementary"}
 _MAIN = {"main", "article"}
 _BLOCK = {"p", "div", "br", "li", "tr", "section", "article", "table", "ul", "ol", "blockquote", "pre", "header",
-          "footer", "nav", "main", "aside", "dt", "dd", "td", "th"}
+          "footer", "nav", "main", "aside", "dt", "dd"}
+_CELL = {"td", "th"}                                                         # a table row stays on one line
+# whole class or id names that mark furniture on sites that build it from plain <div>s
+_FURNITURE = re.compile(r"usa-banner|usa-skipnav|skipnav|skip-link|skip-to-content|breadcrumbs?|cookie-(banner|consent|notice)|"
+                        r"site-(header|footer)|sidebar|headerlink|noprint|navbox|mw-(portlet|editsection|jump-link)|"
+                        r"vector-(dropdown|menu|toc|header-container|column-end)", re.I)
+_VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}   # never closed
 _H = {"h1": 1, "h2": 2, "h3": 3, "h4": 4, "h5": 5, "h6": 6}
 PAGE = re.compile(r"(^|\n)# Page \d+(\n|$)")
 
@@ -53,21 +61,32 @@ class _Text(HTMLParser):
                 self.main.append(s)
 
     def handle_starttag(self, tag, attrs):
-        role = (dict(attrs).get("role") or "").lower()
+        a = dict(attrs)
+        role = (a.get("role") or "").lower()
+        marks = (a.get("class") or "") + " " + (a.get("id") or "")
+        nested = False
         for stack in (self.skip, self.mains):
             if stack and stack[-1][0] == tag:
-                stack[-1][1] += 1                       # same tag nested inside an open region
+                stack[-1][1] += 1                       # same tag inside an open region: count it, open nothing new
+                nested = True
         if tag == "title" and not self.title:
             self.in_title = True
-        if tag in _HARD:
+        if nested or tag in _VOID:
+            pass
+        elif tag in _HARD:
             self.skip.append([tag, 1, True])
-        elif tag in _CHROME or role in _ROLES or (tag in _OUTER and not self.mains):
+        elif tag in _CHROME or role in _ROLES or (tag in _OUTER and not self.mains) or (
+                tag not in ("html", "body") and any(_FURNITURE.fullmatch(m) for m in marks.split())):
             self.skip.append([tag, 1, False])
         elif tag in _MAIN or role == "main":
             self.mains.append([tag, 1])
         if tag in _H:
             self.h, self.hbuf = _H[tag], []
         elif tag in _BLOCK:
+            self.put("\n")
+
+    def handle_startendtag(self, tag, attrs):           # <svg ... /> and the like open nothing
+        if tag in _BLOCK:
             self.put("\n")
 
     def handle_endtag(self, tag):
@@ -78,6 +97,8 @@ class _Text(HTMLParser):
             if text:
                 self.put("\n\n" + "#" * self.h + " " + text + "\n\n")
             self.h = 0
+        elif tag in _CELL:
+            self.put(" | ")
         elif tag in _BLOCK:
             self.put("\n")
         for stack in (self.skip, self.mains):
@@ -90,7 +111,7 @@ class _Text(HTMLParser):
         if self.in_title:
             self.title += data
         elif self.h:
-            if not any(x[2] for x in self.skip):
+            if not self.skip:
                 self.hbuf.append(data)
         else:
             self.put(data)
@@ -99,6 +120,7 @@ class _Text(HTMLParser):
 def tidy(s):
     s = s.replace("\x00", "").replace("\r", "\n").replace("\x0c", "\n\n")
     s = re.sub(r"[ \t\xa0]+", " ", s)
+    s = re.sub(r"( \| )+(?=\n|$)", "", s)               # the separator after a row's last cell
     s = re.sub(r" ?\n ?", "\n", s)
     return re.sub(r"\n{3,}", "\n\n", s).strip()
 
@@ -114,6 +136,11 @@ def html_text(raw):
     pick = main if len(main) >= 200 else body
     if len(pick) < 200 and len(legacy) > len(pick):     # furniture-only or oddly marked-up page: keep everything
         pick = legacy
+    if len(pick) < 200:                                 # broken markup (an element never closed): strip tags crudely
+        crude = re.sub(r"(?is)<(script|style)\b.*?</\1\s*>", " ", raw.decode("utf-8", "replace"))
+        crude = tidy(html_lib.unescape(re.sub(r"(?s)<[^>]*>", "\n", crude)))
+        if len(crude) > len(pick) * 2:
+            pick = crude
     title = re.sub(r"\s+", " ", p.title).strip()
     return tidy(title + "\n\n" + pick) if title else pick
 

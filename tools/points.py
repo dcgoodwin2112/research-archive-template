@@ -6,7 +6,9 @@ Usage: python3 -I tools/points.py add <source-id> --point "One statement." --quo
                                       [--kind finding|number|date|definition|quotation|recommendation|limitation]
                                       [--by NAME] [--date YYYY[-MM[-DD]]]
        python3 -I tools/points.py set-date <point-id> YYYY[-MM[-DD]]
-       python3 -I tools/points.py review <point-id> --status checked|rejected --by NAME [--check "notes/x.md #3"]
+       python3 -I tools/points.py review <point-id> --status checked|rejected --by NAME
+                                         [--log notes/verification-<round>.md [--result "confirmed"]]
+                                         [--check "notes/x.md #3"]
        python3 -I tools/points.py recheck [<source-id> ...]
        python3 -I tools/points.py requote <point-id> --quote "the words in the newest copy"
        python3 -I tools/points.py keep <point-id> --reason "why the point still stands as history"
@@ -22,6 +24,8 @@ Rules (add refuses, check reports):
 - A point belongs to one source that has a saved copy. Link-only sources cannot carry points.
 - date is optional: when the thing the point describes happened (a law approved, a figure measured), not when
   the source was published. Dated points make the timeline (tools/q timeline, index/timeline.md).
+- review --log FILE writes the check down for you: it appends a row to that verification log (creating the file
+  with its table if needed) and stores the row reference in the point's check field, ready for a fact to cite.
 - status is extracted (default), checked or rejected. checked needs checked_by, and it must differ from
   extracted_by: the reader who checks a point is not the one who wrote it.
 - When the copy is not downloaded, or no text could be extracted from it, the quote is reported as not
@@ -311,6 +315,31 @@ def cmd_add(a):
     print(json.dumps(p, ensure_ascii=False, indent=1))
 
 
+LOG_HEAD = ("# Verification log\n\nIndependent checks: each claim was reread in the saved copy by a reader who did not write it. "
+            "Format: `METHOD.md`.\n\n| # | Claim | Source id | What the saved copy says | Result |\n|---|---|---|---|---|\n")
+
+
+def log_row(path, p, result):
+    """Append one row for a checked point to a verification log under notes/; return its reference."""
+    rel = os.path.normpath(path).replace(os.sep, "/")
+    if not rel.startswith("notes/") or not rel.endswith(".md") or ".." in rel.split("/"):
+        sys.exit("--log must name a .md file under notes/")
+    full = L.P(rel)
+    if not os.path.isfile(full):
+        os.makedirs(os.path.dirname(full), exist_ok=True)
+        with open(full, "w", encoding="utf-8") as f:
+            f.write(LOG_HEAD)
+    with open(full, encoding="utf-8") as f:
+        text = f.read()
+    nums = [int(m.group(1)) for m in re.finditer(r"^\|\s*(\d+)\s*\|", text, re.M)]
+    n = max(nums or [0]) + 1
+    esc = lambda s: str(s).replace("|", "\\|").replace("\n", " ")
+    with open(full, "a", encoding="utf-8") as f:
+        f.write(("" if text.endswith("\n") else "\n") + f"| {n} | {esc(p['point'])} | {p['source_id']} | \"{esc(p['quote'])}\" | "
+                f"{esc(result)} (point {p['id']}, checked by {esc(p.get('checked_by', ''))}) |\n")
+    return f"{rel} #{n}"
+
+
 def cmd_review(a):
     points = L.read_jsonl(L.POINTS)
     p = next((x for x in points if x["id"] == a.id), None)
@@ -321,6 +350,8 @@ def cmd_review(a):
     p.update(status=a.status, checked_by=a.by)
     if a.check:
         p["check"] = a.check
+    if a.log:
+        p["check"] = log_row(a.log, p, a.result or ("confirmed" if a.status == "checked" else "not supported"))
     save(points)
     print(json.dumps(p, ensure_ascii=False, indent=1))
 
@@ -335,7 +366,7 @@ def main():
     s = sub.add_parser("set-date"); s.add_argument("id"); s.add_argument("date")
     s = sub.add_parser("review"); s.add_argument("id")
     s.add_argument("--status", required=True, choices=("checked", "rejected")); s.add_argument("--by", required=True)
-    s.add_argument("--check")
+    s.add_argument("--check"); s.add_argument("--log"); s.add_argument("--result")
     s = sub.add_parser("recheck"); s.add_argument("sources", nargs="*")
     s = sub.add_parser("requote"); s.add_argument("id"); s.add_argument("--quote", required=True)
     s = sub.add_parser("keep"); s.add_argument("id"); s.add_argument("--reason", required=True)

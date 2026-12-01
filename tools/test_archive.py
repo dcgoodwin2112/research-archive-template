@@ -386,6 +386,73 @@ def test_html_text_falls_back_when_page_is_all_furniture(e):
     assert "Body text here." in t and "Site name" not in t and "Legal" not in t
 
 
+def test_html_text_survives_nested_and_broken_markup(e):
+    body = "<p>" + "Real article text. " * 40 + "</p>"
+    nested = "<html><body><svg><svg><path/></svg></svg><div class='x'><template><template></template></template></div>" + body + "</body></html>"
+    assert "Real article text." in X.html_text(nested.encode())                 # a nested <svg> once hid the rest of the page
+    selfclosed = "<html><body><svg/><iframe/><nav/>" + body + "</body></html>"
+    assert "Real article text." in X.html_text(selfclosed.encode())
+    unclosed = "<html><body><svg><title>Icon</title>" + body + "</body></html>"   # never closed: tags are stripped crudely
+    assert "Real article text." in X.html_text(unclosed.encode())
+
+
+def test_html_text_furniture_classes_tables_and_heading_links(e):
+    page = ("<html class='vector-toc-available'><body class='sidebar-open'><div class='usa-banner'>Official site banner</div>"
+            "<div id='breadcrumb'>Home &gt; Rules</div><div class='vector-toc mw-portlet'>Contents list</div>"
+            "<h2>Limits<a class='headerlink' href='#l'>\u00b6</a></h2><p>" + "Body text here. " * 30 + "</p>"
+            "<table><tr><th>Date</th><th>Value</th></tr><tr><td>2016-12-31</td><td>37</td></tr></table>"
+            "<div class='notasidebar'>Kept: the class only resembles a furniture name.</div></body></html>")
+    t = X.html_text(page.encode())
+    for gone in ("Official site banner", "Home > Rules", "Contents list", "\u00b6"):
+        assert gone not in t, (gone, t[:300])
+    assert "## Limits\n" in t and "Date | Value\n" in t and "2016-12-31 | 37" in t and "Kept: the class only resembles" in t, t
+
+
+def test_more_text_formats_are_searchable(e):
+    e.page("data.json", json.dumps({"note": "the kumquat allowance is listed here", "pad": "x" * 3000}))
+    e.page("spec.rst", "Quince specification\n====================\n\nThe quince limit applies.\n" + "pad " * 800)
+    for name, rid in (("data.json", "d"), ("spec.rst", "s")):
+        out = first_json(e.run("add_source.py", e.base + name, "--theme", "Alpha theme", "--type", "press", "--id", rid)[1])
+        assert out["text_chars"] > 100, out
+    assert first_json(e.run("q", "search", "kumquat allowance", "--kind", "source-copy")[1])["hits"][0]["source_id"] == "d"
+    assert first_json(e.run("q", "search", "quince limit", "--kind", "source-copy")[1])["hits"][0]["source_id"] == "s"
+
+
+def test_add_reports_text_and_stops_on_failed_request(e):
+    out = first_json(e.add()[1])
+    assert out["text_chars"] > 1000 and "warning" not in out, out
+    e.page("app.html", "<html><head><title>App</title></head><body><div id='root'></div><script>" + "var x = 1;" * 3000 + "</script></body></html>")
+    out = first_json(e.add("app.html", "app")[1])
+    assert out["text_chars"] < 500 and "very little text" in out["warning"], out
+    assert first_json(e.run("q", "stats")[1])["saved_files_little_text"] == "1"
+    e.page("blob.bin", "\x00\x01" * 2000)
+    out = first_json(e.add("blob.bin", "blob")[1])
+    assert out["text_chars"] is None and "not searchable" in out["warning"], out
+    code, out = e.run("add_source.py", "http://127.0.0.1:9/x-page", "--theme", "Alpha theme", "--type", "press")
+    assert code != 0 and "request failed" in out and "no record written" in out and len(e.records()) == 3, out
+    code, _ = e.run("add_source.py", "http://127.0.0.1:9/x-page", "--theme", "Alpha theme", "--type", "press", "--keep")
+    assert code == 0 and "request failed" in e.records()[-1]["link_only_reason"]
+
+
+def test_month_and_year_dates_sort(e):
+    e.add()
+    assert first_json(e.run("review.py", "one", "--date", "2019-07")[1])["sort_date"] == "2019-07-00"
+    assert first_json(e.run("review.py", "one", "--date", "2019")[1])["sort_date"] == "2019-00-00"
+    assert first_json(e.run("review.py", "one", "--date", "July 2019")[1])["sort_date"] == "2019-00-00"   # free text: unchanged
+    e.run("add_source.py", "https://example.org/dated-page", "--theme", "Alpha theme", "--type", "press", "--no-fetch", "t", "--date", "2020-03")
+    assert e.records()[-1]["sort_date"] == "2020-03-00" and e.run("check_records.py")[0] == 0
+
+
+def test_text_grep_cuts_long_paragraphs_to_matching_lines(e):
+    lines = [f"{n}. Section number {n} " + ". " * 30 + str(n) for n in range(1, 80)]
+    lines[40] = "41. The persimmon clause . . . 41"
+    e.page("toc.txt", "Contents\n\n" + "\n".join(lines) + "\n")
+    e.add("toc.txt", "toc")
+    out = e.run("q", "text", "toc", "--grep", "persimmon")[1]
+    assert "persimmon clause" in out and "Section number 39" in out and "Section number 43" in out, out
+    assert "Section number 10 " not in out and "Section number 70 " not in out and len(out) < 900, len(out)
+
+
 def test_pdf_pages_become_sections(e):
     t = X.pages_text("First page text.\x0cSecond page\ntext.\x0c")
     assert t == "# Page 1\n\nFirst page text.\n\n# Page 2\n\nSecond page\ntext.", repr(t)
@@ -674,6 +741,44 @@ def test_topic_draft_show_and_brief(e):
     assert first_json(e.run("q", "source", "one")[1])["topics"] == ["topics/threshold.md"]
     e.run("facts.py", "build"); e.run("build_index.py")
     assert "- [The marmalade threshold](topics/threshold.md)" in e.read("INDEX.md") and e.run("check_docs.py")[0] == 0
+
+
+def test_review_log_writes_the_verification_row_and_facts_use_it(e):
+    e.add_verified()
+    point(e)
+    point(e, quote="Heading The marmalade threshold", text="A heading | with a pipe.")
+    code, out = e.run("points.py", "review", "p001", "--status", "checked", "--by", "reader-b", "--log", "notes/verification-r1.md")
+    assert code == 0 and first_json(out)["check"] == "notes/verification-r1.md #1", out
+    assert first_json(e.run("points.py", "review", "p002", "--status", "rejected", "--by", "reader-b", "--log", "notes/verification-r1.md")[1])["check"].endswith("#2")
+    log = e.read("notes/verification-r1.md")
+    assert '| 1 | The threshold is 42 percent. | one | "The marmalade threshold is 42 percent." | confirmed (point p001, checked by reader-b) |' in log, log
+    assert "| 2 | A heading \\| with a pipe." in log and "not supported (point p002" in log and e.run("check_docs.py", e.path("notes/verification-r1.md"))[0] == 0
+    assert e.run("points.py", "review", "p001", "--status", "checked", "--by", "reader-b", "--log", "../outside.md")[0] != 0
+    code, out = e.run("facts.py", "add", "--section", "S", "--fact", "The threshold is 42 percent.", "--as-of", "2026", "--source", "one", "--point", "p001")
+    assert code == 0 and first_json(out)["check"] == "notes/verification-r1.md #1" and e.run("facts.py", "check")[0] == 0, out
+    code, out = e.run("facts.py", "add", "--section", "S", "--fact", "No check given.", "--as-of", "2026", "--source", "one")
+    assert code != 0 and "give --check" in out, out
+
+
+def test_brief_finds_facts_through_source_context_and_topic_pages(e):
+    e.add_verified()
+    e.run("review.py", "one", "--summary", "A preserves regulation.", "--publisher", "Jam Board")
+    e.page("second.html", PAGE.replace("Test page", "Second page").replace("marmalade threshold is 42 percent", "ceiling was lifted in Zurich"))
+    e.add("second.html", "two")
+    e.run("review.py", "two", "--verification", "verified", "--summary", "Minutes of a meeting.")
+    point(e)
+    point(e, quote="The ceiling was lifted in Zurich.", text="The ceiling was lifted.", sid="two")
+    for i in ("p001", "p002"):
+        e.run("points.py", "review", i, "--status", "checked", "--by", "reader-b", "--log", "notes/v.md")
+    e.run("facts.py", "add", "--section", "S", "--fact", "The threshold is 42 percent.", "--as-of", "2026", "--source", "one", "--point", "p001")
+    e.run("facts.py", "add", "--section", "S", "--fact", "The ceiling was lifted.", "--as-of", "2026", "--source", "two", "--point", "p002")
+    out = e.run("q", "brief", "preserves regulation Jam Board")[1]           # words from the source record, not the fact
+    assert "- f001: The threshold is 42 percent." in out and "(1 other facts did not match these words" in out, out
+    out = e.run("q", "brief", "orchard policy")[1]
+    assert "- f002" not in out and "- none found" in out, out
+    e.write("topics/orchard.md", "# Orchard policy\n\nThe ceiling was lifted [f002].\n")
+    out = e.run("q", "brief", "orchard policy")[1]                           # the topic page matches; what it cites comes with it
+    assert "- topics/orchard.md: Orchard policy" in out and "- f002: The ceiling was lifted." in out, out
 
 
 # ------------------------------------------------------------------ report linter

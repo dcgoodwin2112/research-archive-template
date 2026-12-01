@@ -4,9 +4,10 @@
 Usage: python3 -I tools/facts.py build      write the sheet
        python3 -I tools/facts.py check      exit 1 if the sheet is out of step or a fact breaks a rule
        python3 -I tools/facts.py add --section "..." --fact "..." --as-of "..." --source ID [--source ID ...]
-                                     --check "notes/<file>.md #<n>" [--point p004 ...] [--caveat "..."]
+                                     [--check "notes/<file>.md #<n>"] [--point p004 ...] [--caveat "..."]
                                      [--recheck-by YYYY-MM-DD]
                                             append a fact (refused if it breaks a rule) and rebuild the sheet;
+                                            --check defaults to the checks logged for the --point items;
                                             --recheck-by marks it fast-changing
 
 Fact fields: id, section, fact, as_of, source_ids (record ids), caveat, check, added, and optional fast_changing
@@ -107,14 +108,21 @@ def problems(facts, recs):
 def add(argv):
     import argparse, json
     ap = argparse.ArgumentParser(prog="facts.py add")
-    for k in ("section", "fact", "as-of", "check"):
+    for k in ("section", "fact", "as-of"):
         ap.add_argument("--" + k, required=True)
+    ap.add_argument("--check")
     ap.add_argument("--source", action="append", required=True)
     ap.add_argument("--point", action="append", default=[])
     ap.add_argument("--caveat", default="")
     ap.add_argument("--recheck-by")
     a = ap.parse_args(argv)
     facts, recs = L.read_jsonl(L.FACTS), L.read_jsonl(L.RECORDS)
+    if not a.check:                                     # the checks already logged for the points it is promoted from
+        pts = {p["id"]: p for p in L.read_jsonl(L.POINTS)}
+        a.check = "; ".join(dict.fromkeys(pts[i]["check"] for i in a.point if pts.get(i, {}).get("check")))
+        if not a.check:
+            sys.exit("give --check \"notes/<file>.md #<n>\", or promote from points whose check was logged "
+                     "(tools/points.py review --log)")
     n = max([int(f["id"][1:]) for f in facts if re.fullmatch(r"f\d+", f.get("id", ""))] or [0]) + 1
     f = {"id": f"f{n:03d}", "section": a.section, "fact": a.fact.strip(), "as_of": a.as_of, "source_ids": a.source,
          "caveat": a.caveat, "check": a.check, "added": L.TODAY}

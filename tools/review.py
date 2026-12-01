@@ -7,14 +7,14 @@ Usage: python3 -I tools/review.py <id> [--verification verified|secondary|snippe
          [--attach PATH]
 
 - Only the fields given change. --theme and --flag replace the whole list (first theme is primary).
-- --date in YYYY-MM-DD form also sets sort_date unless --sort-date is given.
+- --date written YYYY, YYYY-MM or YYYY-MM-DD also sets sort_date (unknown parts as 00) unless --sort-date is given.
 - --verification verified sets `checked` to today.
 - --attach PATH: for a link-only record, store a copy a person saved by hand (for example from their own browser
   after the site refused the tools). The file is copied as bytes into sources/, the record gains `local` and a
   capture marked as saved by hand, and its link-only reason is removed.
 Values are checked against archive.json. Prints the updated record as JSON.
 """
-import argparse, json, os, sys
+import argparse, json, os, re, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lib as L
@@ -49,8 +49,9 @@ def main():
         v = getattr(a, k)
         if v is not None:
             r[k] = v
-    if a.date and L.DATE.match(a.date) and not a.sort_date:
-        r["sort_date"] = a.date
+    m = re.fullmatch(r"(\d{4})(-\d\d)?(-\d\d)?", a.date or "")
+    if m and not a.sort_date:                           # 2019 and 2019-07 sort as 2019-00-00 and 2019-07-00
+        r["sort_date"] = m.group(1) + (m.group(2) or "-00") + (m.group(3) or "-00")
     if a.theme:
         r["themes"] = list(dict.fromkeys(a.theme))
     if a.flag:
