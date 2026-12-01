@@ -45,7 +45,8 @@ CREATE TABLE facts (               -- from data/facts.jsonl
   id TEXT PRIMARY KEY, section TEXT, fact TEXT, as_of TEXT, caveat TEXT, check_ref TEXT,
   fast_changing INTEGER,
   recheck_by TEXT,                 -- YYYY-MM-DD, or '' when no recheck is scheduled
-  added TEXT);                     -- date the fact was recorded; '' for facts older than this field
+  added TEXT,                      -- date the fact was recorded; '' for facts older than this field
+  secondary TEXT);                 -- why the fact rests on sources that are not verified; '' for ordinary facts
 CREATE TABLE fact_sources (fact_id TEXT, source_id TEXT);
 CREATE TABLE fact_points (fact_id TEXT, point_id TEXT);
 CREATE TABLE points (              -- from data/points.jsonl: one statement per row, anchored to a quotation
@@ -220,9 +221,9 @@ def main():
     # ---------------------------------------------------------------- facts
     facts = L.read_jsonl(L.FACTS)
     for f in facts:
-        db.execute("INSERT INTO facts VALUES (?,?,?,?,?,?,?,?,?)",
+        db.execute("INSERT INTO facts VALUES (?,?,?,?,?,?,?,?,?,?)",
                    (f["id"], f["section"], f["fact"], f["as_of"], f.get("caveat", ""), f["check"],
-                    int(bool(f.get("fast_changing"))), f.get("recheck_by") or "", f.get("added", "")))
+                    int(bool(f.get("fast_changing"))), f.get("recheck_by") or "", f.get("added", ""), f.get("secondary", "")))
         db.executemany("INSERT INTO fact_sources VALUES (?,?)", [(f["id"], s) for s in f["source_ids"]])
         db.executemany("INSERT INTO fact_points VALUES (?,?)", [(f["id"], x) for x in f.get("point_ids", [])])
         add_doc("fact", None, "data/facts.jsonl", f["id"], "own", 0, f["section"],

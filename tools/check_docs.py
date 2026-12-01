@@ -26,7 +26,7 @@ def check(path):
     bad = 0
     with open(path, encoding="utf-8") as f:
         txt = re.sub(r"```.*?```", "", f.read(), flags=re.S)   # fenced code is not prose
-    base = os.path.dirname(os.path.abspath(path))
+    base = os.path.dirname(os.path.realpath(path))        # a folder reached through a symlink: links are relative to where the file is
     for m in LINK.finditer(re.sub(r"`[^`\n]*`", "", txt)):
         t = m.group(1).strip("<>")
         if re.match(r"^[a-z]+:", t) or t.startswith("#"):
@@ -50,9 +50,12 @@ def check(path):
 
 files = sys.argv[1:]
 if not files:
+    import fnmatch
+    skip = L.config().get("docs_skip", [])                  # for example old report versions kept for the record
     files = sorted(glob.glob(L.P("*.md")))
     for top in ("index", "reports", "notes", "topics", "templates"):
         files += sorted(glob.glob(L.P(top, "**", "*.md"), recursive=True))
+    files = [p for p in files if not any(fnmatch.fnmatch(os.path.relpath(p, L.ROOT), g) for g in skip)]
 total = sum(check(p) for p in files)
 goal, tpl = L.P("GOAL.md"), L.P("templates", "GOAL.md")
 if not sys.argv[1:] and os.path.isfile(goal) and os.path.isfile(tpl):       # a new archive's goal must be written, not left as issued

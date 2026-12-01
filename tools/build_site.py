@@ -222,11 +222,12 @@ def build(out_dir):
         with open(src, encoding="utf-8") as f:
             text = f.read()
         src_rel = os.path.relpath(src, L.ROOT).replace(os.sep, "/")
+        real_dir = os.path.dirname(os.path.relpath(os.path.realpath(src), os.path.realpath(L.ROOT))).replace(os.sep, "/")   # links are relative to where the file really is
         if src_rel.startswith("topics/"):
             for m in CITE.finditer(re.sub(r"<!--.*?-->", "", text, flags=re.S)):
                 for i in m.group(1).split(","):
                     topic_cites.setdefault(i.strip(), set()).add(rel)
-        body, title = md_html(text, site, os.path.dirname(src_rel), "../" * rel.count("/"))
+        body, title = md_html(text, site, real_dir, "../" * rel.count("/"))
         write(rel, body, title)
     titles = {}
     for src, rel in md:

@@ -1476,7 +1476,7 @@ def test_update_brings_an_older_archive_up_to_date(e):
     assert e.read("queries/mine.sql").startswith("-- my own") and os.path.isfile(e.path("queries/stale-points.sql"))
     assert os.path.isfile(e.path("tools/retired.py")) and "/dist/" in e.read(".gitignore") and "/sources/*" in e.read(".gitignore")
     assert json.loads(e.read("archive.json"))["name"] == "Trial"
-    assert "Instructions for AI agents" in (up().stdout and e.read("AGENTS.md"))  # without --keep-docs the guides are replaced
+    assert up().stdout and e.read("AGENTS.md") == open(os.path.join(TOOLS, "..", "AGENTS.md"), encoding="utf-8").read()   # guides replaced
     assert "0 files changed, 0 new" in up().stdout
     bad = subprocess.run([sys.executable, "-I", os.path.join(TOOLS, "update.py"), e.web], capture_output=True, text=True)
     assert bad.returncode != 0 and "not an archive made from this template" in bad.stderr, bad.stderr
@@ -1570,6 +1570,31 @@ def test_extra_fields_custom_index_and_facts_sheet_settings(e):
     assert "Prose kept above the table.\n\n| Fact | As of |" in sheet and "[the exact table](https://example.org/table.json)" in sheet, sheet
     assert "## Unused\n\nNo facts recorded yet." in sheet and "## Other\n\n| Fact" in sheet and sheet.count("## Jam") == 1, sheet
     assert e.run("facts.py", "check")[0] == 0
+
+
+def test_secondary_facts_symlinked_notes_and_docs_skip(e):
+    e.add_verified()
+    recs = e.records(); recs[0]["verification"] = "secondary"; e.set_records(recs)
+    e.write("notes/v.md", "| # | Claim |\n|---|---|\n| 1 | x |\n")
+    args = ("facts.py", "add", "--section", "S", "--fact", "A paper reports the threshold is 42 percent.", "--as-of", "2026", "--source", "one", "--check", "notes/v.md #1")
+    code, out = e.run(*args)
+    assert code != 0 and "needs a `secondary` reason and a caveat" in out, out
+    e.write("data/facts.jsonl", json.dumps({"id": "f001", "section": "S", "fact": "A paper reports the threshold is 42 percent.", "as_of": "2026",
+                                            "source_ids": ["one"], "caveat": "Reported, not read at source.", "check": "notes/v.md #1",
+                                            "secondary": "Known only through press coverage."}) + "\n")
+    e.run("facts.py", "build")
+    assert e.run("facts.py", "check")[0] == 0 and "(secondary) A paper reports" in e.read("reports/facts-sheet.md")
+    assert "SECONDARY: Known only through press coverage." in e.run("q", "brief", "threshold")[1]
+    os.makedirs(e.path("deep/er"))                                   # a notes folder that is a symlink into a deeper folder
+    shutil.rmtree(e.path("notes")); e.write("deep/er/n.md", "# N\n\nSee [the index](../../INDEX.md).\n")
+    os.symlink("deep/er", e.path("notes")); e.write("INDEX.md", "# I\n")
+    assert e.run("check_docs.py")[0] == 0, e.run("check_docs.py")[1]
+    e.run("build_site.py")
+    assert 'href="../index.html"' in e.read("dist/site/notes/n.html")
+    e.write("reports/old/v1.md", "# Old\n\n[gone](../nowhere.md)\n")
+    assert e.run("check_docs.py")[0] == 1
+    e.write("archive.json", json.dumps(dict(CONFIG, docs_skip=["reports/old/*"])))
+    assert e.run("check_docs.py")[0] == 0
 
 
 def test_check_sh_runs_local_checks_when_present(e):

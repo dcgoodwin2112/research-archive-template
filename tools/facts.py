@@ -36,7 +36,7 @@ def render(facts, recs):
     for f in facts:
         src = f.get("source_text") or "; ".join("[{}]({})".format(esc(by[s]["title"]).replace("[", "(").replace("]", ")"), L.href(by[s], "../"))
                         if s in by else f"unknown source {s}" for s in f.get("source_ids", []))
-        row = [("⟳ " if f.get("fast_changing") else "") + esc(f["fact"]), esc(f["as_of"]), src,
+        row = [("⟳ " if f.get("fast_changing") else "") + ("(secondary) " if f.get("secondary") else "") + esc(f["fact"]), esc(f["as_of"]), src,
                esc(f.get("caveat", "")), esc(f["check"]), f.get("recheck_by") or ""]
         sections.setdefault(f["section"], []).append("| " + " | ".join(row) + " |")
     head = "| Fact | As of | Source | Caveat | Check | Recheck by |\n|---|---|---|---|---|---|\n"
@@ -86,7 +86,9 @@ def problems(facts, recs):
         if unknown:
             bad.append(f"{fid}: unknown source id {', '.join(unknown)}")
         elif not any(by[s]["verification"] == "verified" for s in f["source_ids"]):
-            bad.append(f"{fid}: no verified source (unreviewed, snippet and secondary sources do not support a fact alone)")
+            if not (f.get("secondary") and f.get("caveat")):    # an attributed claim: allowed only when it says so
+                bad.append(f"{fid}: no verified source (unreviewed, snippet and secondary sources do not support a fact alone; "
+                           "a claim that is only reported needs a `secondary` reason and a caveat)")
         elif all(by[s]["type"] in weak for s in f["source_ids"] if by[s]["verification"] == "verified"):
             bad.append(f"{fid}: its only verified sources have a weak type ({', '.join(sorted(weak))}); add a primary source")
         refs = REF.findall(f["check"])

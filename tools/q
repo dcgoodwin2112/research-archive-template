@@ -426,6 +426,7 @@ def brief(db, a):
         gone = [p for p in promoted.get(f, ()) if p in all_points and all_points[p]["stale"]]
         return (f"- {f}: {r['fact']} (as of {r['as_of']}" + (f"; recheck by {r['recheck_by']}" if r["recheck_by"] else "") + ")"
                 + (f" Caveat: {r['caveat'].rstrip('. ')}." if r["caveat"] else "") + f" [{', '.join(fact_src.get(f, []))}]"
+                + (f" SECONDARY: {r['secondary']}" if r["secondary"] else "")
                 + (f" RECHECK BEFORE QUOTING: {', '.join(gone)} is no longer in the current page." if gone else ""))
 
     def point_line(p):

@@ -114,10 +114,11 @@ The check proves a paragraph names its evidence, not that the paragraph says wha
 | `extra_fields` | Record keys beyond the standard ones that `check_records.py` accepts; the tools keep them when rewriting a record |
 | `index` set to `"custom"` | `build_index.py` writes only `index/open.md` and `index/timeline.md`; the archive builds `INDEX.md`, its theme pages and `data/sources.csv` itself |
 | `facts_sheet` | Path of the generated facts sheet (default `reports/facts-sheet.md`) |
-| `site_skip`, `lint_skip`, `tables` | Pages left out of the site; files left out of the report check; CSVs loaded as tables |
+| `site_skip`, `lint_skip`, `docs_skip`, `tables` | Pages left out of the site; files left out of the report check; files left out of the link check; CSVs loaded as tables |
 
 - `templates/facts-sheet.md` may place a section's table under its own prose with a `{{facts:Section name}}` line; sections without one go where `{{facts}}` is.
 - A fact's optional `source_text` replaces its generated Source cell, for a link more exact than the record's address.
+- A fact that only reports what a source says, where no source is `verified`, needs a `secondary` field giving the reason and a caveat. The sheet and briefs mark it; use it sparingly.
 - `tools/check-local.sh`, when present and executable, is run by `tools/check.sh` and must exit 0. `tools/update.py` never replaces it.
 
 ## Publishing the site
