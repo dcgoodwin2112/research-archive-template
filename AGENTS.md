@@ -72,7 +72,7 @@ python3 -I tools/points.py add <id> --point "One statement." --quote "exact word
 
 5. Run `tools/check.sh`.
 
-When a point describes something that happened on a date (a law approved, a figure measured), add `--date YYYY-MM-DD` (or `YYYY-MM`, `YYYY`): the date of the event, not of the source. Dated points make the timeline.
+When a point describes something that happened on a date (a law approved, a figure measured), add `--date YYYY-MM-DD` (or `YYYY-MM`, `YYYY`): the date of the event, not of the source. Dated points make the timeline. To change or remove a point's date afterwards: `python3 -I tools/points.py set-date <point-id> YYYY-MM-DD` (or `none`).
 
 Key points are how the archive remembers what a source says. Extract them for every source a round relies on: the findings, numbers, dates, definitions and stated limitations a later reader would otherwise have to reread the source to find. The tool refuses a quote that is not in the saved copy. `--by` names who extracted the point; the checker must be someone else. Do not mark your own points checked: hand the check to a person or to a fresh agent given only the point ids, never to yourself under another name. The checker logs each check in one step:
 
