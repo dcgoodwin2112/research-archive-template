@@ -70,7 +70,7 @@ The layer between a source's full text and the facts sheet. A summary says what 
 | `quote` | For a computed point (below), the query's result as text, written by the tool. Otherwise 12 to 600 characters copied from the saved copy; checked word for word on every `tools/check.sh` (spacing, line breaks, table-cell bars, hyphens within a word or at a line end, invisible joiners, and the style of quotation mark aside) |
 | `kind` | `finding`, `number`, `date`, `definition`, `quotation`, `recommendation`, `limitation` |
 | `date` | Optional: when the thing described happened (`YYYY`, `YYYY-MM` or `YYYY-MM-DD`), not when the source was published. Feeds `tools/q timeline` and `index/timeline.md` |
-| `status` | `extracted`, `checked` or `rejected` |
+| `status` | `extracted`, `checked` or `rejected` (a checker's `returned` is not a status: the point stays `extracted` and carries the log row in `returned`) |
 | `extracted_by`, `checked_by` | Who wrote it and who checked it; they must differ |
 | `check`, `path`, `where`, `added` | Verification-log row; the file the quote was found in; its section heading or `Page N`; date |
 | `returned` | Log row of a checker's `review --status returned`, until the point is reworded or reviewed again; `tools/q changes` lists these |
@@ -89,6 +89,7 @@ Pages change. `tools/recapture.py` keeps a new copy when a page's text differs f
 | Situation | Command | Effect |
 |---|---|---|
 | The page says it in other words | `points.py requote <id> --quote "..."` | New quote, tested against the newest copy; status returns to `extracted` |
+| A computed point's query gives another result on the newer copy | `points.py recompute <id> [--point "..."]` | New result; status returns to `extracted` |
 | The page dropped it; the point records what it used to say | `points.py keep <id> --reason "..."` | Marked `historical`; no longer counted as stale |
 | It is no longer true or useful | `points.py review <id> --status rejected --by <name>` | Leaves briefs and search |
 
@@ -191,7 +192,7 @@ Two or more key points that cannot all be right, or that give different figures 
 
 While a conflict is open, briefs mark its points `DISPUTED` and no fact may be promoted from them. Look for conflicts whenever two sources give a number, date or definition for the same thing.
 
-**A rule that changed between versions** (a revised standard, an amended law) is recorded the same way: one dated point per version, linked as a conflict, then closed as `resolved` with a resolution that says which version is in force and from when ("Revision 4 replaces revision 3 from 2025-08-01"). Use `--not-a-conflict` when the two never disagreed: the difference is only one of dates, scope or wording.
+**A rule that changed between versions** (a revised standard, an amended law) is recorded the same way: one dated point per version, linked as a conflict, then closed as `resolved` with a resolution that says which version is in force and from when ("Revision 4 replaces revision 3 from 2025-08-01"). Use `--not-a-conflict` when the two never disagreed: the difference is only one of dates, scope, definitions or wording.
 
 ## Facts (`data/facts.jsonl`)
 

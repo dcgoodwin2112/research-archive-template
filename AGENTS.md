@@ -19,7 +19,7 @@ tools/q search "words" --verified
 - Output is JSON; add `--md` for a table (`brief`, `text`, `changes`, `timeline` and the `data` listing print text). Pipe long output through `head`.
 - `tools/q source <id>`: full record, saved files, facts citing it.
 - `tools/q text <id> [--grep "words"]`: the extracted text of a source's saved copies, by section (page headings; `Page N` for PDFs, counting the file's pages), without menus and footers. Read sources this way, not as raw HTML. `--grep` keeps paragraphs that hold every word in any order; add `--phrase` for the exact phrase and `--context 1` for the paragraphs around each match, as in `tools/q text <id> --grep "exact words" --phrase`. Long text is cut at 20,000 characters and the first line says so; continue with `--offset`, or raise `--max`. For a source with large data files, `--file README` reads only the files whose path holds that text, and `--section "Page 12"` only the sections whose heading holds that text. A `--grep` word of three letters or fewer must stand alone; a longer one may begin a word.
-- `tools/q points [words] [--source ID] [--status checked]`: key points with their quotations.
+- `tools/q points [words] [--source ID] [--status checked] [--stale]`: key points with their quotations; `--blind <point-id>` is a checker's briefing for one point.
 - `tools/q changes [--since YYYY-MM-DD]`: what was added, checked, closed or went stale since a date (default: the last 7 days). Read it when you return to the archive, and use it for progress reports.
 - `tools/q timeline [--theme NAME] [--sources]`: dated key points in order.
 - `tools/q questions [words] [--status open]` and `tools/q conflicts [--status open]`: what is not known, and where sources disagree.
@@ -75,6 +75,8 @@ python3 -I tools/points.py add <id> --point "One statement." --quote "exact word
 
 When a point describes something that happened on a date (a law approved, a figure measured), add `--date YYYY-MM-DD` (or `YYYY-MM`, `YYYY`): the date of the event, not of the source. For a law, that is the day it was enacted unless the point is about when it takes effect; a headline or a comment has no event date of its own, so leave it undated unless it reports one. Dated points make the timeline. To change or remove a point's date afterwards: `python3 -I tools/points.py set-date <point-id> YYYY-MM-DD` (or `none`).
 
+### Check and promote
+
 Key points are how the archive remembers what a source says. Extract them for every source a round relies on: the findings, numbers, dates, definitions and stated limitations a later reader would otherwise have to reread the source to find. The tool refuses a quote that is not in the saved copy. `--by` names who extracted the point; the checker must be someone else. Do not mark your own points checked: hand the check to a person or to a fresh agent given only the point ids, never to yourself under another name. The checker logs each check in one step:
 
 ```bash
@@ -102,7 +104,7 @@ tools/q data <id> --sql "SELECT count(*) AS n FROM t"
 python3 -I tools/points.py compute <id> --point "One statement." --sql "SELECT ..." --by <your name or role>
 ```
 
-- The query is one read-only `SELECT` over the source's own files. One file is table `t`; `--file <part of its name>` picks one of several; `--at` names the rows inside a JSON file or the sheet of a workbook, with `--header-row N` when its column names are not on row 1; `--table name=<file>` (repeatable) joins several.
+- The query is one read-only `SELECT` over the source's own files. One file is table `t`; `--file <part of its name>` picks one of several; `--at` names the rows inside a JSON file or the sheet of a workbook, with `--header-row N` when its column names are not on row 1; `--table name=<file>` (repeatable) joins several. `tools/q data`, `compute` and the checker's `review` take the same options.
 - Every number in the statement must be in the result, in a filter of the query (`status = 403`) or be `--date`: round in the query, select each count you state, and name every column (`AS share`). Say what a figure is a share or count of, as the data defines it, and read the warnings about text written like numbers. Rules and limits: `METHOD.md`, "Computed points".
 - The checker runs `tools/q points --blind <point-id>` (it works for quoted points too), writes their own query and confirms with `python3 -I tools/points.py review <point-id> --status checked --by <name> --sql "SELECT ..." --log notes/verification-<round>.md`. Give a checking agent the point ids, that command and the log file's name, nothing else.
 - A measurement repeated into a new dataset (a rescan, the next year's file): `python3 -I tools/points.py compute <new-source-id> --like <point-id> --point "..." --by <name>`.
@@ -116,7 +118,7 @@ python3 -I tools/questions.py add --question "..." --would-settle "the evidence 
 ```
 
 - **An answer:** `python3 -I tools/questions.py answer <id> --answer "..." --fact f004` (or `--point`, checked points only). An answer with no fact or checked point behind it is refused. A question that will not be pursued: `questions.py drop <id> --reason "..."`.
-- **A disagreement:** when two points cannot both be right, link them: `python3 -I tools/points.py conflict p003 p010 --about "what differs"`. Resolve with `python3 -I tools/points.py resolve <conflict-id> --resolution "..."`; add `--not-a-conflict` when the difference is only dates, scope or wording.
+- **A disagreement:** when two points cannot both be right, link them: `python3 -I tools/points.py conflict p003 p010 --about "what differs"`. Resolve with `python3 -I tools/points.py resolve <conflict-id> --resolution "..."`; add `--not-a-conflict` when the difference is only dates, scope, definitions or wording.
 - **A rule that changed between versions:** date each version's point, link them as a conflict, and resolve it naming the version in force and from when. Both points can then support facts. A consolidated text does not date its sentences: leave such a point undated and add a separate dated point quoting the text's "as amended" line.
 - At the start of a round, read `tools/q questions --status open`: these are the round's candidates.
 
