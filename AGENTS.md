@@ -96,7 +96,7 @@ python3 -I tools/points.py compute <id> --point "One statement." --sql "SELECT .
 ```
 
 - The query is one read-only `SELECT` over the source's own files. One file is table `t`; `--file <part of its name>` picks one of several; `--at dataset` names the rows inside a JSON file; `--table name=<file>` (repeatable) joins several.
-- Every number in the statement must be in the result, the query or `--date`. Round in the query (`round(x, 1)`; to thousands, `round(x / 1000.0) * 1000`) and select each count you state as a column.
+- Every number in the statement must be in the result, in a filter of the query (`status = 403`) or be `--date`. Round in the query (`round(x, 1)`; to thousands, `round(x / 1000.0) * 1000`), select each count you state as a column, name every column (`AS share`), and select nothing the statement does not give.
 - Say what the figure is a share or count of, as the data defines it: a total in a file may leave rows out (a top-20 list, a filtered report), and the checker is asked to look for that.
 - Read the warnings. Text written like a number (`1,200`, `12%`, `075`) is not summed or compared as a number: cast it or filter it.
 - The checker starts from `tools/q points --blind <point-id>`, writes their own query from the statement, and confirms with `python3 -I tools/points.py review <point-id> --status checked --by <name> --sql "SELECT ..." --log notes/verification-<round>.md`. Give a checking agent the point ids, the `--blind` command and the log file's name, nothing else (`--blind` works for quoted points too).

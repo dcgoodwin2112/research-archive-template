@@ -1478,7 +1478,7 @@ def test_point_reword_review_saw_and_number_note(e):
     code, out = e.run("points.py", "review", "p001", "--status", "returned", "--by", "reader-b")
     assert code != 0 and "needs --log and --result" in out, out                              # a return says why, in the log
     code, out = e.run("points.py", "review", "p001", "--status", "returned", "--by", "reader-b", "--log", "notes/v.md", "--result", "the copy says percent of hosts")
-    assert code == 0 and first_json(out)["status"] == "extracted", out                       # logged, not decided
+    assert code == 0 and first_json(out)["result"] == "returned for rewording", out          # logged, not decided
     assert "returned for rewording: the copy says percent of hosts (point p001, checked by reader-b)" in e.read("notes/v.md")
     assert "status" in e.read("data/points.jsonl") and '"checked_by"' not in e.read("data/points.jsonl")
     e.run("points.py", "review", "p001", "--status", "checked", "--by", "reader-b", "--log", "notes/v.md")
@@ -1980,6 +1980,26 @@ def test_data_tsv_jsonl_and_malformed_files(e):
     assert code == 0 and "long.csv: not loaded" in out and "a.tsv: 1 row" in out, out
 
 
+def test_data_loading_edge_cases(e):
+    odd = {"東京": [{"n": 1}], "大阪": [{"n": 2}, {"n": 3}], "a b": [{"n": 4}], "a_b": [{"n": 5}, {"n": 6}, {"n": 7}]}
+    data_setup(e, {"lines.csv": "a,b\n1,x\x0by\n2,z\n3,p\x0cq\n", "big.csv": "id,amount\n1,12345678901.25\n2,1.0\n",
+                   "odd.json": json.dumps(odd, ensure_ascii=False), "wide.csv": ",".join(f"c{i}" for i in range(2100)) + "\n",
+                   "cell.csv": "a\n" + "x" * 1_100_000 + "\n", "sci.csv": "v\n1e3\n.5\n2\n"})
+    count = lambda *args: first_json(sql(e, "SELECT count(*) AS n FROM t", *args)[1])["result"]
+    assert count("--file", "lines.csv") == "n = 3"                        # a form feed inside a cell is not a line end
+    assert first_json(sql(e, "SELECT round(sum(amount)) AS total FROM t", "--file", "big.csv")[1])["result"] == "total = 12345678902"
+    assert [count("--file", "odd.json", "--at", k) for k in odd] == ["n = 1", "n = 2", "n = 1", "n = 3"]       # each place has its own cache
+    for name, why in (("wide.csv", "columns"), ("cell.csv", "not readable as a table")):
+        code, out = sql(e, "SELECT count(*) AS n FROM t", "--file", name)
+        assert code != 0 and why in out and "Traceback" not in out, (name, out[-400:])
+    assert not any(f.endswith(".tmp") for f in os.listdir(e.path("data/cache/tables")))
+    code, out = sql(e, "SELECT count(*) AS n FROM A, a", "--table", "a=lines.csv", "--table", "A=big.csv")
+    assert code != 0 and "each name once" in out and "Traceback" not in out, out
+    assert "text written like numbers" in sql(e, "SELECT sum(v) AS s FROM t", "--file", "sci.csv")[1]
+    code, out = sql(e, "SELECT a FROM t -- order by a", "--file", "lines.csv")
+    assert "needs ORDER BY" in first_json(out)["note_on_recording"], out
+
+
 def test_data_query_rules(e):
     data_setup(e)
     e.add_verified()
@@ -2040,10 +2060,97 @@ def test_data_tables_are_cached_by_file_hash(e):
 
 def test_data_results_read_as_report_figures(e):
     import tables as TB, check_reports as CR
-    text = TB.render(["share", "visits", "whole", "label"], [[TB.tidy(v) for v in (44.70000000001, 38545326, 45.0, "x")]])
-    assert text == "share = 44.7, visits = 38545326, whole = 45, label = x", text
+    text = TB.render(["share", "visits", "whole", "label"], [[TB.tidy(v) for v in (44.6 + 0.1, 38545326, 45.0, "x")]])
+    assert text == "share = 44.7, visits = 38545326, whole = 45, label = x", text         # binary noise goes, digits a double holds stay
+    assert TB.tidy(12345678902.25) == 12345678902.25 and TB.tidy(0.1 + 0.2) == 0.3
     assert CR.numbers(CR.clean(text)) == {"44.7", "38545326", "45"}, CR.numbers(CR.clean(text))
     assert CR.numbers(CR.clean("44.7% of 38,545,326 visits, or 45 in round figures")) == {"44.7", "38545326", "45"}
+
+
+def make_xlsx(path, sheets, extra=None):
+    """Write a small .xlsx: {sheet name: rows}; a cell is a str (shared string), ("inline", text), a number, a bool,
+    None (no cell), or ("raw", xml for the whole <c> element)."""
+    import zipfile
+    from xml.sax.saxutils import escape
+    ns = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"'
+    strings, parts = [], {}
+    col = lambda i: (chr(65 + i // 26 - 1) if i >= 26 else "") + chr(65 + i % 26)
+    for n, (name, rows) in enumerate(sheets.items(), 1):
+        xml = []
+        for r, row in enumerate(rows, 1):
+            cells = []
+            for i, v in enumerate(row):
+                ref = f"{col(i)}{r}"
+                if v is None:
+                    continue
+                if isinstance(v, tuple) and v[0] == "raw":
+                    cells.append(v[1].replace("REF", ref))
+                elif isinstance(v, tuple):
+                    cells.append(f'<c r="{ref}" t="inlineStr"><is><t>{escape(v[1])}</t></is></c>')
+                elif isinstance(v, bool):
+                    cells.append(f'<c r="{ref}" t="b"><v>{int(v)}</v></c>')
+                elif isinstance(v, str):
+                    if v not in strings:
+                        strings.append(v)
+                    cells.append(f'<c r="{ref}" t="s"><v>{strings.index(v)}</v></c>')
+                else:
+                    cells.append(f'<c r="{ref}"><v>{v}</v></c>')
+            if cells:
+                xml.append(f'<row r="{r}">' + "".join(cells) + "</row>")
+        parts[f"xl/worksheets/sheet{n}.xml"] = f'<?xml version="1.0"?><worksheet {ns}><sheetData>{"".join(xml)}</sheetData></worksheet>'
+    rid = 'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"'
+    parts["xl/workbook.xml"] = (f'<?xml version="1.0"?><workbook {ns} {rid}><sheets>'
+                                + "".join(f'<sheet name="{escape(s)}" sheetId="{n}" r:id="rId{n}"/>' for n, s in enumerate(sheets, 1))
+                                + "</sheets></workbook>")
+    parts["xl/_rels/workbook.xml.rels"] = ('<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                                           + "".join(f'<Relationship Id="rId{n}" Type="t" Target="worksheets/sheet{n}.xml"/>' for n in range(1, len(sheets) + 1))
+                                           + "</Relationships>")
+    parts["xl/sharedStrings.xml"] = (f'<?xml version="1.0"?><sst {ns}>' + "".join(
+        f"<si><r><t>{escape(s[:2])}</t></r><r><t>{escape(s[2:])}</t></r><rPh><t>ignored</t></rPh></si>" if len(s) > 6 else f"<si><t>{escape(s)}</t></si>"
+        for s in strings) + "</sst>")
+    parts.update(extra or {})
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+        for name, text in parts.items():
+            z.writestr(name, text)
+
+
+def test_xlsx_reader_gives_what_the_file_stores(e):
+    import xlsx as XL
+    book = e.path("book.xlsx")
+    make_xlsx(book, {"Summary": [["A title above the table"], [None], ["Agency", "Use cases", "Share", "Live", "Note", "When"],
+                                 ["Veterans Affairs", 367, 0.125, True, ("inline", "typed in place"), 46000],
+                                 ["NSF & others", 18, None, False, None, 46001.5],
+                                 [None, None, None, None, None, None],
+                                 ["Total", ("raw", '<c r="REF"><f>SUM(B4:B5)</f><v>385</v></c>'), ("raw", '<c r="REF" t="e"><v>#DIV/0!</v></c>')]],
+                     "Second sheet": [["k", "v"], ["x", 1]]})
+    assert XL.sheets(book) == ["Summary", "Second sheet"]
+    header, rows, name, names = XL.read(book, header_row=3)
+    assert name == "Summary" and header == ["Agency", "Use cases", "Share", "Live", "Note", "When"], header
+    assert rows[0] == ["Veterans Affairs", 367, 0.125, 1, "typed in place", 46000], rows[0]       # rich-text runs joined; a date is its serial
+    assert rows[1] == ["NSF & others", 18, None, 0, None, 46001.5] and len(rows) == 3, rows       # the empty row is not a row
+    assert rows[2][:3] == ["Total", 385, "#DIV/0!"], rows[2]                                       # a formula's saved result; an error as text
+    assert XL.read(book, sheet="second SHEET")[1] == [["x", 1]] and XL.read(book, sheet=2)[1] == [["x", 1]]
+    for bad, why in ((lambda: XL.read(book, sheet="Missing"), "the workbook has: Summary, Second sheet"),
+                     (lambda: XL.read(book, header_row=2), "row 2 of sheet 'Summary' is empty"),
+                     (lambda: XL.read(e.path("archive.json")), "not an .xlsx workbook")):
+        try:
+            bad()
+            assert False, why
+        except XL.Unreadable as x:
+            assert why in str(x), (why, str(x))
+    bomb = e.path("bomb.xlsx")
+    make_xlsx(bomb, {"S": [["a"], [1]]}, {"xl/sharedStrings.xml": '<?xml version="1.0"?><!DOCTYPE x [<!ENTITY a "aaaa">]><sst><si><t>&a;</t></si></sst>'})
+    try:
+        XL.read(bomb)
+        assert False, "a part with a DTD was read"
+    except XL.Unreadable as x:
+        assert "DTD" in str(x), str(x)
+    try:
+        XL.read(book, limit=100)
+        assert False, "no size limit"
+    except XL.Unreadable as x:
+        assert "larger than" in str(x), str(x)
 
 
 # ------------------------------------------------------------------ computed points
@@ -2083,6 +2190,45 @@ def test_computed_point_states_only_what_its_query_gives(e):
     code, out = e.run("points.py", "reword", "p001", "--point", "34% of hosts refused.")
     assert code != 0 and "34 in the statement" in out, out
     assert e.run("points.py", "reword", "p001", "--point", "A third of hosts (33.3%) refused.")[0] == 0
+
+
+def test_computed_statement_numbers_need_real_evidence(e):
+    import points as PT
+    c = {"result": [[33.3]], "columns": ["share"], "sql": SHARE + " LIMIT 20 -- 77"}
+    for statement, date, want in (
+            ("100 hosts were scanned and 33.3% refused", "", ["100"]),                    # 100.0 is arithmetic, not a filter
+            ("33.3% of hosts answered 403", "", []),                                      # status = 403 is a filter
+            ("the 20 largest, 77 in all", "", ["20", "77"]),                              # LIMIT and a comment are not evidence
+            ("In the EU 99.9% of hosts refused", "", ["99.9"]),
+            ("About 45k hosts, 1/2 of all", "", ["1", "2", "45k"]),
+            ("19 hosts refused in 11 countries", "2026-11-19", ["11", "19"]),             # a date is evidence for itself only
+            ("33.3% refused on 19 November 2026, and November 19, 2026, and 2026-11-19, in 2026", "2026-11-19", []),
+            ("33.3% (award 75FCMC22F0001, M-26-18, Section 508, the 2nd run)", "", [])):
+        assert PT.unsupported_numbers(statement, c, date) == want, (statement, PT.unsupported_numbers(statement, c, date))
+    c = {"result": [[74000, 6000, 2.5, 1203, "from 2024-06-15"]], "columns": [], "sql": "SELECT a FROM t WHERE k IN (7, 8) AND d BETWEEN 10 AND 12 AND s >= '2026-01-01'"}
+    assert PT.unsupported_numbers("74 000 and 6.000 and 2,5 % and 1,203; 7, 8, 10, 12; in 2026; on 2024-06-15", c) == []
+    assert PT.unsupported_numbers("25 percent, or 6 of them", c) == ["25", "6"]
+    rows = [[200]] * 19 + [[403]]                               # twenty rows, nineteen alike: matched at once, not by trial
+    start = time.time()
+    assert PT.covers([[200, "x"]] * 19 + [[403, "y"]], rows) and not PT.covers([[200]] * 20, rows) and time.time() - start < 2
+    data_setup(e)
+    code, out = compute(e, "33.3% of hosts refused.", "SELECT round(100.0 * sum(status = 403) / count(*), 1) FROM t")
+    assert code != 0 and "name every column with AS" in out, out
+    code, out = compute(e, "33.3% of hosts refused.", SHARE.replace("AS share", "AS share, count(*) AS hosts"))
+    assert code == 0 and "values the statement does not give (3)" in out, out
+    pts = e.read("data/points.jsonl")
+    e.write("data/points.jsonl", pts.replace("33.3% of hosts refused.", "35% of hosts refused."))       # a statement edited by hand
+    code, out = e.run("points.py", "check")
+    assert code == 1 and "35 in its statement is not in the result" in out, out
+
+
+def test_two_points_may_share_a_query(e):
+    data_setup(e)
+    same = "SELECT count(*) AS hosts, sum(status = 403) AS refused FROM t"
+    assert compute(e, "3 hosts were scanned and 1 refused.", same)[0] == 0
+    assert compute(e, "1 of 3 hosts refused.", same)[0] == 0
+    code, out = e.run("points.py", "check")                 # the second run of one statement text must still be watched
+    assert code == 0 and "POINT PROBLEMS: 0 (points 2, quotes found 2" in out, out
 
 
 def test_computed_point_is_checked_by_a_second_query(e):

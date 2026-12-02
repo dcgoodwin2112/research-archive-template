@@ -188,8 +188,8 @@ def blind(pid):
         "Data files: " + "; ".join(f"table {i['table']} = {i['path']}" + (f" at {i['at']}" if i.get("at") else "")
                                    + (f" (fetched {fetched[i['path']]})" if fetched.get(i["path"]) else "") for i in c["inputs"]),
         f"Its result has {len(c['result'])} row{'s' if len(c['result']) != 1 else ''} of {len(c['columns'])} value{'s' if len(c['columns']) != 1 else ''}: "
-        "the figures the statement takes from the data. The author named the columns "
-        f"{', '.join(c['columns'])} (a hint at what was measured; your columns need not match).",
+        "the statement's figures, and anything else the author selected. The author named the columns "
+        f"{', '.join(c['columns'])} (your guide to what was measured; your columns need not match).",
         "",
         "To check it: do not open data/points.jsonl or the verification logs. Look at the data and write your own SELECT that",
         "returns each figure the statement takes from the data, rounded as the statement gives it. Your result must have the",
@@ -200,7 +200,7 @@ def blind(pid):
         "misleadingly? What a column or a total means must come from the dataset's own documentation, not from its name:",
         "if the statement explains the data in a way you cannot find support for, return the point.",
         f"LOG-FILE is the verification file you were given for this round; without one, use {log}. To test the statement against",
-        "another of the source's files, name the tables yourself: --table a=<file> --table b=<file> (in tools/q data and in review).",
+        "another of the source's files, name the tables yourself: --table a=<file> --table b=<file>::<json.path> (in tools/q data and in review).",
         f"  tools/q data {p['source_id']} {files}",
         f"  tools/q data {p['source_id']} {files} --sql \"SELECT ...\"",
         f"  python3 -I tools/points.py review {pid} --status checked --by YOUR-NAME --sql \"SELECT ...\" --log LOG-FILE",

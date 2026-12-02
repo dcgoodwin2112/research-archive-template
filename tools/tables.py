@@ -24,7 +24,7 @@ too big to record. Refusals raise Refused with a message for the user.
 
 Loaded tables are cached in data/cache/tables/ by the file's SHA-256, so a file is parsed once.
 """
-import csv, json, math, os, re, sqlite3, time
+import csv, hashlib, io, json, math, os, re, sqlite3, time
 
 import lib as L
 
@@ -34,7 +34,7 @@ EXT = {".csv": "csv", ".tsv": "tsv", ".json": "json", ".jsonl": "jsonl", ".ndjso
 ROWS, COLS, CHARS, SECONDS = 20, 8, 600, 5
 INT, FLOAT = re.compile(r"-?(0|[1-9]\d*)"), re.compile(r"-?(0|[1-9]\d*)\.\d+")
 NAME = re.compile(r"[A-Za-z_]\w*")
-LIKE_NUMBER = re.compile(r"[\s$€£(+-]*\d[\d,.\s]*[%)]?\s*")      # 1,200  12%  075  $3.50: text that a reader takes for a number
+LIKE_NUMBER = re.compile(r"[\s$€£(+-]*\.?\d[\d,.\s]*(?:[eE][+-]?\d+)?[%)]?\s*")      # 1,200  12%  075  $3.50: text that a reader takes for a number
 FUNCTIONS = set("""abs round min max sum total avg count group_concat string_agg coalesce ifnull nullif iif length lower upper
     trim ltrim rtrim substr substring replace instr printf format like glob typeof sign ceil ceiling floor trunc unicode char hex quote
     json json_extract json_each json_tree json_array_length json_type json_valid json_array json_object json_quote -> ->>
@@ -140,17 +140,23 @@ def _read(path, at):
     if k in ("csv", "tsv"):
         if at:
             raise Refused("--at is for JSON files")
-        reader = csv.reader(text.splitlines(keepends=True), delimiter="\t" if k == "tsv" else ",")
-        header = next(reader, None)
-        if not header:
-            raise Refused(f"{rel}: no header row")
-        rows, n = [], len(header)
-        for r in reader:
-            if not any(c.strip() for c in r):
-                continue
-            if len(r) > n:
-                raise Refused(f"{rel} line {reader.line_num}: {len(r)} cells where the header has {n}; the file is not a clean table")
-            rows.append([_cell(c) for c in r + [""] * (n - len(r))])
+        csv.field_size_limit(1_000_000)
+        reader = csv.reader(io.StringIO(text, newline=""), delimiter="\t" if k == "tsv" else ",")
+        try:
+            header = next(reader, None)
+            if not header:
+                raise Refused(f"{rel}: no header row")
+            if len(header) > 1500:
+                raise Refused(f"{rel}: {len(header)} columns; more than 1,500 is not a table these tools load")
+            rows, n = [], len(header)
+            for r in reader:
+                if not any(c.strip() for c in r):
+                    continue
+                if len(r) > n:
+                    raise Refused(f"{rel} line {reader.line_num}: {len(r)} cells where the header has {n}; the file is not a clean table")
+                rows.append([_cell(c) for c in r + [""] * (n - len(r))])
+        except csv.Error as x:
+            raise Refused(f"{rel} line {reader.line_num}: not readable as a table ({x})")
         hints = {}
     elif k == "jsonl":
         if at:
@@ -192,7 +198,8 @@ def load(path, at=None):
     text values are written like numbers (1,200 or 12% or 075), which SQL arithmetic would misread."""
     _need()
     sha = L.sha256(path)
-    cache = os.path.join(CACHE, f"{sha}.{re.sub(r'[^A-Za-z0-9_.-]', '_', at or '') or '-'}.v{VERSION}.db")
+    where = hashlib.sha256((at or "").encode("utf-8")).hexdigest()[:12] if at else "-"       # "a b" and "a_b" are different places
+    cache = os.path.join(CACHE, f"{sha}.{where}.v{VERSION}.db")
     if os.path.isfile(cache):
         db = sqlite3.connect(f"file:{cache}?mode=ro", uri=True)
         try:
@@ -214,11 +221,15 @@ def load(path, at=None):
         os.remove(tmp)
     db = sqlite3.connect(tmp)
     try:
-        db.execute("CREATE TABLE t (" + ", ".join(f'"{c}"' for c in cols) + ")")
+        db.execute("CREATE TABLE t (" + ", ".join('"' + c.replace('"', '""') + '"' for c in cols) + ")")
         db.executemany("INSERT INTO t VALUES (" + ",".join("?" * len(cols)) + ")", rows)
         db.execute("CREATE TABLE _info (value TEXT)")
         db.execute("INSERT INTO _info VALUES (?)", (json.dumps(info, ensure_ascii=False),))
         db.commit()
+    except (sqlite3.Error, OverflowError) as x:
+        db.close()
+        os.remove(tmp)
+        raise Refused(f"{os.path.relpath(path, L.ROOT)}: cannot be held as a table ({x})")
     finally:
         db.close()
     os.replace(tmp, cache)
@@ -236,9 +247,9 @@ def _connect(inputs):
         return _OPEN[key]
     names = [i["table"] for i in inputs]
     for n in names:
-        if not NAME.fullmatch(n) or n.lower().startswith("sqlite_") or names.count(n) > 1:
+        if not NAME.fullmatch(n) or n.lower().startswith("sqlite_") or [x.lower() for x in names].count(n.lower()) > 1:
             raise Refused(f"table name {n!r}: use letters, digits and _, each name once")
-    con, types = sqlite3.connect(":memory:"), {}
+    con, types = sqlite3.connect(":memory:", cached_statements=0), {}     # a cached statement is not shown to the authorizer again
     for i in inputs:
         cache, info = load(i["path"], i.get("at"))
         types[i["table"].lower()] = {c.lower(): (c, t) for c, t in info["types"].items()}
@@ -276,11 +287,12 @@ def _connect(inputs):
 
 
 def tidy(v):
-    """A result value in the form it is stored and compared: floats at 9 significant digits, whole floats as integers."""
+    """A result value in the form it is stored and compared: floats at 15 significant digits (what a double holds
+    exactly, and enough to drop the noise of binary arithmetic), whole floats as integers."""
     if isinstance(v, float):
         if not math.isfinite(v):
             raise Refused("the result holds a value that is not a finite number")
-        v = float(f"{v:.9g}")
+        v = float(f"{v:.15g}")
         return int(v) if v == int(v) and abs(v) < 2 ** 53 else v
     if isinstance(v, (bytes, bytearray)):
         raise Refused("the result holds binary data")
@@ -291,7 +303,7 @@ def too_big(cols, rows, sql):
     """Why a result cannot stand as a computed point's evidence, or "" when it can."""
     if len(rows) > ROWS or len(cols) > COLS:
         return f"the result has more than {ROWS} rows or {COLS} columns: a result is a figure or a short table; aggregate, filter or LIMIT"
-    if len(rows) > 1 and not re.search(r"\border\s+by\b", sql, re.I):
+    if len(rows) > 1 and not re.search(r"\border\s+by\b", re.sub(r"--[^\n]*|/\*.*?\*/|'(?:[^']|'')*'", " ", sql, flags=re.S), re.I):
         return "a result of more than one row needs ORDER BY, or its order is not defined and it cannot be compared later"
     if len(render(cols, rows)) > CHARS:
         return f"the result is longer than {CHARS} characters: select fewer or shorter columns"

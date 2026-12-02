@@ -55,7 +55,9 @@ tool, and its compute field holds the inputs, the query and the result.
 - Every number in the statement, single digits included, must be in the result, the query or --date, compared as
   values: 44.7% matches 44.7, and 45 does not match 44.7. Round in the query, not in your head, and select each
   count the statement gives as a column.
-- The result must have at least one row and no NULL.
+- The result must have at least one row and no NULL, and every column a name (AS share).
+- A number the query only calculates with (100.0 * x, round(x, 1), LIMIT 20) is not evidence for the statement;
+  a number it filters on (status = 403, IN (7, 8), a quoted date) is.
 - The check re-runs the query on the files as they are now; a different result fails it.
 - When the source has a later copy of the file (tools/recapture.py), recheck runs the query on it. A different
   result marks the point stale and records it as `now`. Settle it with recompute (adopt the new result; the point
@@ -63,8 +65,9 @@ tool, and its compute field holds the inputs, the query and the result.
 - A computed point is checked with a second query: review --status checked --sql "...". The checker writes it
   from the statement alone (tools/q points --blind <id> shows the statement, the files and the result's column
   names, not the query or the values). Its result must hold every figure the point records, in the same number
-  of rows (further columns are fine), and it may not be the same text as the point's query. Two queries can still share a wrong reading of the data: the checker also judges whether the statement
-  says what the query measures.
+  of rows (further columns are fine), and it may not be the same text as the point's query. Two queries can still share a wrong reading of the data, and a
+  query can be written to return a number that is not in the data at all: the checker also judges whether the
+  statement says what the query measures.
 
 Stale points. A source can have later copies (tools/recapture.py keeps one whenever the page's text changes).
 recheck tests every point's quote against the newest copy of its source; recapture runs it for you. A point
@@ -171,11 +174,29 @@ def is_stale(p):
     return bool(p.get("gone_from")) and not p.get("historical") and p.get("status") != "rejected"
 
 
+_LOCK = []
+
+
+def lock():
+    """One writer at a time on data/points.jsonl: several checkers, or a recapture, may run side by side. Held until
+    the process ends."""
+    if not _LOCK:
+        try:
+            import fcntl
+            os.makedirs(L.P("data", "cache"), exist_ok=True)
+            f = open(L.P("data", "cache", "points.lock"), "w")
+            fcntl.flock(f, fcntl.LOCK_EX)
+            _LOCK.append(f)
+        except (ImportError, OSError):
+            _LOCK.append(None)
+
+
 def recheck(source_ids=None):
     """Test each point's quote against the newest copy of its source and mark or clear gone_from; a computed
     point's query is run on the newest copy instead, and a different result is recorded in `now`.
     Returns {source id: {"newest": path, "gone": [point ids], "present": n, "results": {point id: {"was", "now"}}}}
     for sources that have a later copy."""
+    lock()
     recs, points, saved = {r["id"]: r for r in L.read_jsonl(L.RECORDS)}, L.read_jsonl(L.POINTS), L.Saved()
     out = {}
     for sid in sorted({p["source_id"] for p in points if p.get("status") != "rejected"}):
@@ -222,6 +243,8 @@ def recheck(source_ids=None):
 def on_newest(p, r, newest):
     """A computed point's inputs with each file that has a later copy replaced by the newest one; None when none has."""
     copies = {i["path"] for i in r.get("local", [])} | {c["path"] for c in r.get("captures", [])}
+    if len({i["path"] for i in p["compute"]["inputs"]} & copies) > 1:       # it compares copies with each other: nothing to move
+        return None
     inputs = [{k: v for k, v in i.items() if k in ("table", "at")} | {"path": newest if i["path"] in copies else i["path"]}
               for i in p["compute"]["inputs"]]
     return inputs if any(i["path"] == newest for i in inputs) and os.path.isfile(L.P(newest)) and T.kind(newest) else None
@@ -246,6 +269,11 @@ def cmd_recompute(a):
         sys.exit(f"no point {a.id!r}" if not p else f"{a.id} is quoted, not computed; use requote")
     r, c = recs[p["source_id"]], p["compute"]
     newest = newest_copy(r)
+    if p.get("gone_from") and not os.path.isfile(L.P(p["gone_from"])):
+        sys.exit(f"{a.id} is stale against {p['gone_from']}, which is not on this disk: fetch the saved copies before recomputing")
+    for i in c["inputs"]:
+        if not os.path.isfile(L.P(i["path"])):
+            sys.exit(f"{i['path']} is not on this disk: fetch the saved copies first")
     inputs = (newest and on_newest(p, r, newest)) or [{k: v for k, v in i.items() if k in ("table", "path", "at")} for i in c["inputs"]]
     cols, rows = run_or_exit(inputs, c["sql"])
     if not T.solid(rows):
@@ -466,30 +494,107 @@ def cmd_add(a):
     figure_note(p)
 
 
-def _values(strings):
-    """Numbers as comparable values: sign, thousands separators and a percent sign aside. Dates stay as written."""
+MONTHS = "January February March April May June July August September October November December".split()
+ISO_DATE = re.compile(r"(?<![\w-])\d{4}-\d\d-\d\d(?![\w-])")
+NUMBER = re.compile(r"(?<![\w.])(\d{1,3}(?:[   ]\d{3})+|\d[\d.,]*\d|\d)(?!\w)")
+
+
+def _readings(token):
+    """The values a number as written can mean. 44.7 and 1,203 are plain; 6.000 may be six or six thousand, and 2,5 is
+    the European 2.5, so an ambiguous form is accepted when either reading is in the evidence."""
+    s = re.sub(r"[   ]", "", token)
     out = set()
-    for s in strings:
-        s = str(s).replace(",", "").rstrip("%").lstrip("+-")
+
+    def add(x):
         try:
-            out.add(decimal.Decimal(s).normalize())
+            out.add(decimal.Decimal(x).normalize())
         except decimal.InvalidOperation:
-            out.add(s)
+            pass
+    dots, commas = s.count("."), s.count(",")
+    groups = lambda sep: all(len(g) == 3 for g in s.split(sep)[1:])
+    if dots and commas:                     # 1,234.56 or 1.234,56: the last mark is the decimal one
+        dec = "." if s.rfind(".") > s.rfind(",") else ","
+        add(s.replace("," if dec == "." else ".", "").replace(dec, "."))
+    elif commas:
+        if groups(","):
+            add(s.replace(",", ""))
+        if commas == 1:
+            add(s.replace(",", "."))
+    elif dots:
+        if dots == 1:
+            add(s)
+        if groups("."):
+            add(s.replace(".", ""))
+    else:
+        add(s)
     return out
 
 
-def unsupported_numbers(statement, c, date=""):
-    """Numbers the statement gives that are in neither the result, the query nor the point's date."""
+def _stated(statement, date=""):
+    """[(as written, readings)] for every number a statement gives. Left out: ordinals (1st), words that mix letters
+    and digits (an award id, p1023), a reference such as Section 508, and the point's own date written out."""
     import check_reports as CR              # imported here: check_reports itself imports this module
-    held = [v for r in c["result"] for v in r if isinstance(v, (int, float))]
-    text = " ".join(str(v) for r in c["result"] for v in r if isinstance(v, str))
-    held += list(CR.numbers(text)) + re.findall(r"\d+(?:\.\d+)?", c["sql"] + " " + text + " " + (date or ""))
-    held += CR.ISO.findall(c["sql"] + " " + text + " " + (date or ""))
-    have = _values(held)
-    prose = CR.clean(statement)
-    stated = set(CR.ISO.findall(prose)) | {m.group(1) for m in CR.NUM.finditer(CR.ISO.sub(" ", prose))
-                                           if m.group(2) not in ("st", "nd", "rd", "th")}       # single digits too; not 1st, 2nd
-    return sorted(n for n in stated if not _values([n]) & have)
+    text, out = statement, []
+    for d in ISO_DATE.findall(text):
+        out.append((d, {d}))
+    text = ISO_DATE.sub(" ", text)
+    m = re.fullmatch(r"(\d{4})(?:-(\d\d))?(?:-(\d\d))?", date or "")
+    if m:
+        y, mo, d = m.group(1), m.group(2), m.group(3)
+        month = MONTHS[int(mo) - 1] if mo else ""
+        if d:                               # 19 November 2026; November 19, 2026
+            text = re.sub(rf"\b0?{int(d)}(?:st|nd|rd|th)? {month} {y}\b|\b{month} 0?{int(d)}(?:st|nd|rd|th)?,? {y}\b", " ", text, flags=re.I)
+        if mo:
+            text = re.sub(rf"\b{month} {y}\b", " ", text, flags=re.I)
+    text = CR.REF.sub(" ", text)
+    text = re.sub(r"\b\d+(?:st|nd|rd|th)\b", " ", text)
+    for k in re.finditer(r"(?<![\w.])(\d[\d.,]*)(?:[kKmMbB]n?)\b", text):        # 45k, 3M: the number still needs evidence
+        out.append((k.group(0), _readings(k.group(1).rstrip(".,"))))
+    text = re.sub(r"(?<![\w.])\d[\d.,]*(?:[kKmMbB]n?)\b", " ", text)
+    text = re.sub(r"\b[A-Za-z]+(?:\.[A-Za-z]+)*-\d[\w-]*", " ", text)            # M-26-18, SA-CONTRIB-2026-269
+    text = re.sub(r"\b(?=\w*[A-Za-z_])(?=\w*\d)\w+\b", " ", text)                # 75FCMC22F0001, p1023, visits_2019
+    for k in NUMBER.finditer(text):
+        out.append((k.group(1), _readings(k.group(1))))
+    return out
+
+
+def _evidence(c, date=""):
+    """The values a computed point's evidence holds: its result, the literals its query filters on (comparisons, IN
+    lists, BETWEEN, and what is inside quoted strings), and the point's date and its year. A number the query only
+    calculates with (100.0 * x, round(x, 1), LIMIT 20) is not evidence."""
+    have = set()
+    for r in c["result"]:
+        for v in r:
+            if isinstance(v, (int, float)) and not isinstance(v, bool):
+                have |= _readings(repr(abs(v)) if isinstance(v, int) else format(abs(v), ".15g"))
+            elif isinstance(v, str):
+                have |= set(ISO_DATE.findall(v))
+                for k in NUMBER.finditer(ISO_DATE.sub(" ", v)):
+                    have |= _readings(k.group(1))
+    sql = re.sub(r"--[^\n]*|/\*.*?\*/", " ", c["sql"], flags=re.S)
+    for s in re.findall(r"'((?:[^']|'')*)'", sql):
+        have |= set(ISO_DATE.findall(s))
+        for d in ISO_DATE.findall(s):       # date >= '2026-01-01' is evidence for "in 2026"
+            have |= _readings(d[:4])
+        for k in NUMBER.finditer(ISO_DATE.sub(" ", s)):
+            have |= _readings(k.group(1))
+    bare = re.sub(r"'(?:[^']|'')*'", " '' ", sql)
+    lits = re.findall(r"(?:=|<>|!=|<=|>=|<|>)\s*-?(\d+(?:\.\d+)?)\b", bare)
+    for inner in re.findall(r"\bIN\s*\(([^()]*)\)", bare, flags=re.I):
+        lits += re.findall(r"(?<![\w.])\d+(?:\.\d+)?(?![\w.])", inner)
+    for lo, hi in re.findall(r"\bBETWEEN\s+-?(\d+(?:\.\d+)?)\s+AND\s+-?(\d+(?:\.\d+)?)", bare, flags=re.I):
+        lits += [lo, hi]
+    for x in lits:
+        have |= _readings(x)
+    if date:
+        have |= {date} | _readings(date[:4])
+    return have
+
+
+def unsupported_numbers(statement, c, date=""):
+    """Numbers the statement gives that are in neither the result, the query's filters nor the point's date."""
+    have = _evidence(c, date)
+    return sorted({written for written, readings in _stated(statement, date) if not readings & have})
 
 
 def covers(theirs, mine):
@@ -499,10 +604,18 @@ def covers(theirs, mine):
         return False
     count = lambda r: collections.Counter(json.dumps(T.tidy(v), ensure_ascii=False) for v in r)
     have, need = [count(r) for r in theirs], [count(r) for r in mine]
+    fits = [[i for i in range(len(have)) if not need[k] - have[i]] for k in range(len(need))]
+    taken = {}                              # checker row -> point row, grown one augmenting path at a time
 
-    def place(k, used):
-        return k == len(need) or any(i not in used and not need[k] - have[i] and place(k + 1, used | {i}) for i in range(len(have)))
-    return place(0, frozenset())
+    def place(k, seen):
+        for i in fits[k]:
+            if i not in seen:
+                seen.add(i)
+                if i not in taken or place(taken[i], seen):
+                    taken[i] = k
+                    return True
+        return False
+    return all(place(k, set()) for k in range(len(need)))
 
 
 def squash_sql(s):
@@ -532,6 +645,10 @@ def cmd_compute(a):
     if not T.solid(rows):
         sys.exit(f"the result is {T.render(cols, rows)}: a computed point needs at least one row and no NULL. An empty or NULL result "
                  "usually means a filter matched nothing; check the values with tools/q data")
+    unnamed = [x for x in cols if not re.fullmatch(r"[A-Za-z_]\w*", x)]
+    if unnamed:
+        sys.exit(f"name every column with AS (for example ... AS share): {unnamed[0]!r} is an expression, and the column names are shown "
+                 "to the checker in place of the query")
     for i in inputs:
         info = T.load(L.P(i["path"]), i.get("at"))[1]
         i.update(sha256=info["sha256"], rows=info["rows"])
@@ -553,6 +670,11 @@ def cmd_compute(a):
     with open(L.POINTS, "a", encoding="utf-8") as f:
         f.write(json.dumps(p, ensure_ascii=False) + "\n")
     print(json.dumps(p, ensure_ascii=False, indent=1))
+    said = set().union(*[r for _, r in _stated(a.point, a.date or "")] or [set()])
+    unsaid = [str(v) for r in rows for v in r if isinstance(v, (int, float)) and not _readings(format(abs(v), ".15g")) & said]
+    if unsaid:
+        notes.append(f"the result holds values the statement does not give ({', '.join(unsaid[:6])}). A checker must reproduce every "
+                     "recorded value: select only what the statement states, or state it")
     for note in notes:
         print("note: " + note, file=sys.stderr)
 
@@ -563,7 +685,7 @@ def computed_problems(p, r, saved):
     pid, c, bad = p["id"], p["compute"], []
     if not isinstance(c, dict) or any(k not in c for k in ("inputs", "sql", "columns", "result")) or not c["inputs"]:
         return [f"{pid}: compute needs inputs, sql, columns and result"], True
-    own = set(T.data_files(r, saved)) | {f for i in r.get("local", []) for f in saved.files(i["path"])}
+    own = {f for i in r.get("local", []) + r.get("captures", []) for f in saved.files(i["path"])}
     for i in c["inputs"]:
         if i.get("path") not in own:
             return [f"{pid}: {i.get('path')} is not one of the saved files of {r['id']}"], True
@@ -576,6 +698,9 @@ def computed_problems(p, r, saved):
     if rows != c["result"] or cols != c["columns"] or T.render(cols, rows) != p["quote"]:
         return [f"{pid}: the result no longer reproduces from {c['inputs'][0]['path']}: recorded {p['quote']!r}, now "
                 f"{T.render(cols, rows)!r} (the file changed, or the record was edited by hand)"], True
+    extra = unsupported_numbers(p["point"], c, p.get("date", ""))
+    if extra:
+        bad.append(f"{pid}: {', '.join(extra)} in its statement is not in the result, the query's filters or the point's date")
     if p["status"] == "checked":
         if not c.get("check_sql"):
             bad.append(f"{pid}: a computed point is checked with a second query (points.py review --status checked --sql ...)")
@@ -670,7 +795,7 @@ def cmd_review(a):
             a.saw = f"computed: {p['quote']}; the checker's query gave {T.render(cols, theirs)}: {a.sql.strip()}"
         ref = p["returned"] = log_row(a.log, dict(p, checked_by=a.by), "returned for rewording: " + a.result, a.saw)
         save(points)
-        print(json.dumps({"id": p["id"], "returned": ref, "status": p.get("status", "extracted"),
+        print(json.dumps({"id": p["id"], "result": "returned for rewording", "returned": ref,
                           "note": "logged; the point stays unchecked until its extractor rewords it and it is checked again"},
                          ensure_ascii=False, indent=1))
         return
@@ -688,6 +813,9 @@ def cmd_review(a):
                 inputs = T.inputs_for(r, L.Saved(), a.file, a.table, a.at)
             except T.Refused as x:
                 sys.exit(str(x))
+        for i in c["inputs"] + inputs:
+            if not os.path.isfile(L.P(i["path"])):
+                sys.exit(f"{i['path']} is not on this disk: a computed point is checked against the saved file")
         _, mine = run_or_exit(c["inputs"], c["sql"])
         cols, theirs = run_or_exit(inputs, a.sql)
         if not T.solid(theirs) or not covers(theirs, mine):
@@ -702,7 +830,7 @@ def cmd_review(a):
         a.saw = a.saw or f"computed: {p['quote']}; the checker's own query gave the same: {a.sql.strip()}"
         yours = T.render(cols, theirs)
     elif a.sql:
-        sys.exit("--sql is for checking a computed point")
+        sys.exit("--sql goes with --status checked or returned, on a computed point")
     p.update(status=a.status, checked_by=a.by)
     p.pop("returned", None)
     if a.check:
@@ -759,14 +887,8 @@ def main():
     s.add_argument("--not-a-conflict", action="store_true")
     sub.add_parser("check")
     a = ap.parse_args()
-    if a.cmd != "check":                    # one writer at a time: several checkers may review points side by side
-        try:
-            import fcntl
-            os.makedirs(L.P("data", "cache"), exist_ok=True)
-            lock = open(L.P("data", "cache", "points.lock"), "w")
-            fcntl.flock(lock, fcntl.LOCK_EX)        # held until this process ends
-        except (ImportError, OSError):
-            pass
+    if a.cmd != "check":
+        lock()
     if a.cmd == "add":
         cmd_add(a)
     elif a.cmd == "compute":
