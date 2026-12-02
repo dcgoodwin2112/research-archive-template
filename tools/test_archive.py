@@ -146,6 +146,17 @@ def test_add_saves_copy_and_unreviewed_record(e):
     assert len(r["captures"][0]["sha256"]) == 64
 
 
+def test_text_of_a_file_that_two_records_link(e):
+    data_setup(e, {"robots.txt": "User-agent: Amazonbot\nDisallow: /\n"})
+    recs = e.records()
+    one_file = dict(recs[0], id="scan-robots", title="One host's robots.txt, from the scan", url="https://a.example/robots.txt",
+                    local=[{"path": "sources/own--scan/robots.txt"}], flags=[])
+    e.set_records(recs + [one_file])
+    code, out = e.run("q", "text", "scan-robots")           # indexed under the dataset that holds it, readable from both records
+    assert code == 0 and "User-agent: Amazonbot" in out and "Method: three hosts" not in out, out
+    assert "User-agent: Amazonbot" in e.run("q", "text", "own-scan")[1]
+
+
 def test_remove_a_source_added_by_mistake(e):
     e.add_verified()
     e.add("page.html?wrong=1", "mistake")

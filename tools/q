@@ -406,7 +406,8 @@ def text(db, a):
     if not db.execute("SELECT 1 FROM sources WHERE id = ?", (a.id,)).fetchone():
         sys.exit(f"no source {a.id!r}")
     rows = db.execute("SELECT d.path, d.origin, d.heading, f.text FROM docs d JOIN docs_fts f ON f.rowid = d.id "
-                      "WHERE d.source_id = ? AND d.kind = 'source-copy' ORDER BY d.path, d.seq", (a.id,)).fetchall()
+                      "WHERE d.kind = 'source-copy' AND d.path IN (SELECT path FROM captures WHERE source_id = ?) "      # a file two records link is indexed once
+                      "ORDER BY d.path, d.seq", (a.id,)).fetchall()
     if not rows:
         sys.exit(f"no extracted text for {a.id!r}: link only, not downloaded, or not a text format")
     if a.section:                           # one section or PDF page: --section "Page 12"
