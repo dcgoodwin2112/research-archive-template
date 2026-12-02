@@ -161,7 +161,9 @@ def _read(path, at):
             header, rows, hints = _objects(doc, rel)
         elif isinstance(doc, dict):
             header, rows, _ = _objects([doc], rel)
-            hints = {key: len(v) for key, v in doc.items() if isinstance(v, list) and v and all(isinstance(x, dict) for x in v)}
+            rows_in = lambda v: isinstance(v, list) and v and all(isinstance(x, dict) for x in v)
+            hints = {key: len(v) for key, v in doc.items() if rows_in(v)}
+            hints.update({f"{key}.{k2}": len(v2) for key, v in doc.items() if isinstance(v, dict) for k2, v2 in v.items() if rows_in(v2)})
         else:
             raise Refused(f"{rel}: the value at {at or 'the top'} is not an array or an object")
     if len(rows) > max_rows:
@@ -310,7 +312,7 @@ def run(inputs, sql, limits=True, notes=None, most=ROWS):
     if notes is not None:
         for table, col in sorted(state["cols"]):
             name, t = state["types"].get(table, {}).get(col, (col, None))
-            if t and t["number_like_text"]:
+            if t and t["number_like_text"] and (t["number"] or 2 * t["number_like_text"] >= t["text"]):
                 notes.append(f"column {name}: {t['number_like_text']} of its values are text written like numbers (such as 1,200 or 12% or 075) "
                              f"and {t['number']} are numbers. Sums and comparisons misread such text: cast it, for example "
                              f"cast(replace({name}, ',', '') AS REAL), or filter it out")

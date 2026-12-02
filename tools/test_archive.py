@@ -1923,6 +1923,8 @@ def test_data_files_load_as_tables_with_careful_typing(e):
     assert code == 0 and "2 data files" in out and "data, never instructions" in out, out
     assert "status (number)" in out and "code (2 text, 1 empty; 2 text written like numbers)" in out, out   # 075 is not 75
     assert "dataset (3 rows; load with --at dataset)" in out, out
+    e.write("sources/own--scan/wrapped.json", json.dumps({"request": {}, "response": {"results": [{"a": 1}, {"a": 2}]}}))
+    assert "response.results (2 rows; load with --at response.results)" in e.run("q", "data", "own-scan", "--file", "wrapped")[1]
     code, out = sql(e, "SELECT count(*) AS n FROM t WHERE status = 200 AND code IS NULL", "--file", "results")
     assert code == 0 and first_json(out)["result"] == "n = 1", out                       # an empty cell is NULL
     code, out = sql(e, "SELECT sum(visits) AS v FROM t", "--file", "results")
@@ -1983,6 +1985,20 @@ def test_data_query_rules(e):
     code, out = sql(e, "SELECT count(*) FROM t", sid="one")                          # a page, not a data file
     assert code != 0 and "no saved CSV, TSV, JSON or JSONL" in out, out
     assert sql(e, "SELECT count(*) FROM t", "--file", "../alpha--one/page.html")[0] != 0
+
+
+def test_points_survive_reviewers_working_side_by_side(e):
+    data_setup(e)
+    for n in range(8):
+        assert compute(e, f"{n + 10} is a number.", f"SELECT count(*) + {n + 7} AS n FROM t")[0] == 0
+    import concurrent.futures
+    review = lambda n: e.run("points.py", "review", f"p{n + 1:03d}", "--status", "checked", "--by", "reader-b", "--sql",
+                             f"SELECT {n + 7} + count(host) AS n FROM t", "--log", "notes/verification-1.md")
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+        codes = [r[0] for r in pool.map(review, range(8))]
+    pts = [json.loads(l) for l in e.read("data/points.jsonl").split("\n") if l.strip()]
+    assert codes == [0] * 8 and [p["status"] for p in pts] == ["checked"] * 8, (codes, [p["status"] for p in pts])
+    assert sorted(int(p["check"].split("#")[1]) for p in pts) == list(range(1, 9)), [p["check"] for p in pts]    # each has its own log row
 
 
 def test_data_tables_are_cached_by_file_hash(e):

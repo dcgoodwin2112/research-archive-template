@@ -739,6 +739,14 @@ def main():
     s.add_argument("--not-a-conflict", action="store_true")
     sub.add_parser("check")
     a = ap.parse_args()
+    if a.cmd != "check":                    # one writer at a time: several checkers may review points side by side
+        try:
+            import fcntl
+            os.makedirs(L.P("data", "cache"), exist_ok=True)
+            lock = open(L.P("data", "cache", "points.lock"), "w")
+            fcntl.flock(lock, fcntl.LOCK_EX)        # held until this process ends
+        except (ImportError, OSError):
+            pass
     if a.cmd == "add":
         cmd_add(a)
     elif a.cmd == "compute":
