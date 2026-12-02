@@ -2485,6 +2485,11 @@ def test_statement_numbers_read_evidence_plainly_and_filters_in_any_form(e):
             ("day = '2026-11-19'", "5 hosts on 18 November 2026", ["18"]),
             ("round(x, 2) > y", "5 hosts and 2 more", ["2"])):
         assert PT.unsupported_numbers(statement, q(where)) == want, (where, PT.unsupported_numbers(statement, q(where)))
+    two = q("day BETWEEN '2026-11-01' AND '2026-11-19'")          # two dates in one month: each keeps its day
+    assert PT.unsupported_numbers("Between 1 November 2026 and 19 November 2026, 5 requests failed.", two) == []
+    assert PT.unsupported_numbers("Between 1 November 2026 and 18 November 2026, 5 requests failed.", two) == ["18"]
+    later = q("x > 0", inputs=[{"path": "sources/alpha--scan/page.2026-12-02.json"}])
+    assert PT.unsupported_numbers("In 2026, 5 hosts refused.", later) == ["2026"]         # a recaptured copy's date is not the data's year
     named = q("x > 0", inputs=[{"path": "sources/own--pop/NST-EST2024-POP.xlsx"}])
     assert PT.unsupported_numbers("The 2024 file has 5 rows.", named) == []               # the year in the file's name
     assert PT.unsupported_numbers("The 2023 file has 5 rows.", named) == ["2023"]
@@ -2495,11 +2500,19 @@ def test_results_recorded_before_the_precision_changed_still_reproduce(e):
     assert compute(e, "The mean status, divided for the test.", "SELECT avg(status) / 7 AS per_day FROM t")[0] == 0
     pts = e.read("data/points.jsonl")
     assert "38.2380952380952" in pts, pts
+    assert e.run("points.py", "review", "p001", "--status", "checked", "--by", "reader-b", "--sql", "SELECT avg(status * 1.0) / 7 AS again FROM t")[0] == 0
+    pts = e.read("data/points.jsonl")
     e.write("data/points.jsonl", pts.replace("38.2380952380952", "38.2380952"))         # as v0.3.0 stored it
-    code, out = e.run("points.py", "check")
-    assert code == 0 and "POINT PROBLEMS: 0" in out, out
-    e.write("data/points.jsonl", pts.replace("38.2380952380952", "38.2380953"))         # a different figure is still caught
+    code, out = e.run("points.py", "check")                 # no silent allowance: the check names the one command that settles it
+    assert code == 1 and "nine significant digits" in out and "points.py recompute p001" in out, out
+    code, out = e.run("points.py", "recompute", "p001")
+    p = first_json(out)
+    assert code == 0 and p["quote"] == "per_day = 38.2380952380952" and p["status"] == "checked" and p["compute"]["check_sql"], out
+    assert "POINT PROBLEMS: 0" in e.run("points.py", "check")[1]
+    e.write("data/points.jsonl", pts.replace("38.2380952380952", "38.2380953"))         # a different figure is a different matter
     assert "no longer reproduces" in e.run("points.py", "check")[1]
+    import points as PT
+    assert PT.nine([[12345678904, 0.5000000002, "x", 7]]) == [[12345678900, 0.5, "x", 7]]
     code, out = sql(e, "SELECT printf('%d', status) AS s FROM t ORDER BY 1", "--file", "results")
     assert code != 0 and "the function printf()" in out and "round(), CAST or ||" in out, out
 
@@ -2518,6 +2531,8 @@ def test_json_keys_named_like_notes_and_values_too_long_to_query(e):
     code, out = sql(e, "SELECT json_array_length(dataset) AS n FROM t", "--file", "big")
     if hasattr(sqlite3.Connection, "setlimit"):
         assert code != 0 and "longer than 10 MB" in out and "--at <key>" in out and "Traceback" not in out, out[-600:]
+        code, out = e.run("q", "data", "own-scan", "--file", "big")             # the listing still names the key to load
+        assert code == 0 and "no sample rows" in out and "dataset (60000 rows; load with --at dataset)" in out, out[-600:]
     else:
         assert code == 0 and first_json(out)["result"] == "n = 60000", out
     assert first_json(sql(e, "SELECT count(*) AS n FROM t", "--file", "big", "--at", "dataset")[1])["result"] == "n = 60000"
@@ -2531,6 +2546,7 @@ def test_workbook_edge_cases_are_refused_in_words(e):
     data_setup(e)
     ns = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"'
     make_xlsx(e.path("sources/own--scan/far.xlsx"), {"S": [["a", ("raw", '<c r="XFD1"><v>1</v></c>')]] + [[n] for n in range(300)]})
+    make_xlsx(e.path("sources/own--scan/styled.xlsx"), {"S": [["a", ("raw", '<c r="BGR1" s="1"/>')], [1]]})
     make_xlsx(e.path("sources/own--scan/cover.xlsx"), {"Cover": [], "Data": [["a"], [1]]})
     make_xlsx(e.path("sources/own--scan/rows.xlsx"), {"S": [["a"]]}, extra={
         "xl/worksheets/sheet1.xml": f'<?xml version="1.0"?><worksheet {ns}><sheetData><row r="2.0"><c r="A2"><v>1</v></c></row></sheetData></worksheet>'})
@@ -2542,6 +2558,10 @@ def test_workbook_edge_cases_are_refused_in_words(e):
     assert ": 1 row" in e.run("q", "data", "own-scan", "--file", "cover", "--at", "Data")[1]
     code, out = e.run("q", "data", "own-scan", "--file", "rows")
     assert "numbered '2.0'" in out and "Traceback" not in out, out
+    assert ": 1 row" in e.run("q", "data", "own-scan", "--file", "styled")[1]            # an empty formatted cell far to the right is no column
+    for bad in ("\u00b2", "x", "0"):
+        code, out = e.run("q", "data", "own-scan", "--file", "cover", "--header-row", bad)
+        assert code != 0 and "counting from 1" in out and "Traceback" not in out, (bad, out)
     assert sql(e, "SELECT count(*) AS n FROM t", "--file", "cover", "--at", "Data", "--header-row", "²")[0] != 0
 
 
@@ -2555,6 +2575,8 @@ def test_a_checkers_briefing_names_workbook_tables_in_a_form_that_runs(e):
     assert code == 0, out
     code, out = e.run("q", "points", "--blind", "p001")
     assert code == 0 and '--table "a=inventory.xlsx::All use cases" --header-row 2' in out, out
+    out = e.run("q", "data", "own-scan", "--table", "a=inventory::All use cases", "--header-row", "2")[1]
+    assert 'tools/q data own-scan --table "a=inventory::All use cases" --header-row 2 --sql' in out, out
 
 
 def test_rewriting_a_data_file_keeps_its_link_and_its_mode(e):

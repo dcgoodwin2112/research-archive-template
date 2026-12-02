@@ -113,6 +113,8 @@ def data(a):
         files = T.data_files(rec, saved)
         if not files:
             sys.exit(f"{a.id} has no saved CSV, TSV, JSON, JSONL or XLSX file on disk")
+        if a.header_row and (not re.fullmatch(r"[0-9]+", str(a.header_row)) or int(a.header_row) < 1):
+            sys.exit("--header-row takes the number of the row that holds the column names, counting from 1")
         head = lambda f: int(a.header_row) if a.header_row and T.kind(f) == "xlsx" else None
         if a.table:
             want = [(i["path"], i.get("at"), i.get("header_row")) for i in T.inputs_for(rec, saved, None, a.table, None, a.header_row)]
@@ -123,10 +125,14 @@ def data(a):
         for rel, at, header_row in want:
             try:
                 cache, info = T.load(L.P(rel), at, header_row)
-                cols, rows = T.run([{"table": "t", "path": L.P(rel), "at": at, "header_row": header_row}], "SELECT * FROM t LIMIT 3", limits=False)
             except T.Refused as x:
                 print(f"\n{rel}: not loaded: {x}")
                 continue
+            try:
+                cols, rows = T.run([{"table": "t", "path": L.P(rel), "at": at, "header_row": header_row}], "SELECT * FROM t LIMIT 3", limits=False)
+                unshown = ""
+            except T.Refused as x:          # a value too long to read: the columns and what is inside them can still be named
+                cols, rows, unshown = info["columns"], [], str(x)
 
             def col(c, k):                  # host (text)   visits (2 numbers, 1 text; 1 text written like a number)
                 kinds = [f"{k[n]} {n}" for n in ("number", "text", "empty") if k[n]]
@@ -145,6 +151,8 @@ def data(a):
             for r in rows[:0 if brief else 3 if len(cols) <= 8 else 1]:        # a wide table shows one row: the columns line already names them all
                 line = json.dumps({c: cut(v) for c, v in zip(cols, r) if v is not None}, ensure_ascii=False)
                 print("  sample: " + (line if len(line) <= 400 else line[:397] + "..."))
+            if unshown:
+                print(f"  no sample rows: {unshown}")
             hints, notes = info["arrays"], info.get("notes") or {}
             if notes.get("encoding"):
                 print("  not valid UTF-8, so read as Windows-1252: check any accented text against the file")
@@ -158,7 +166,7 @@ def data(a):
                 print("  arrays inside: " + ", ".join(f"{k} ({n} rows; load with --at {k})" for k, n in hints.items()))
         if len(files) > len(want) and not a.file and not a.table:
             print(f"\n{len(files) - len(want)} more not shown; name one with --file. All: " + ", ".join(os.path.basename(f) for f in files)[:1500])
-        named = (" " + " ".join(f"--table {t}" for t in a.table) if a.table else (f" --file {a.file}" if a.file else
+        named = (" " + " ".join(f'--table "{t}"' for t in a.table) if a.table else (f" --file {a.file}" if a.file else
                  ' --file "part of one file\'s name"' if len(files) > 1 else "") + (f' --at "{a.at}"' if a.at else "")) + (
                  f" --header-row {a.header_row}" if a.header_row else "")
         table = a.table[0].split("=")[0] if a.table else "t"

@@ -307,6 +307,7 @@ def _connect(inputs):
     con.execute(f"PRAGMA hard_heap_limit = {HEAP}")     # one query cannot take the machine's memory (SQLite 3.31+; ignored before)
     try:
         for i in inputs:
+            at = i
             cache, info = load(i["path"], i.get("at"), i.get("header_row"))
             types[i["table"].lower()] = {c.lower(): (c, t) for c, t in info["types"].items()}
             con.execute("ATTACH DATABASE ? AS src", (cache,))
@@ -315,7 +316,7 @@ def _connect(inputs):
             con.execute("DETACH DATABASE src")
     except (MemoryError, sqlite3.Error) as x:
         con.close()
-        raise Refused(f"{os.path.relpath(inputs[0]['path'], L.ROOT)}: too large to hold in memory for a query ({str(x)[:120] or 'out of memory'})")
+        raise Refused(f"{os.path.relpath(at['path'], L.ROOT)}: could not be copied into memory for a query ({str(x)[:120] or 'out of memory'})")
     if hasattr(con, "setlimit"):                        # Python 3.11+: a query reads or builds no single string or blob beyond 10 MB.
         con.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, BIG)  # Set after the copy: a file may hold a larger value, which a query then cannot read
     state = {"read": set(), "cols": set(), "denied": "", "deadline": 0.0, "ticks": 0, "types": types}

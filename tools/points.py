@@ -293,6 +293,10 @@ def cmd_recompute(a):
     if extra:
         sys.exit(f"the query now gives {T.render(cols, rows)}, and {', '.join(extra)} in the statement is no longer in it: "
                  "give the corrected statement with --point \"...\"")
+    if nine(rows) == c["result"] and inputs == c["inputs"] and not a.point:      # the same figure, written with more digits
+        p.update(quote=T.render(cols, rows), compute=c | {"result": rows})
+        save(points)
+        return print(json.dumps({k: p[k] for k in ORDER if k in p}, ensure_ascii=False, indent=1))
     p.update(point=statement, quote=T.render(cols, rows), compute=new, path=inputs[0]["path"], status="extracted")
     for k in ("gone_from", "gone_on", "now", "historical", "checked_by", "check", "returned"):
         p.pop(k, None)
@@ -541,19 +545,23 @@ def _plain(x):
         return set()
 
 
-def _written_out(text, date):
-    """text without the written forms of an ISO date (YYYY, YYYY-MM or YYYY-MM-DD): 19 November 2026,
-    Nov. 19, 2026, November 2026."""
-    m = re.fullmatch(r"(\d{4})(?:-(\d\d))?(?:-(\d\d))?", date or "")
-    if not m or not m.group(2) or not 1 <= int(m.group(2)) <= 12:
-        return text
-    y, mo, d = m.group(1), m.group(2), m.group(3)
-    full = MONTHS[int(mo) - 1]
-    month = full if len(full) <= 4 else rf"(?:{full}|{full[:3]}\.?|{full[:4]}\.?)"        # November, Nov, Nov., Sept.
-    if d:
-        day = rf"0?{int(d)}(?:st|nd|rd|th)?"
-        text = re.sub(rf"\b{day} {month} {y}\b|\b{month} {day},? {y}\b", " ", text, flags=re.I)
-    return re.sub(rf"\b{month} {y}\b", " ", text, flags=re.I)
+def _written_out(text, dates):
+    """text without the written forms of ISO dates (YYYY-MM or YYYY-MM-DD): 19 November 2026, Nov. 19, 2026,
+    November 2026. Every day form goes first, so that one date's month and year do not take another's."""
+    forms = []
+    for date in dates:
+        m = re.fullmatch(r"(\d{4})-(\d\d)(?:-(\d\d))?", date or "")
+        if m and 1 <= int(m.group(2)) <= 12:
+            full = MONTHS[int(m.group(2)) - 1]
+            month = full if len(full) <= 4 else rf"(?:{full}|{full[:3]}\.?|{full[:4]}\.?)"        # November, Nov, Nov., Sept.
+            forms.append((m.group(1), month, m.group(3)))
+    for y, month, d in forms:
+        if d:
+            day = rf"0?{int(d)}(?:st|nd|rd|th)?"
+            text = re.sub(rf"\b{day} {month} {y}\b|\b{month} {day},? {y}\b", " ", text, flags=re.I)
+    for y, month, d in forms:
+        text = re.sub(rf"\b{month} {y}\b", " ", text, flags=re.I)
+    return text
 
 
 def _stated(statement, date="", dates=()):
@@ -565,8 +573,7 @@ def _stated(statement, date="", dates=()):
     for d in ISO_DATE.findall(text):
         out.append((d, {d}))
     text = ISO_DATE.sub(" ", text)
-    for d in [date, *sorted(dates)]:
-        text = _written_out(text, d)
+    text = _written_out(text, [date, *sorted(dates)])
     text = CR.REF.sub(" ", text)
     text = re.sub(r"\b\d+(?:st|nd|rd|th)\b", " ", text)
     for k in re.finditer(r"(?<![\w.])(\d[\d.,]*)(?:[kKmMbB]n?)\b", text):        # 45k, 3M: the number still needs evidence
@@ -627,7 +634,7 @@ def _evidence(c, date=""):
     for x in lits:
         have |= _plain(x)
     for i in c.get("inputs", []):           # NST-EST2024-POP.xlsx: "the 2024 file"
-        for y in re.findall(r"(?<!\d)(?:19|20)\d\d(?!\d)", os.path.basename(i.get("path", ""))):
+        for y in re.findall(r"(?<!\d)(?:19|20)\d\d(?!\d)", ISO_DATE.sub(" ", os.path.basename(i.get("path", "")))):     # not page.2026-12-02.json
             have |= _plain(y)
     for d in dates:                         # date >= '2026-01-01' is evidence for "in 2026"
         have |= {d} | _plain(d[:4])
@@ -754,8 +761,8 @@ def cmd_compute(a):
 
 
 def nine(rows):
-    """A result as the tools recorded it before v0.3.1: floats at nine significant digits."""
-    return [[T.tidy(float(f"{v:.9g}")) if isinstance(v, float) else v for v in r] for r in rows]
+    """A result as the tools recorded it before v0.3.1: numbers at nine significant digits."""
+    return [[T.tidy(float(f"{v:.9g}")) if isinstance(v, (int, float)) and not isinstance(v, bool) else v for v in r] for r in rows]
 
 
 def computed_problems(p, r, saved):
@@ -774,10 +781,9 @@ def computed_problems(p, r, saved):
         cols, rows = T.run(T.absolute(c["inputs"]), c["sql"])
     except T.Refused as x:
         return [f"{pid}: its query is refused: {x}"], True
-    if rows != c["result"] and nine(rows) == c["result"]:       # recorded before v0.3.1, at nine significant digits
-        rows, old = c["result"], True
-    else:
-        old = False
+    if rows != c["result"] and nine(rows) == c["result"] and cols == c["columns"]:
+        return [f"{pid}: its result was recorded at nine significant digits by an earlier version of the tools ({p['quote']}; now "
+                f"{T.render(cols, rows)}). Run: python3 -I tools/points.py recompute {pid} (the figure is the same, so its check is kept)"], True
     if rows != c["result"] or cols != c["columns"] or T.render(cols, rows) != p["quote"]:
         return [f"{pid}: the result no longer reproduces from {c['inputs'][0]['path']}: recorded {p['quote']!r}, now "
                 f"{T.render(cols, rows)!r} (the file changed, or the record was edited by hand)"], True
@@ -792,7 +798,7 @@ def computed_problems(p, r, saved):
         else:
             try:
                 _, again = T.run(T.absolute(c.get("check_inputs") or c["inputs"]), c["check_sql"])
-                if not covers(nine(again) if old else again, rows):
+                if not covers(again, rows):
                     bad.append(f"{pid}: the checker's query now gives {T.render(cols, again)!r}, the point's {p['quote']!r}")
             except T.Refused as x:
                 bad.append(f"{pid}: the checker's query is refused: {x}")

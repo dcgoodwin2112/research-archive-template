@@ -155,10 +155,10 @@ def read(path, sheet=None, header_row=1, limit=50 * 1024 * 1024, max_rows=1_000_
                     continue
                 m = CELL.fullmatch(c.get("r") or "")
                 col = _column(m.group(1)) if m else col + 1
-                if col >= WIDEST:               # refused here, before a far-off cell makes every row that wide
-                    raise Unreadable(f"a cell is in column {col + 1:,}; more than {WIDEST:,} columns is not a table these tools load")
                 v = _value(c, strings)
                 if v is not None:
+                    if col >= WIDEST:           # refused here, before a far-off cell makes every row that wide
+                        raise Unreadable(f"a cell is in column {col + 1:,}; more than {WIDEST:,} columns is not a table these tools load")
                     cells[col] = v
             if cells:
                 grid[r] = cells

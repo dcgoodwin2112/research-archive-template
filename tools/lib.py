@@ -68,12 +68,17 @@ def write_jsonl(path, rows):
     text = "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows)
     tmp = f"{path}.{os.getpid()}.tmp"
     try:
-        with open(tmp, "w", encoding="utf-8") as f:
-            f.write(text)
+        f = open(tmp, "w", encoding="utf-8")
     except OSError:                         # the directory cannot take a new file: write the file itself
         with open(path, "w", encoding="utf-8") as f:
             f.write(text)
         return
+    try:
+        with f:
+            f.write(text)
+    except OSError:                         # a full disk: the file itself is untouched
+        os.remove(tmp)
+        raise
     if os.path.exists(path):
         shutil.copymode(path, tmp)
     os.replace(tmp, path)
