@@ -73,7 +73,7 @@ Without `--dry-run` it replaces the archive's `tools/`, shipped queries, skeleto
 |---|---|
 | `python3 -I tools/add_source.py <url> --theme "..." --type ...` | One request, saves the copy, appends an `unreviewed` record; `--from-file` takes a copy you saved by hand |
 | `python3 -I tools/add_source.py --own sources/own--<name>/ --title "..." --theme "..." --type ...` | Records a dataset the archive produced itself |
-| `python3 -I tools/review.py <id> --verification verified --summary "..."` | Edits a record; `--attach` stores a hand-saved copy for a link-only record |
+| `python3 -I tools/review.py <id> --verification verified --summary "..."` | Edits a record; `--attach` stores a hand-saved copy for a link-only record; `--remove` takes out a source added by mistake |
 | `python3 -I tools/points.py add <id> --point "..." --quote "..."` | Records one key point; refuses a quote that is not in the saved copy |
 | `python3 -I tools/points.py review <point-id> --status checked --by <name> --log notes/<file>.md` | A second reader's verdict, logged; `reword` corrects a point's statement |
 | `tools/q data <id>`, then `python3 -I tools/points.py compute <id> --point "..." --sql "SELECT ..."` | A figure worked out from a saved CSV or JSON file: the query is re-run on every check, and a second reader confirms it with a query of their own |

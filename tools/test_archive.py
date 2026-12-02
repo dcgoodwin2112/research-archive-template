@@ -146,6 +146,26 @@ def test_add_saves_copy_and_unreviewed_record(e):
     assert len(r["captures"][0]["sha256"]) == 64
 
 
+def test_remove_a_source_added_by_mistake(e):
+    e.add_verified()
+    e.add("page.html?wrong=1", "mistake")
+    point(e)
+    code, out = e.run("review.py", "one", "--remove")
+    assert code != 0 and "referred to by p001" in out, out                      # evidence rests on it: kept
+    assert e.run("review.py", "mistake", "--delete-files")[0] != 0
+    code, out = e.run("review.py", "mistake", "--remove")
+    res = first_json(out)
+    assert code == 0 and res["files_left_in_place"] == ["sources/alpha--mistake"] and res["files_deleted"] == [], out
+    assert [r["id"] for r in e.records()] == ["one"] and "alpha--mistake" not in e.read("data/captures.jsonl")
+    assert os.path.isdir(e.path("sources/alpha--mistake"))
+    code, out = e.run("captures.py", "verify")
+    assert code == 0 and "0 missing" in out and "0 new" in out, out             # the manifest has no orphan rows
+    e.add("page.html?wrong=2", "mistake-2")
+    res = first_json(e.run("review.py", "mistake-2", "--remove", "--delete-files")[1])
+    assert res["files_deleted"] == ["sources/alpha--mistake-2"] and not os.path.exists(e.path("sources/alpha--mistake-2")), res
+    assert e.add("page.html?wrong=1", "again")[0] == 0                          # the address is free again
+
+
 def test_add_refuses_duplicate_url(e):
     e.add()
     code, out = e.add("page.html", "two")

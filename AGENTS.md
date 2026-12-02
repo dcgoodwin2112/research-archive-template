@@ -109,6 +109,7 @@ python3 -I tools/points.py compute <id> --point "One statement." --sql "SELECT .
   - the page dropped the claim but the point matters as history: `python3 -I tools/points.py keep <point-id> --reason "..."`;
   - no longer true or useful: `python3 -I tools/points.py review <point-id> --status rejected --by <name>`.
   Then recheck any fact listed by `tools/q facts --stale`.
+- A source added by mistake (a wrong address, the wrong page): `python3 -I tools/review.py <id> --remove`. It refuses while a point, fact or question refers to the source, and leaves the saved files where they are (`--delete-files` removes them). Keep a source that was right but is no longer wanted: its record stops it being added again.
 - `python3 -I tools/link_check.py` runs only when a person asks.
 - Run `python3 -I tools/captures.py update` only after placing files under `sources/` by hand.
 

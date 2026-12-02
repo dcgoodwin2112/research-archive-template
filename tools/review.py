@@ -5,6 +5,7 @@ Usage: python3 -I tools/review.py <id> [--verification verified|secondary|snippe
          [--publisher ...] [--date "free text or YYYY-MM-DD"] [--sort-date YYYY-MM-DD] [--modified YYYY-MM-DD]
          [--summary ...] [--credibility-note ...] [--type T] [--theme NAME ...] [--flag NAME ...]
          [--attach PATH]
+       python3 -I tools/review.py <id> --remove [--delete-files]
 
 - Only the fields given change. --theme and --flag replace the whole list (first theme is primary).
 - --date written YYYY, YYYY-MM or YYYY-MM-DD also sets sort_date (unknown parts as 00) unless --sort-date is given.
@@ -12,13 +13,44 @@ Usage: python3 -I tools/review.py <id> [--verification verified|secondary|snippe
 - --attach PATH: for a link-only record, store a copy a person saved by hand (for example from their own browser
   after the site refused the tools). The file is copied as bytes into sources/, the record gains `local` and a
   capture marked as saved by hand, and its link-only reason is removed.
+- --remove: take out a source added by mistake (a wrong address, the wrong page). Refused while a key point, fact
+  or open question refers to it. The record and its rows in the capture manifest go; the saved files stay where
+  they are unless --delete-files is given. A source that was right but is no longer wanted is better kept: its
+  record is what stops it being added again.
 Values are checked against archive.json. Prints the updated record as JSON.
 """
-import argparse, json, os, re, sys
+import argparse, json, os, re, shutil, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lib as L
 import captures
+
+
+def remove(r, recs, delete_files):
+    rid = r["id"]
+    used = [p["id"] for p in L.read_jsonl(L.POINTS) if p.get("source_id") == rid]
+    used += [f["id"] for f in L.read_jsonl(L.FACTS) if rid in f.get("source_ids", [])]
+    used += [q["id"] for q in L.read_jsonl(L.QUESTIONS) if rid in q.get("source_ids", [])]
+    if used:
+        sys.exit(f"{rid} is referred to by {', '.join(used[:12])}{' and more' if len(used) > 12 else ''}. Withdraw or repoint those "
+                 "first (points.py withdraw; a fact's source_ids; a question's sources), or keep the record")
+    top = lambda x: {"/".join(i["path"].split("/")[:2]) for i in x.get("local", []) + x.get("captures", []) if i["path"].startswith("sources/")}
+    mine = top(r)
+    shared = {d for x in recs if x is not r for d in top(x)} & mine
+    L.write_jsonl(L.RECORDS, [L.ordered(x) for x in recs if x is not r])
+    gone = sorted(mine - shared)
+    L.write_jsonl(L.MANIFEST, [e for e in L.read_jsonl(L.MANIFEST) if not any(e["path"].startswith(d + "/") for d in gone)])
+    deleted = []
+    for d in gone:
+        full = L.P(d)
+        if delete_files and os.path.isdir(full) and os.path.realpath(full).startswith(os.path.realpath(L.P("sources")) + os.sep):
+            shutil.rmtree(full)
+            deleted.append(d)
+    print(json.dumps({"removed": rid, "manifest_rows_dropped_for": gone, "files_deleted": deleted,
+                      "files_left_in_place": [d for d in gone if d not in deleted and os.path.isdir(L.P(d))],
+                      "folder_shared_with_another_record": sorted(shared),
+                      "next": "run the build that follows a record change (tools/check.sh says which) before committing"},
+                     ensure_ascii=False, indent=1))
 
 
 def main():
@@ -32,11 +64,17 @@ def main():
         ap.add_argument("--" + f)
     ap.add_argument("--theme", action="append")
     ap.add_argument("--flag", action="append", choices=cfg.get("flags", []))
+    ap.add_argument("--remove", action="store_true", help="take out a source added by mistake")
+    ap.add_argument("--delete-files", action="store_true", help="with --remove: also delete its folder under sources/")
     a = ap.parse_args()
     recs = L.read_jsonl(L.RECORDS)
     r = next((x for x in recs if x["id"] == a.id), None)
     if not r:
         sys.exit(f"no record {a.id!r}")
+    if a.remove:
+        return remove(r, recs, a.delete_files)
+    if a.delete_files:
+        sys.exit("--delete-files goes with --remove")
     for t in a.theme or []:
         if t not in themes:
             sys.exit(f"unknown theme {t!r}; one of: " + "; ".join(themes))
