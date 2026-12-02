@@ -49,7 +49,7 @@ def remove(r, recs, delete_files):
     print(json.dumps({"removed": rid, "manifest_rows_dropped_for": gone, "files_deleted": deleted,
                       "files_left_in_place": [d for d in gone if d not in deleted and os.path.isdir(L.P(d))],
                       "folder_shared_with_another_record": sorted(shared),
-                      "next": "run the build that follows a record change (tools/check.sh says which) before committing"},
+                      "next": "run tools/check.sh before committing: it rebuilds the index without this record"},
                      ensure_ascii=False, indent=1))
 
 

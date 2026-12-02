@@ -145,13 +145,13 @@ def data(a):
             for r in rows[:0 if brief else 3 if len(cols) <= 8 else 1]:        # a wide table shows one row: the columns line already names them all
                 line = json.dumps({c: cut(v) for c, v in zip(cols, r) if v is not None}, ensure_ascii=False)
                 print("  sample: " + (line if len(line) <= 400 else line[:397] + "..."))
-            hints = dict(info["arrays"])
-            if hints.pop("encoding", ""):
+            hints, notes = info["arrays"], info.get("notes") or {}
+            if notes.get("encoding"):
                 print("  not valid UTF-8, so read as Windows-1252: check any accented text against the file")
-            if "sheets" in hints:           # a workbook: which sheet this is, the others, and a header row that looks like a title
-                others = [s for s in hints["sheets"] if s != hints["sheet"]]
-                print(f"  sheet: {hints['sheet']}" + (f"; other sheets (load with --at \"name\"): {', '.join(others)}" if others else ""))
-                filled, width = hints["header_cells"]
+            if "sheets" in notes:           # a workbook: which sheet this is, the others, and a header row that looks like a title
+                others = [s for s in notes["sheets"] if s != notes["sheet"]]
+                print(f"  sheet: {notes['sheet']}" + (f"; other sheets (load with --at \"name\"): {', '.join(others)}" if others else ""))
+                filled, width = notes["header_cells"]
                 if width > 2 and filled * 2 < width:
                     print(f"  row {header_row or 1} has {filled} of {width} cells filled, so it may be a title: give the row that holds the column names with --header-row")
             elif hints:
@@ -178,7 +178,7 @@ def blind(pid):
         words = " ".join(re.findall(r"\w+", p["quote"])[:6])     # plain words: punctuation in a quote may sit differently in the text
         return print("\n".join([
             f"Point {pid} ({p['status']}), source {p['source_id']}, extracted by {p.get('extracted_by', 'unnamed')}.",
-            f"Statement: {p['point']}" + (f" (dated {p['date']})" if p.get("date") else ""),
+            f"Statement: {p['point']}" + (f" (date of what it describes: {p['date']})" if p.get("date") else ""),
             f"Quotation it rests on: \"{p['quote']}\"" + (f" ({p['where']})" if p.get("where") else ""),
             "",
             "To check it: read the quotation where it stands in the saved copy, with the text around it, and judge whether the",
@@ -200,10 +200,12 @@ def blind(pid):
         i = c["inputs"][0]
         files = f"--file {name(i)}" + (f" --at \"{i['at']}\"" if i.get("at") else "") + (f" --header-row {i['header_row']}" if i.get("header_row") else "")
     else:
-        files = " ".join(f"--table {i['table']}={name(i)}" + ("::" + i["at"] if i.get("at") else "") for i in c["inputs"])
+        files = " ".join(f"--table \"{i['table']}={name(i)}" + ("::" + i["at"] if i.get("at") else "") + '"' for i in c["inputs"])
+        rows_at = {i["header_row"] for i in c["inputs"] if i.get("header_row")}
+        files += f" --header-row {rows_at.pop()}" if len(rows_at) == 1 else ""
     print("\n".join([
         f"Point {pid} ({p['status']}), source {p['source_id']}, worked out by {p.get('extracted_by', 'unnamed')}.",
-        f"Statement: {p['point']}" + (f" (dated {p['date']})" if p.get("date") else ""),
+        f"Statement: {p['point']}" + (f" (date of what it describes: {p['date']})" if p.get("date") else ""),
         "Data files: " + "; ".join(f"table {i['table']} = {i['path']}" + T.place(i)
                                    + (f" (fetched {fetched[i['path']]})" if fetched.get(i["path"]) else "") for i in c["inputs"]),
         f"Its result has {len(c['result'])} row{'s' if len(c['result']) != 1 else ''} of {len(c['columns'])} value{'s' if len(c['columns']) != 1 else ''}: "

@@ -287,7 +287,7 @@ def cmd_recompute(a):
         i.update(sha256=info["sha256"], rows=info["rows"])
     if rows == c["result"] and inputs == c["inputs"] and not a.point:
         sys.exit(f"{a.id}: nothing changed; the query still gives {p['quote']} on the same file")
-    new = {"inputs": inputs, "sql": c["sql"], "columns": cols, "result": rows}
+    new = {"inputs": inputs, "sql": c["sql"], "columns": cols, "result": rows} | ({"like": c["like"]} if c.get("like") else {})
     statement = (a.point or p["point"]).strip()
     extra = unsupported_numbers(statement, new, p.get("date", ""))
     if extra:
@@ -533,22 +533,40 @@ def _readings(token):
     return out
 
 
-def _stated(statement, date=""):
+def _plain(x):
+    """The one value a number written by a program means: a result value, a literal in the query."""
+    try:
+        return {decimal.Decimal(str(x)).normalize()}
+    except decimal.InvalidOperation:
+        return set()
+
+
+def _written_out(text, date):
+    """text without the written forms of an ISO date (YYYY, YYYY-MM or YYYY-MM-DD): 19 November 2026,
+    Nov. 19, 2026, November 2026."""
+    m = re.fullmatch(r"(\d{4})(?:-(\d\d))?(?:-(\d\d))?", date or "")
+    if not m or not m.group(2) or not 1 <= int(m.group(2)) <= 12:
+        return text
+    y, mo, d = m.group(1), m.group(2), m.group(3)
+    full = MONTHS[int(mo) - 1]
+    month = full if len(full) <= 4 else rf"(?:{full}|{full[:3]}\.?|{full[:4]}\.?)"        # November, Nov, Nov., Sept.
+    if d:
+        day = rf"0?{int(d)}(?:st|nd|rd|th)?"
+        text = re.sub(rf"\b{day} {month} {y}\b|\b{month} {day},? {y}\b", " ", text, flags=re.I)
+    return re.sub(rf"\b{month} {y}\b", " ", text, flags=re.I)
+
+
+def _stated(statement, date="", dates=()):
     """[(as written, readings)] for every number a statement gives. Left out: ordinals (1st), words that mix letters
-    and digits (an award id, p1023), a reference such as Section 508, and the point's own date written out."""
+    and digits (an award id, p1023), a reference such as Section 508, and a date written out when it is the point's
+    own or one the evidence holds (dates)."""
     import check_reports as CR              # imported here: check_reports itself imports this module
     text, out = statement, []
     for d in ISO_DATE.findall(text):
         out.append((d, {d}))
     text = ISO_DATE.sub(" ", text)
-    m = re.fullmatch(r"(\d{4})(?:-(\d\d))?(?:-(\d\d))?", date or "")
-    if m:
-        y, mo, d = m.group(1), m.group(2), m.group(3)
-        month = MONTHS[int(mo) - 1] if mo else ""
-        if d:                               # 19 November 2026; November 19, 2026
-            text = re.sub(rf"\b0?{int(d)}(?:st|nd|rd|th)? {month} {y}\b|\b{month} 0?{int(d)}(?:st|nd|rd|th)?,? {y}\b", " ", text, flags=re.I)
-        if mo:
-            text = re.sub(rf"\b{month} {y}\b", " ", text, flags=re.I)
+    for d in [date, *sorted(dates)]:
+        text = _written_out(text, d)
     text = CR.REF.sub(" ", text)
     text = re.sub(r"\b\d+(?:st|nd|rd|th)\b", " ", text)
     for k in re.finditer(r"(?<![\w.])(\d[\d.,]*)(?:[kKmMbB]n?)\b", text):        # 45k, 3M: the number still needs evidence
@@ -561,43 +579,67 @@ def _stated(statement, date=""):
     return out
 
 
+def _sql_parts(sql):
+    """(quoted strings, quoted names, what is left) of a query, comments dropped. Read left to right, so that `--`
+    inside a string is not taken for a comment."""
+    strings, names, rest = [], [], []
+    for m in re.finditer(r"'((?:[^']|'')*)'|\"((?:[^\"]|\"\")*)\"|--[^\n]*|/\*.*?\*/|([^'\"/-]+|.)", sql, flags=re.S):
+        if m.group(1) is not None:
+            strings.append(m.group(1)), rest.append(" '' ")
+        elif m.group(2) is not None:
+            names.append(m.group(2)), rest.append(' "" ')
+        else:
+            rest.append(m.group(3) or " ")
+    return strings, names, "".join(rest)
+
+
 def _evidence(c, date=""):
-    """The values a computed point's evidence holds: its result, the literals its query filters on (comparisons, IN
-    lists, BETWEEN, and what is inside quoted strings), and the point's date and its year. A number the query only
-    calculates with (100.0 * x, round(x, 1), LIMIT 20) is not evidence."""
-    have = set()
+    """(values, dates) a computed point's evidence holds: its result; the literals its query filters on (either side
+    of a comparison, IN lists, BETWEEN) and what is inside its quoted strings and quoted column names; a year in an
+    input file's name; the point's date and its year. A number the query only calculates with (100.0 * x,
+    round(x, 1), LIMIT 20) is not evidence. dates are the ISO dates found, for dates the statement writes out."""
+    have, dates = set(), set()
     for r in c["result"]:
         for v in r:
             if isinstance(v, (int, float)) and not isinstance(v, bool):
-                have |= _readings(repr(abs(v)) if isinstance(v, int) else format(abs(v), ".15g"))
+                have |= _plain(repr(abs(v)) if isinstance(v, int) else format(abs(v), ".15g"))     # 0.125 is not 125
             elif isinstance(v, str):
-                have |= set(ISO_DATE.findall(v))
+                dates |= set(ISO_DATE.findall(v))
                 for k in NUMBER.finditer(ISO_DATE.sub(" ", v)):
                     have |= _readings(k.group(1))
-    sql = re.sub(r"--[^\n]*|/\*.*?\*/", " ", c["sql"], flags=re.S)
-    for s in re.findall(r"'((?:[^']|'')*)'", sql):
-        have |= set(ISO_DATE.findall(s))
-        for d in ISO_DATE.findall(s):       # date >= '2026-01-01' is evidence for "in 2026"
-            have |= _readings(d[:4])
+    strings, names, bare = _sql_parts(c["sql"])
+    for s in strings:
+        dates |= set(ISO_DATE.findall(s))
         for k in NUMBER.finditer(ISO_DATE.sub(" ", s)):
             have |= _readings(k.group(1))
-    bare = re.sub(r"'(?:[^']|'')*'", " '' ", sql)
-    lits = re.findall(r"(?:=|<>|!=|<=|>=|<|>)\s*-?(\d+(?:\.\d+)?)\b", bare)
-    for inner in re.findall(r"\bIN\s*\(([^()]*)\)", bare, flags=re.I):
-        lits += re.findall(r"(?<![\w.])\d+(?:\.\d+)?(?![\w.])", inner)
-    for lo, hi in re.findall(r"\bBETWEEN\s+-?(\d+(?:\.\d+)?)\s+AND\s+-?(\d+(?:\.\d+)?)", bare, flags=re.I):
-        lits += [lo, hi]
+    for s in names:                         # SELECT "2023" FROM t: the column is named for its year
+        for k in NUMBER.finditer(s):
+            have |= _readings(k.group(1))
+    num, op = r"-?(\d+(?:\.\d+)?)", r"(?:=|<>|!=|<=|>=|<|>)"
+    lits = []
+    for text in (bare, re.sub(rf"(?<!\w)\(\s*({num})\s*\)", r" \1 ", bare)):      # year = (2020), BETWEEN (2019) AND (2022)
+        lits += re.findall(rf"{op}\s*{num}\b", text)
+        lits += re.findall(rf"(?:^|\(|\b(?:WHERE|AND|OR|ON|WHEN|HAVING|NOT)\s)\s*{num}\s*{op}", text, flags=re.I)    # 2019 <= year
+        for inner in re.findall(r"\bIN\s*\(([^()]*)\)", text, flags=re.I):
+            lits += re.findall(r"(?<![\w.])\d+(?:\.\d+)?(?![\w.])", inner)
+        for lo, hi in re.findall(rf"\bBETWEEN\s+{num}\s+AND\s+{num}", text, flags=re.I):
+            lits += [lo, hi]
     for x in lits:
-        have |= _readings(x)
+        have |= _plain(x)
+    for i in c.get("inputs", []):           # NST-EST2024-POP.xlsx: "the 2024 file"
+        for y in re.findall(r"(?<!\d)(?:19|20)\d\d(?!\d)", os.path.basename(i.get("path", ""))):
+            have |= _plain(y)
+    for d in dates:                         # date >= '2026-01-01' is evidence for "in 2026"
+        have |= {d} | _plain(d[:4])
     if date:
-        have |= {date} | _readings(date[:4])
-    return have
+        have |= {date} | _plain(date[:4])
+    return have, dates
 
 
 def unsupported_numbers(statement, c, date=""):
     """Numbers the statement gives that are in neither the result, the query's filters nor the point's date."""
-    have = _evidence(c, date)
-    return sorted({written for written, readings in _stated(statement, date) if not readings & have})
+    have, dates = _evidence(c, date)
+    return sorted({written for written, readings in _stated(statement, date, dates) if not readings & have})
 
 
 def covers(theirs, mine):
@@ -647,6 +689,8 @@ def cmd_compute(a):
         if a.sql:
             sys.exit(f"--like takes its query from {a.like}; leave --sql out")
         a.sql = model["compute"]["sql"]
+    elif not a.point:
+        sys.exit("give the statement with --point \"...\"")
     elif not a.sql:
         sys.exit("give the query with --sql, or --like <point-id> to run an earlier point's query on this source")
     try:
@@ -679,7 +723,10 @@ def cmd_compute(a):
         i.update(sha256=info["sha256"], rows=info["rows"])
     c = {"inputs": inputs, "sql": a.sql.strip(), "columns": cols, "result": rows}
     if model:
-        c["like"] = model["id"]
+        c["like"] = model["compute"].get("like") or model["id"]         # the first of the series, however long the chain
+        if not a.point:                     # a look before writing the statement: nothing is recorded
+            return print(f"{a.like} says: {model['point']}\nIts query gives here: {T.render(cols, rows)}\n"
+                         f"Nothing recorded. Add --point \"...\" with the statement for {a.source_id}.")
     extra = unsupported_numbers(a.point, c, a.date)
     if extra:
         sys.exit(f"{', '.join(extra)} in the statement is not in the result ({T.render(cols, rows)}), the query or --date. A computed "
@@ -698,12 +745,17 @@ def cmd_compute(a):
         f.write(json.dumps(p, ensure_ascii=False) + "\n")
     print(json.dumps(p, ensure_ascii=False, indent=1))
     said = set().union(*[r for _, r in _stated(a.point, a.date or "")] or [set()])
-    unsaid = [str(v) for r in rows for v in r if isinstance(v, (int, float)) and not _readings(format(abs(v), ".15g")) & said]
+    unsaid = [str(v) for r in rows for v in r if isinstance(v, (int, float)) and not _plain(format(abs(v), ".15g")) & said]
     if unsaid:
         notes.append(f"the result holds values the statement does not give ({', '.join(unsaid[:6])}). A checker must reproduce every "
                      "recorded value: select only what the statement states, or state it")
     for note in notes:
         print("note: " + note, file=sys.stderr)
+
+
+def nine(rows):
+    """A result as the tools recorded it before v0.3.1: floats at nine significant digits."""
+    return [[T.tidy(float(f"{v:.9g}")) if isinstance(v, float) else v for v in r] for r in rows]
 
 
 def computed_problems(p, r, saved):
@@ -722,6 +774,10 @@ def computed_problems(p, r, saved):
         cols, rows = T.run(T.absolute(c["inputs"]), c["sql"])
     except T.Refused as x:
         return [f"{pid}: its query is refused: {x}"], True
+    if rows != c["result"] and nine(rows) == c["result"]:       # recorded before v0.3.1, at nine significant digits
+        rows, old = c["result"], True
+    else:
+        old = False
     if rows != c["result"] or cols != c["columns"] or T.render(cols, rows) != p["quote"]:
         return [f"{pid}: the result no longer reproduces from {c['inputs'][0]['path']}: recorded {p['quote']!r}, now "
                 f"{T.render(cols, rows)!r} (the file changed, or the record was edited by hand)"], True
@@ -736,7 +792,7 @@ def computed_problems(p, r, saved):
         else:
             try:
                 _, again = T.run(T.absolute(c.get("check_inputs") or c["inputs"]), c["check_sql"])
-                if not covers(again, rows):
+                if not covers(nine(again) if old else again, rows):
                     bad.append(f"{pid}: the checker's query now gives {T.render(cols, again)!r}, the point's {p['quote']!r}")
             except T.Refused as x:
                 bad.append(f"{pid}: the checker's query is refused: {x}")
@@ -851,7 +907,7 @@ def cmd_review(a):
         cols, theirs = run_or_exit(inputs, a.sql)
         if not T.solid(theirs) or not covers(theirs, mine):
             sys.exit(f"your query gives {T.render(cols, theirs)}, which does not hold what the point records. It needs {len(mine)} "
-                     f"row{'s' if len(mine) != 1 else ''} and, in each, every figure the point records; further columns, other names and "
+                     f"row{'s' if len(mine) != 1 else ''} and, in each, every value the point records (a name or label as well as a number); further columns, other names and "
                      "another order are fine. The figures the statement takes from the data are what the point records, so select each "
                      "of them as a column, rounded as the statement gives it. If your figures differ from the statement's, return the "
                      "point: --status returned --sql \"...\" --log notes/verification-<round>.md --result \"what the data gives\"")
@@ -885,7 +941,8 @@ def main():
     s.add_argument("--by", default="unnamed", help="who extracted it (default unnamed); the checker must be someone else")
     s.add_argument("--date")
     s = sub.add_parser("compute"); s.add_argument("source_id")
-    s.add_argument("--point", required=True); s.add_argument("--sql", help="one SELECT over the source's data files")
+    s.add_argument("--point", help="the statement; with --like it may be left out to see the result first")
+    s.add_argument("--sql", help="one SELECT over the source's data files")
     s.add_argument("--like", metavar="POINT-ID", help="instead of --sql: run an earlier computed point's query on this source's file of the "
                                                       "same name (a measurement repeated into a new dataset)")
     s.add_argument("--file", help="the data file whose path holds this text (table t); not needed when the source has one data file")

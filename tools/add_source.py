@@ -218,6 +218,9 @@ def main():
         else:
             out["text_chars"] = None
             out["warning"] = "this file format is not searchable; record its key points from a reading of the file"
+            if os.path.splitext(full)[1].lower() in (".xlsx", ".jsonl", ".ndjson"):
+                out["warning"] = (f"this file's text is not searchable, but it loads as a table: tools/q data {rec['id']} shows its columns, "
+                                  "and points.py compute records a figure worked out from it")
     print(json.dumps(out, ensure_ascii=False, indent=1))
 
 

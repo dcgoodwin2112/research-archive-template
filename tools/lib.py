@@ -2,7 +2,7 @@
 
 PROJECT_ROOT in the environment points every tool at another tree (used by tools/test.sh).
 """
-import datetime, hashlib, json, os, re, subprocess, sys
+import datetime, hashlib, json, os, re, shutil, subprocess, sys
 from urllib.parse import urlparse
 
 ROOT = os.environ.get("PROJECT_ROOT") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -64,10 +64,18 @@ def read_jsonl(path):
 
 def write_jsonl(path, rows):
     """Written whole, then moved into place: a tool reading the file at that moment sees the old or the new, never half."""
+    path = os.path.realpath(path)           # a linked file keeps its link: the file it points at is the one replaced
+    text = "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows)
     tmp = f"{path}.{os.getpid()}.tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        for r in rows:
-            f.write(json.dumps(r, ensure_ascii=False) + "\n")
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(text)
+    except OSError:                         # the directory cannot take a new file: write the file itself
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+        return
+    if os.path.exists(path):
+        shutil.copymode(path, tmp)
     os.replace(tmp, path)
 
 

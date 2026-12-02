@@ -32,12 +32,13 @@ import csv, hashlib, io, json, math, os, re, sqlite3, time
 
 import lib as L
 
-VERSION = 2          # raise when loading changes, so cached tables are rebuilt
+VERSION = 3          # raise when loading changes, so cached tables are rebuilt
 CACHE = L.P("data", "cache", "tables")
 EXT = {".csv": "csv", ".tsv": "tsv", ".json": "json", ".jsonl": "jsonl", ".ndjson": "jsonl", ".xlsx": "xlsx"}
 ROWS, COLS, CHARS, SECONDS = 20, 8, 600, 5
 STEPS = 1_500_000_000   # SQLite virtual-machine steps a query may take: the same count on every run, unlike a clock
 HEAP = 768 * 1024 * 1024
+BIG = 10_000_000     # bytes: the longest single value a query may read or build
 INT, FLOAT = re.compile(r"-?(0|[1-9]\d*)"), re.compile(r"-?(0|[1-9]\d*)\.\d+")
 NAME = re.compile(r"[A-Za-z_]\w*")
 LIKE_NUMBER = re.compile(r"[$€£(+-]{0,3} ?\.?\d[\d,.]*(?: \d[\d,.]*)*(?:[eE][+-]?\d+)?[%)]?")      # 1,200  12%  075  $3.50: text that a reader takes for a number
@@ -148,8 +149,9 @@ def _objects(items, rel, max_rows):
 
 
 def _read(raw, path, at, header_row=None):
-    """(header, rows, hints) for a data file's bytes. hints: for a JSON object, its keys that hold arrays, with
-    lengths; for a workbook, its sheet names and how full the header row is; "encoding" when the text was not UTF-8."""
+    """(header, rows, hints, notes) for a data file's bytes. hints: for a JSON object, its keys that hold arrays, with
+    lengths. notes: for a workbook, its sheet names and how full the header row is; "encoding" when the text was not
+    UTF-8. Kept apart, because a JSON key may be named "sheets" or "encoding"."""
     rel, k = os.path.relpath(path, L.ROOT), kind(path)
     max_mb, max_rows = _limits()
     if header_row and k != "xlsx":
@@ -160,10 +162,8 @@ def _read(raw, path, at, header_row=None):
             header, rows, name, names = xlsx.read(io.BytesIO(raw), at, header_row or 1, max_mb * 1024 * 1024, max_rows)
         except xlsx.Unreadable as x:
             raise Refused(f"{rel}: {x}")
-        if len(header) > 1500:
-            raise Refused(f"{rel}: {len(header)} columns; more than 1,500 is not a table these tools load")
         filled = sum(bool(h.strip()) for h in header)
-        return _names(header), rows, {"sheets": names, "sheet": name, "header_cells": [filled, len(header)]}
+        return _names(header), rows, {}, {"sheets": names, "sheet": name, "header_cells": [filled, len(header)]}
     text, note = _text(raw)
     if k in ("csv", "tsv"):
         if at:
@@ -220,13 +220,11 @@ def _read(raw, path, at, header_row=None):
             raise Refused(f"{rel}: nested too deeply to read")
     if not header:
         raise Refused(f"{rel}: no columns" + (f" at {at!r}" if at else ""))
-    if note:
-        hints = dict(hints, encoding=note)
-    return _names(header), rows, hints
+    return _names(header), rows, hints, ({"encoding": note} if note else {})
 
 
 def load(path, at=None, header_row=None):
-    """Cache database for a data file and what it holds: (cache path, {"rows", "columns", "types", "arrays"}).
+    """Cache database for a data file and what it holds: (cache path, {"rows", "columns", "types", "arrays", "notes"}).
     The cache has one table, t. types: per column, how many values are numbers, text or empty, and how many of the
     text values are written like numbers (1,200 or 12% or 075), which SQL arithmetic would misread."""
     _need()
@@ -256,7 +254,7 @@ def load(path, at=None, header_row=None):
             return cache, dict(info, sha256=sha)
         os.remove(cache)                    # not a cache this tool wrote: build it again from the file
     try:
-        cols, rows, hints = _read(raw, path, at, header_row)
+        cols, rows, hints, notes = _read(raw, path, at, header_row)
     except (RecursionError, MemoryError):
         raise Refused(f"{rel}: too large or too deeply nested to load")
     types = {c: {"number": 0, "text": 0, "empty": 0, "number_like_text": 0} for c in cols}
@@ -265,7 +263,7 @@ def load(path, at=None, header_row=None):
             types[c]["empty" if v is None else "text" if isinstance(v, str) else "number"] += 1
             if isinstance(v, str) and len(v) <= 40 and LIKE_NUMBER.fullmatch(v.strip()):
                 types[c]["number_like_text"] += 1
-    info = {"rows": len(rows), "columns": cols, "types": types, "arrays": hints}
+    info = {"rows": len(rows), "columns": cols, "types": types, "arrays": hints, "notes": notes}
     os.makedirs(CACHE, exist_ok=True)
     tmp = f"{cache}.{os.getpid()}.tmp"              # written whole, then moved: an overlapping run never sees half a table
     if os.path.exists(tmp):
@@ -288,14 +286,18 @@ def load(path, at=None, header_row=None):
 
 
 _OPEN = {}
+GONE = {"printf", "format", "char", "hex", "quote", "unicode"}      # allowed until v0.3.0
 
 
 def _connect(inputs):
-    """An in-memory database holding a copy of each input table, with the query rules installed. Kept per set of
-    inputs for the life of the process, so a check that runs many queries over one file copies it once."""
+    """An in-memory database holding a copy of each input table, with the query rules installed. The last one is
+    kept, so a check that runs several queries over one file copies it once; an earlier one is closed first, because
+    the memory limit is the whole process's and a copy left open would count against the next query."""
     key = tuple((i["table"], os.path.abspath(i["path"]), i.get("at") or "", i.get("header_row") or 0, os.path.getmtime(i["path"])) for i in inputs)
     if key in _OPEN:
         return _OPEN[key]
+    for old in list(_OPEN):
+        _OPEN.pop(old)[0].close()
     names = [i["table"] for i in inputs]
     for n in names:
         if not NAME.fullmatch(n) or n.lower().startswith("sqlite_") or [x.lower() for x in names].count(n.lower()) > 1:
@@ -303,15 +305,19 @@ def _connect(inputs):
     con, types = sqlite3.connect(":memory:", cached_statements=0), {}     # a cached statement is not shown to the authorizer again
     con.execute("PRAGMA temp_store = MEMORY")           # no temporary files on disk: what a query uses counts against the heap limit
     con.execute(f"PRAGMA hard_heap_limit = {HEAP}")     # one query cannot take the machine's memory (SQLite 3.31+; ignored before)
-    if hasattr(con, "setlimit"):                        # Python 3.11+: no single string or blob beyond 10 MB
-        con.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, 10_000_000)
-    for i in inputs:
-        cache, info = load(i["path"], i.get("at"), i.get("header_row"))
-        types[i["table"].lower()] = {c.lower(): (c, t) for c, t in info["types"].items()}
-        con.execute("ATTACH DATABASE ? AS src", (cache,))
-        con.execute(f'CREATE TABLE main."{i["table"]}" AS SELECT * FROM src.t')
-        con.commit()
-        con.execute("DETACH DATABASE src")
+    try:
+        for i in inputs:
+            cache, info = load(i["path"], i.get("at"), i.get("header_row"))
+            types[i["table"].lower()] = {c.lower(): (c, t) for c, t in info["types"].items()}
+            con.execute("ATTACH DATABASE ? AS src", (cache,))
+            con.execute(f'CREATE TABLE main."{i["table"]}" AS SELECT * FROM src.t')
+            con.commit()
+            con.execute("DETACH DATABASE src")
+    except (MemoryError, sqlite3.Error) as x:
+        con.close()
+        raise Refused(f"{os.path.relpath(inputs[0]['path'], L.ROOT)}: too large to hold in memory for a query ({str(x)[:120] or 'out of memory'})")
+    if hasattr(con, "setlimit"):                        # Python 3.11+: a query reads or builds no single string or blob beyond 10 MB.
+        con.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, BIG)  # Set after the copy: a file may hold a larger value, which a query then cannot read
     state = {"read": set(), "cols": set(), "denied": "", "deadline": 0.0, "ticks": 0, "types": types}
     tables = {n.lower() for n in names}
 
@@ -330,7 +336,7 @@ def _connect(inputs):
         if action == sqlite3.SQLITE_FUNCTION:
             if (a2 or "").lower() in FUNCTIONS:
                 return sqlite3.SQLITE_OK
-            state["denied"] = f"the function {a2}()"
+            state["denied"] = f"the function {a2}()" + (" (use round(), CAST or || to shape a value)" if (a2 or "").lower() in GONE else "")
             return sqlite3.SQLITE_DENY
         state["denied"] = "anything but one SELECT over the input tables"
         return sqlite3.SQLITE_DENY
@@ -398,13 +404,18 @@ def run(inputs, sql, limits=True, notes=None, most=ROWS):
             raise Refused("the query returns nothing: write one SELECT")
         cols = [d[0] for d in cur.description]
         rows = [[tidy(v) for v in r] for r in cur.fetchmany(most + 1)]
+    except MemoryError:
+        raise Refused("the query was stopped: it needs more memory than a figure should. Filter earlier or join fewer rows")
     except (sqlite3.Error, sqlite3.Warning) as x:
         msg = str(x)
         if "interrupted" in msg:
             raise Refused(f"the query was stopped: it needs more work than a figure should (over {STEPS:,} steps, a few seconds). "
                           "Filter earlier or join fewer rows")
-        if "out of memory" in msg or "too big" in msg:
-            raise Refused("the query was stopped: it needs more memory, or a longer string, than a figure should")
+        if "too big" in msg:
+            raise Refused(f"the query was stopped: it reads or builds a single value longer than {BIG // 1_000_000} MB. If that value is a "
+                          "list inside a JSON file, load its rows as the table with --at <key>")
+        if "out of memory" in msg:
+            raise Refused("the query was stopped: it needs more memory than a figure should. Filter earlier or join fewer rows")
         if state["denied"] or "not authorized" in msg or "prohibited" in msg:
             raise Refused(f"not allowed: {state['denied'] or msg}. A query is one SELECT over the tables {', '.join(names)}, "
                           "with arithmetic, text, aggregate, window and JSON functions only (no clock, no random numbers, no writes)")
@@ -488,7 +499,7 @@ def inputs_for(rec, saved, file=None, tables=None, at=None, header_row=None):
     if not files:
         raise Refused(f"{rec['id']} has no saved CSV, TSV, JSON, JSONL or XLSX file on disk")
     head = lambda p: {"header_row": int(header_row)} if header_row and kind(p) == "xlsx" else {}
-    if header_row and (not str(header_row).isdigit() or int(header_row) < 1):
+    if header_row and (not re.fullmatch(r"[0-9]+", str(header_row)) or int(header_row) < 1):
         raise Refused("--header-row takes the number of the row that holds the column names, counting from 1")
     if tables and (file or at):
         raise Refused("use --file (one table, t) or --table name=FILE (several), not both; put a JSON path after :: in --table")

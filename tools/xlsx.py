@@ -17,6 +17,7 @@ import xml.etree.ElementTree as ET
 REL = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
 STRICT_REL = "{http://purl.oclc.org/ooxml/officeDocument/relationships}id"
 INT, CELL = re.compile(r"-?\d+"), re.compile(r"([A-Z]+)(\d+)")
+WIDEST = 1500        # columns
 
 
 class Unreadable(ValueError):
@@ -143,7 +144,10 @@ def read(path, sheet=None, header_row=1, limit=50 * 1024 * 1024, max_rows=1_000_
             if _local(row.tag) != "row":
                 continue
             last += 1
-            r = int(row.get("r") or last)
+            try:
+                r = int(row.get("r") or last)
+            except ValueError:
+                raise Unreadable(f"a row is numbered {row.get('r')!r}, which is not a whole number")
             last = r
             cells, col = {}, -1
             for c in row:
@@ -151,6 +155,8 @@ def read(path, sheet=None, header_row=1, limit=50 * 1024 * 1024, max_rows=1_000_
                     continue
                 m = CELL.fullmatch(c.get("r") or "")
                 col = _column(m.group(1)) if m else col + 1
+                if col >= WIDEST:               # refused here, before a far-off cell makes every row that wide
+                    raise Unreadable(f"a cell is in column {col + 1:,}; more than {WIDEST:,} columns is not a table these tools load")
                 v = _value(c, strings)
                 if v is not None:
                     cells[col] = v
@@ -160,7 +166,9 @@ def read(path, sheet=None, header_row=1, limit=50 * 1024 * 1024, max_rows=1_000_
                 if len(grid) > max_rows + header_row:
                     raise Unreadable(f"the sheet has more than {max_rows:,} rows")
     if header_row not in grid:
-        raise Unreadable(f"row {header_row} of sheet {name!r} is empty: give the row that holds the column names with --header-row")
+        others = [n for n in names if n != name]
+        raise Unreadable(f"row {header_row} of sheet {name!r} is empty: give the row that holds the column names with --header-row"
+                         + (f", or another sheet with --at (the workbook also has: {', '.join(others)})" if others else ""))
     header = [str(grid[header_row].get(i, "")) for i in range(width)]
     rows = [[grid[r].get(i) for i in range(width)] for r in sorted(grid) if r > header_row]
     return header, rows, name, names
