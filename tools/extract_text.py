@@ -6,8 +6,8 @@ has a <main> (or role=main) with real content, only that is kept; without one, o
 text marked <article>, the <article> elements are kept alone if they hold most of the page (they also mark
 comments and author cards), and otherwise everything but the furniture. As a check on these rules, when the
 chosen text leaves out 3,000 or more characters of long paragraphs found elsewhere on the page, and more than
-half its own length, the next wider version is used instead. A note or warning <aside>
-inside the content is kept. Headings become Markdown heading lines, so text
+half its own length, the next wider version is used instead. A note, warning, example or
+methodology box inside the content is kept, whether an <aside> or a section with role=complementary. Headings become Markdown heading lines, so text
 can be split and cited by section. If the result is nearly empty the furniture is kept after all.
 XML: read like HTML, with CDATA sections opened; in an RSS or Atom feed each item becomes a section under its title.
 PDF: `pdftotext` (Poppler) when installed, else tools/pdf_text.swift (macOS PDFKit); each page starts with a
@@ -26,7 +26,7 @@ from html.parser import HTMLParser
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lib as L
 
-VERSION = 16
+VERSION = 17
 CACHE = L.P("data", "cache", "text")
 TEXT_EXT = {".html": "html", ".htm": "html", ".xml": "html", ".pdf": "pdf", ".txt": "text", ".md": "text", ".rst": "text",
             ".json": "text", ".csv": "text", ".patch": "text", ".diff": "text",
@@ -45,6 +45,7 @@ _FURNITURE = re.compile(r"usa-banner|usa-skipnav|skipnav|skip-link|skip-to-conte
                         r"site-(header|footer)|sidebar|headerlink|noprint|navbox|share(-(buttons?|links?|bar|tools))?|social-share|(page-)?feedback|mw-(portlet|editsection|jump-link)|"
                         r"vector-(dropdown|menu|toc|header-container|column-end)", re.I)
 _NOTE = re.compile(r"note|notice|warning|caution|tip|important|callout|admonition|key-point|special|info", re.I)   # an <aside> that is part of the text
+_NOTE_PART = {"note", "notes", "warning", "caution", "tip", "callout", "admonition", "example", "examples", "methodology", "methods", "definition"}
 _VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}   # never closed
 _H = {"h1": 1, "h2": 2, "h3": 3, "h4": 4, "h5": 5, "h6": 6}
 PAGE = re.compile(r"(^|\n)# Page \d+(\n|$)")
@@ -98,8 +99,10 @@ class _Text(HTMLParser):
             pass
         elif tag in _HARD:
             self.skip.append([tag, 1, True])
-        elif tag == "aside" and self.mains and any(_NOTE.fullmatch(n) for m in marks.split() for n in _names(m)):
-            pass                                        # a note or warning box inside the content is content
+        elif (tag == "aside" or role == "complementary") and self.mains and (
+                role == "note" or any(_NOTE.fullmatch(n) for m in marks.split() for n in _names(m))
+                or _NOTE_PART & set(re.split(r"[-_\s]+", marks.lower()))):
+            pass                                        # a note, example or methodology box inside the content is content
         elif tag in _CHROME or role in _ROLES or (tag in _OUTER and not self.mains) or (
                 tag not in ("html", "body") and any(_FURNITURE.fullmatch(n) for m in marks.split() for n in _names(m))):
             self.skip.append([tag, 1, False])

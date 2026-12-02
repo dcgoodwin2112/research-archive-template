@@ -476,6 +476,11 @@ def test_html_text_articles_beside_the_real_text_and_note_boxes(e):
                        f"<aside class='related'>See also other pages</aside></main>{cards}</body></html>".encode())
     assert "The post itself says" in both and "also signs its requests" in both, both[:200]           # a note box inside the content is content
     assert "See also other pages" not in both and "A long comment" not in both, both[-300:]           # a sidebar is not; nor an article outside <main>
+    boxes = X.html_text(f"<html><body><main>{body}<section role='complementary' class='section-rel--methodology'><p>Results are based on web surveys of 4,000 adults.</p></section>"
+                        f"<aside role='note' class='card'>The key set may hold other parameters.</aside><aside class='spec-example'>Example: a menu opened with the space bar.</aside>"
+                        f"<section role='complementary' class='rel-links'>More stories you may like</section></main></body></html>".encode())
+    assert "web surveys of 4,000 adults" in boxes and "may hold other parameters" in boxes and "opened with the space bar" in boxes, boxes[-300:]
+    assert "More stories you may like" not in boxes, boxes[-200:]                                     # a methodology, note or example box is content; related links are not
     odd = X.html_text(f"<html><body><article>{body}{body}</article><main><h2>Recommended</h2><p>{'Another story. ' * 16}</p></main></body></html>".encode())
     assert "The post itself says" in odd, odd[:200]                                                   # a <main> that holds only teasers does not hide the article
 
