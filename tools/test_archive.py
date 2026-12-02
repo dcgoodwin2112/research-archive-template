@@ -355,6 +355,11 @@ def test_own_dataset_is_recorded_by_folder(e):
     r = e.records()[0]
     assert code == 0 and r["id"] == "own-scan" and r["url"] == "sources/own--scan/" and r["flags"] == ["own-measurement"], out
     assert r["verification"] == "verified" and r["local"] == [{"path": "sources/own--scan/"}]
+    e.write("sources/alpha--rescan-2027-02/README.md", "# Rescan\n\nMethod: the same hosts, one GET each with curl's own User-Agent, on 2027-02-03.\n")
+    code, out = e.run("add_source.py", "--own", "sources/alpha--rescan-2027-02/", "--title", "Host rescan (own measurement)", "--theme", "Alpha theme", "--type", "press")
+    again = first_json(out)                                                    # a dated run filed under its theme, not under own--
+    assert code == 0 and again["record"]["id"] == "own-rescan-2027-02" and again["record"]["url"] == "sources/alpha--rescan-2027-02/", out
+    assert e.run("add_source.py", "--own", "sources/alpha--rescan-2027-02/deeper/", "--title", "x", "--theme", "Alpha theme", "--type", "press")[0] != 0
     assert e.run(*args)[0] != 0                                               # already recorded
     assert e.run("check_records.py")[0] == 0 and e.run("captures.py", "verify")[0] == 0
     src = first_json(e.run("q", "source", "own-scan")[1])
@@ -1659,6 +1664,10 @@ def test_pdf_running_headers_are_dropped_and_versions_in_names_pass_the_report_c
     t = X.pages_text(raw)
     assert "Drucksache" not in t and "Wahlperiode" not in t and "– 3 –" not in t, t[:300]
     assert "# Page 3\n\nQuince is the subject of page 3.\nQuince keeps well." in t and "Footer note 3" not in t, t[:300]
+    fruit = ["Quince", "Medlar", "Damson", "Sloe", "Rowan", "Bullace"]
+    foot = X.pages_text("\x0c".join(f"{fruit[n % 6]} keeps well.\n\n{fruit[(n + 2) % 6]} is the subject of a longer line, different on each side of the sheet {n * 37}.\n\n"
+                                    f"{'-%d-' % n if n < 10 else '- %d -' % n}" for n in range(1, 31)))
+    assert not re.search(r"(?m)^- ?\d+ ?-$", foot), foot[:200]              # "-9-" and "- 10 -" are the same footer
     short = X.pages_text("Title\n\nBody one.\x0cTitle\n\nBody two.")       # too few pages to judge: nothing dropped
     assert short.count("Title") == 2, short
     e.write("reports/v.md", "# V\n\nThe OZG 2.0 amendment and TLS 1.3 are names. Growth was 2.5 percent.\n")

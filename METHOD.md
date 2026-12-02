@@ -216,7 +216,7 @@ Results: `confirmed`, `corrected` (say how), `not supported`.
 
 Data the archive produces itself (a scan, a count, an API pull):
 
-- Put the files in `sources/own--<name>/` with a `README.md` stating the method, date, client or User-Agent sent, and limits. These directories are kept in git.
+- Put the files in `sources/own--<name>/` with a `README.md` stating the method, date, client or User-Agent sent, and limits. These directories are kept in git. Another folder name directly under `sources/` works too (a dated scan filed under its theme, say); `add_source.py` then names the `.gitignore` line that keeps it in git.
 - Record it: `python3 -I tools/add_source.py --own sources/own--<name>/ --title "..." --theme "<theme name>" --type <type>`. The record's address is the folder, its flag is `own-measurement` and its origin is `own`.
 - To query a CSV as a table, add `{"name": "table_name", "glob": "sources/own--*/results.csv"}` to `archive.json` `tables`.
 

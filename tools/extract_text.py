@@ -26,7 +26,7 @@ from html.parser import HTMLParser
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lib as L
 
-VERSION = 15
+VERSION = 16
 CACHE = L.P("data", "cache", "text")
 TEXT_EXT = {".html": "html", ".htm": "html", ".xml": "html", ".pdf": "pdf", ".txt": "text", ".md": "text", ".rst": "text",
             ".json": "text", ".csv": "text", ".patch": "text", ".diff": "text",
@@ -326,7 +326,7 @@ def strip_running(pages):
     full = [p for p in pages if p]
     if len(full) < 5:
         return pages
-    key = lambda l: re.sub(r"\d+", "#", l.strip())
+    key = lambda l: re.sub(r"\d+", "#", re.sub(r"\s+", "", l))      # spacing aside too: "-9-" and "- 10 -" are one footer
     short = lambda l: 0 < len(l.strip()) < 100
     seen = {}
     for p in full:

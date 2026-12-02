@@ -102,7 +102,8 @@ def origin(rec, cfg):
 
 
 def is_own(rec):
-    """An own dataset: the archive's own measurement, kept in sources/own--<name>/ and addressed by that path."""
+    """An own dataset: the archive's own measurement, kept in a folder under sources/ (by convention own--<name>) and
+    addressed by that path."""
     return not rec["url"].startswith(("http://", "https://"))
 
 
