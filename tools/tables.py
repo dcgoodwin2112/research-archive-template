@@ -19,7 +19,8 @@ A file is data, never code: it is parsed and loaded as values. Limits per file: 
 
 Queries (run): one SELECT over the named tables, in a private in-memory database. Only reading the input tables
 and a fixed list of functions is allowed, so a query cannot write, attach a file, read the clock or draw a random
-number; it is stopped after 5 seconds. A result is a figure or a short table: at most 20 rows, 8 columns and 600
+number. It is stopped after a fixed amount of work (a count of SQLite's steps, the same on every run; a few seconds
+on a laptop), and its memory is capped. A result is a figure or a short table: at most 20 rows, 8 columns and 600
 characters, and more than one row needs ORDER BY (without it the order is not defined, so the result could not be
 compared later). SQLite's round(x, -3) does not round to thousands: write round(x / 1000.0) * 1000.
 `tools/q data --sql` shows up to 200 rows for looking at the data and says when a result is
@@ -31,15 +32,17 @@ import csv, hashlib, io, json, math, os, re, sqlite3, time
 
 import lib as L
 
-VERSION = 1
+VERSION = 2          # raise when loading changes, so cached tables are rebuilt
 CACHE = L.P("data", "cache", "tables")
 EXT = {".csv": "csv", ".tsv": "tsv", ".json": "json", ".jsonl": "jsonl", ".ndjson": "jsonl", ".xlsx": "xlsx"}
 ROWS, COLS, CHARS, SECONDS = 20, 8, 600, 5
+STEPS = 1_500_000_000   # SQLite virtual-machine steps a query may take: the same count on every run, unlike a clock
+HEAP = 768 * 1024 * 1024
 INT, FLOAT = re.compile(r"-?(0|[1-9]\d*)"), re.compile(r"-?(0|[1-9]\d*)\.\d+")
 NAME = re.compile(r"[A-Za-z_]\w*")
-LIKE_NUMBER = re.compile(r"[\s$€£(+-]*\.?\d[\d,.\s]*(?:[eE][+-]?\d+)?[%)]?\s*")      # 1,200  12%  075  $3.50: text that a reader takes for a number
+LIKE_NUMBER = re.compile(r"[$€£(+-]{0,3} ?\.?\d[\d,.]*(?: \d[\d,.]*)*(?:[eE][+-]?\d+)?[%)]?")      # 1,200  12%  075  $3.50: text that a reader takes for a number
 FUNCTIONS = set("""abs round min max sum total avg count group_concat string_agg coalesce ifnull nullif iif length lower upper
-    trim ltrim rtrim substr substring replace instr printf format like glob typeof sign ceil ceiling floor trunc unicode char hex quote
+    trim ltrim rtrim substr substring replace instr like glob typeof sign ceil ceiling floor trunc
     json json_extract json_each json_tree json_array_length json_type json_valid json_array json_object json_quote -> ->>
     row_number rank dense_rank lag lead first_value last_value ntile""".split())
 
@@ -76,12 +79,13 @@ def _limits():
 
 
 def _names(header):
-    out = []
+    out, seen = [], set()
     for i, c in enumerate(header):
-        base = re.sub(r"\W", "_", str(c).strip()) or f"col{i + 1}"
+        base = re.sub(r"\W", "_", str(c).strip())[:120] or f"col{i + 1}"
         name, n = base, 2
-        while name.lower() in (x.lower() for x in out):
+        while name.lower() in seen:
             name, n = f"{base}_{n}", n + 1
+        seen.add(name.lower())
         out.append(name)
     return out
 
@@ -91,9 +95,9 @@ def _cell(v):
     s = v.strip()
     if s == "":
         return None
-    if INT.fullmatch(s) and abs(int(s)) < 2 ** 63:
+    if len(s) <= 18 and INT.fullmatch(s):
         return int(s)
-    if FLOAT.fullmatch(s):
+    if len(s) <= 40 and FLOAT.fullmatch(s):
         return float(s)
     return v
 
@@ -107,58 +111,63 @@ def _value(v):
     if isinstance(v, int):
         return v if abs(v) < 2 ** 63 else str(v)
     if isinstance(v, float):
-        return v if math.isfinite(v) else None
+        return v if math.isfinite(v) else repr(v)          # NaN and Infinity are not JSON; kept as text, where they show
     return json.dumps(v, ensure_ascii=False)
 
 
-def _text(path):
-    with open(path, "rb") as f:
-        raw = f.read()
+def _text(raw):
+    """(text, encoding note). A file that is not valid UTF-8 is read as Windows-1252, which older exports use, and
+    the note says so: an accented name in such a file is worth a look."""
     try:
-        return raw.decode("utf-8-sig")
+        return raw.decode("utf-8-sig"), ""
     except UnicodeDecodeError:
-        return raw.decode("cp1252", "replace")
+        return raw.decode("cp1252", "replace"), "not valid UTF-8; read as Windows-1252"
 
 
-def _objects(items, rel):
-    cols, rows = [], []
+def _pairs(pairs):
+    out = {}
+    for k, v in pairs:
+        if k in out:
+            raise Refused(f"a JSON object gives the key {k[:60]!r} twice; which value is meant cannot be told")
+        out[k] = v
+    return out
+
+
+def _objects(items, rel, max_rows):
+    if len(items) > max_rows:
+        raise Refused(f"{rel}: more than {max_rows:,} rows (archive.json \"data_max_rows\")")
     if not all(isinstance(x, dict) for x in items):
         return ["value"], [[_value(x)] for x in items], {}
+    cols = {}
     for x in items:
         for k in x:
-            if k not in cols:
-                cols.append(k)
-    return cols, [[_value(x.get(k)) for k in cols] for x in items], {}
+            cols.setdefault(k)
+            if len(cols) > 1500:
+                raise Refused(f"{rel}: more than 1,500 different keys; not a table these tools load")
+    return list(cols), [[_value(x.get(k)) for k in cols] for x in items], {}
 
 
-def _read(path, at, header_row=None):
-    """(header, rows, hints) for a data file. hints: for a JSON object, its keys that hold arrays, with lengths; for
-    a workbook, its sheet names and how full the header row is."""
+def _read(raw, path, at, header_row=None):
+    """(header, rows, hints) for a data file's bytes. hints: for a JSON object, its keys that hold arrays, with
+    lengths; for a workbook, its sheet names and how full the header row is; "encoding" when the text was not UTF-8."""
     rel, k = os.path.relpath(path, L.ROOT), kind(path)
-    if not k:
-        raise Refused(f"{rel}: not a format the tools can load as a table (CSV, TSV, JSON, JSONL, XLSX)")
+    max_mb, max_rows = _limits()
     if header_row and k != "xlsx":
         raise Refused("--header-row is for XLSX files")
     if k == "xlsx":
         import xlsx
-        max_mb, max_rows = _limits()
-        if os.path.getsize(path) > max_mb * 1024 * 1024:
-            raise Refused(f"{rel}: larger than {max_mb} MB (archive.json \"data_max_mb\")")
         try:
-            header, rows, name, names = xlsx.read(path, at, header_row or 1, max_mb * 1024 * 1024, max_rows)
+            header, rows, name, names = xlsx.read(io.BytesIO(raw), at, header_row or 1, max_mb * 1024 * 1024, max_rows)
         except xlsx.Unreadable as x:
             raise Refused(f"{rel}: {x}")
         if len(header) > 1500:
             raise Refused(f"{rel}: {len(header)} columns; more than 1,500 is not a table these tools load")
         filled = sum(bool(h.strip()) for h in header)
         return _names(header), rows, {"sheets": names, "sheet": name, "header_cells": [filled, len(header)]}
-    max_mb, max_rows = _limits()
-    if os.path.getsize(path) > max_mb * 1024 * 1024:
-        raise Refused(f"{rel}: larger than {max_mb} MB (archive.json \"data_max_mb\")")
-    text = _text(path)
+    text, note = _text(raw)
     if k in ("csv", "tsv"):
         if at:
-            raise Refused("--at is for JSON files")
+            raise Refused("--at is for JSON files and workbooks")
         csv.field_size_limit(1_000_000)
         reader = csv.reader(io.StringIO(text, newline=""), delimiter="\t" if k == "tsv" else ",")
         try:
@@ -173,41 +182,46 @@ def _read(path, at, header_row=None):
                     continue
                 if len(r) > n:
                     raise Refused(f"{rel} line {reader.line_num}: {len(r)} cells where the header has {n}; the file is not a clean table")
+                if len(rows) >= max_rows:
+                    raise Refused(f"{rel}: more than {max_rows:,} rows (archive.json \"data_max_rows\")")
                 rows.append([_cell(c) for c in r + [""] * (n - len(r))])
         except csv.Error as x:
             raise Refused(f"{rel} line {reader.line_num}: not readable as a table ({x})")
         hints = {}
-    elif k == "jsonl":
-        if at:
-            raise Refused("--at is for JSON files, not JSONL")
-        try:
-            items = [json.loads(line) for line in text.split("\n") if line.strip()]
-        except ValueError as x:
-            raise Refused(f"{rel}: a line is not valid JSON ({x})")
-        header, rows, hints = _objects(items, rel)
     else:
         try:
-            doc = json.loads(text)
+            if k == "jsonl":
+                if at:
+                    raise Refused("--at is for JSON files, not JSONL")
+                doc = [json.loads(line, object_pairs_hook=_pairs) for line in text.split("\n") if line.strip()]
+            else:
+                doc = json.loads(text, object_pairs_hook=_pairs)
+        except RecursionError:
+            raise Refused(f"{rel}: nested too deeply to read")
         except ValueError as x:
-            raise Refused(f"{rel}: not valid JSON ({x})")
+            raise Refused(f"{rel}: not valid JSON ({str(x)[:200]})")
         for key in [p for p in (at or "").split(".") if p]:
             try:
                 doc = doc[int(key)] if isinstance(doc, list) else doc[key]
             except (KeyError, IndexError, ValueError, TypeError):
                 raise Refused(f"{rel}: nothing at {at!r} (stopped at {key!r})")
-        if isinstance(doc, list):
-            header, rows, hints = _objects(doc, rel)
-        elif isinstance(doc, dict):
-            header, rows, _ = _objects([doc], rel)
-            rows_in = lambda v: isinstance(v, list) and v and all(isinstance(x, dict) for x in v)
-            hints = {key: len(v) for key, v in doc.items() if rows_in(v)}
-            hints.update({f"{key}.{k2}": len(v2) for key, v in doc.items() if isinstance(v, dict) for k2, v2 in v.items() if rows_in(v2)})
-        else:
-            raise Refused(f"{rel}: the value at {at or 'the top'} is not an array or an object")
-    if len(rows) > max_rows:
-        raise Refused(f"{rel}: more than {max_rows:,} rows (archive.json \"data_max_rows\")")
+        try:
+            if isinstance(doc, list):
+                header, rows, hints = _objects(doc, rel, max_rows)
+            elif isinstance(doc, dict):
+                header, rows, _ = _objects([doc], rel, max_rows)
+                rows_in = lambda v: isinstance(v, list) and v and all(isinstance(x, dict) for x in v)
+                hints = {key: len(v) for key, v in doc.items() if rows_in(v)}
+                hints.update({f"{key}.{k2}": len(v2) for key, v in doc.items() if isinstance(v, dict) for k2, v2 in v.items() if rows_in(v2)})
+                hints = {re.sub(r"[\x00-\x1f\x7f]", " ", str(key))[:80]: n for key, n in list(hints.items())[:40]}
+            else:
+                raise Refused(f"{rel}: the value at {at or 'the top'} is not an array or an object")
+        except RecursionError:
+            raise Refused(f"{rel}: nested too deeply to read")
     if not header:
         raise Refused(f"{rel}: no columns" + (f" at {at!r}" if at else ""))
+    if note:
+        hints = dict(hints, encoding=note)
     return _names(header), rows, hints
 
 
@@ -216,23 +230,40 @@ def load(path, at=None, header_row=None):
     The cache has one table, t. types: per column, how many values are numbers, text or empty, and how many of the
     text values are written like numbers (1,200 or 12% or 075), which SQL arithmetic would misread."""
     _need()
-    sha = L.sha256(path)
-    place = f"{at or ''}\n{header_row or ''}"
-    where = hashlib.sha256(place.encode("utf-8")).hexdigest()[:12] if place.strip() else "-"       # "a b" and "a_b" are different places
-    cache = os.path.join(CACHE, f"{sha}.{where}.v{VERSION}.db")
+    rel, k = os.path.relpath(path, L.ROOT), kind(path)
+    if not k:
+        raise Refused(f"{rel}: not a format the tools can load as a table (CSV, TSV, JSON, JSONL, XLSX)")
+    max_mb = _limits()[0]
+    if os.path.getsize(path) > max_mb * 1024 * 1024:
+        raise Refused(f"{rel}: larger than {max_mb} MB (archive.json \"data_max_mb\")")
+    with open(path, "rb") as f:
+        raw = f.read()                      # read once: the hash and the table are of the same bytes
+    sha = hashlib.sha256(raw).hexdigest()
+    place = f"{k}\n{at or ''}\n{header_row or ''}"        # the format and the place inside the file: "a b" and "a_b" differ
+    cache = os.path.join(CACHE, f"{sha}.{hashlib.sha256(place.encode('utf-8')).hexdigest()[:12]}.v{VERSION}.db")
+    if os.path.islink(cache) or os.path.islink(CACHE):
+        raise Refused("data/cache/tables holds a symbolic link; remove it (the cache is rebuilt from the saved files)")
     if os.path.isfile(cache):
         db = sqlite3.connect(f"file:{cache}?mode=ro", uri=True)
         try:
-            info = json.loads(db.execute("SELECT value FROM _info").fetchone()[0])
+            shape = db.execute("SELECT group_concat(type || ':' || name, ',') FROM (SELECT type, name FROM sqlite_master ORDER BY name)").fetchone()[0]
+            info = json.loads(db.execute("SELECT value FROM _info").fetchone()[0]) if shape == "table:_info,table:t" else None
+        except (sqlite3.Error, ValueError, TypeError):
+            info = None
         finally:
             db.close()
-        return cache, dict(info, sha256=sha)
-    cols, rows, hints = _read(path, at, header_row)
+        if info:
+            return cache, dict(info, sha256=sha)
+        os.remove(cache)                    # not a cache this tool wrote: build it again from the file
+    try:
+        cols, rows, hints = _read(raw, path, at, header_row)
+    except (RecursionError, MemoryError):
+        raise Refused(f"{rel}: too large or too deeply nested to load")
     types = {c: {"number": 0, "text": 0, "empty": 0, "number_like_text": 0} for c in cols}
     for r in rows:
         for c, v in zip(cols, r):
             types[c]["empty" if v is None else "text" if isinstance(v, str) else "number"] += 1
-            if isinstance(v, str) and LIKE_NUMBER.fullmatch(v):
+            if isinstance(v, str) and len(v) <= 40 and LIKE_NUMBER.fullmatch(v.strip()):
                 types[c]["number_like_text"] += 1
     info = {"rows": len(rows), "columns": cols, "types": types, "arrays": hints}
     os.makedirs(CACHE, exist_ok=True)
@@ -246,10 +277,10 @@ def load(path, at=None, header_row=None):
         db.execute("CREATE TABLE _info (value TEXT)")
         db.execute("INSERT INTO _info VALUES (?)", (json.dumps(info, ensure_ascii=False),))
         db.commit()
-    except (sqlite3.Error, OverflowError) as x:
+    except (sqlite3.Error, OverflowError, UnicodeError, ValueError) as x:
         db.close()
         os.remove(tmp)
-        raise Refused(f"{os.path.relpath(path, L.ROOT)}: cannot be held as a table ({x})")
+        raise Refused(f"{rel}: cannot be held as a table ({str(x)[:200]})")
     finally:
         db.close()
     os.replace(tmp, cache)
@@ -270,6 +301,10 @@ def _connect(inputs):
         if not NAME.fullmatch(n) or n.lower().startswith("sqlite_") or [x.lower() for x in names].count(n.lower()) > 1:
             raise Refused(f"table name {n!r}: use letters, digits and _, each name once")
     con, types = sqlite3.connect(":memory:", cached_statements=0), {}     # a cached statement is not shown to the authorizer again
+    con.execute("PRAGMA temp_store = MEMORY")           # no temporary files on disk: what a query uses counts against the heap limit
+    con.execute(f"PRAGMA hard_heap_limit = {HEAP}")     # one query cannot take the machine's memory (SQLite 3.31+; ignored before)
+    if hasattr(con, "setlimit"):                        # Python 3.11+: no single string or blob beyond 10 MB
+        con.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, 10_000_000)
     for i in inputs:
         cache, info = load(i["path"], i.get("at"), i.get("header_row"))
         types[i["table"].lower()] = {c.lower(): (c, t) for c, t in info["types"].items()}
@@ -277,7 +312,7 @@ def _connect(inputs):
         con.execute(f'CREATE TABLE main."{i["table"]}" AS SELECT * FROM src.t')
         con.commit()
         con.execute("DETACH DATABASE src")
-    state = {"read": set(), "cols": set(), "denied": "", "deadline": 0.0, "types": types}
+    state = {"read": set(), "cols": set(), "denied": "", "deadline": 0.0, "ticks": 0, "types": types}
     tables = {n.lower() for n in names}
 
     def allow(action, a1, a2, _db, _inner):
@@ -300,8 +335,12 @@ def _connect(inputs):
         state["denied"] = "anything but one SELECT over the input tables"
         return sqlite3.SQLITE_DENY
 
+    def tick():                             # called every 20,000 steps of SQLite's virtual machine
+        state["ticks"] += 1
+        return state["ticks"] * 20000 > STEPS or time.monotonic() > state["deadline"]
+
     con.set_authorizer(allow)
-    con.set_progress_handler(lambda: time.monotonic() > state["deadline"], 20000)
+    con.set_progress_handler(tick, 20000)
     _OPEN[key] = (con, state, names)
     return _OPEN[key]
 
@@ -319,11 +358,24 @@ def tidy(v):
     return v
 
 
+def _bare(sql):
+    """A query without its comments, quoted strings and quoted names: what is left is its own words."""
+    return re.sub(r"--[^\n]*|/\*.*?\*/|'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|`[^`]*`|\[[^\]]*\]", " ", sql, flags=re.S)
+
+
+def _top_level(sql):
+    """The query's own words outside every pair of brackets: an ORDER BY inside a subquery orders nothing outside it."""
+    s, n = _bare(sql), 1
+    while n:
+        s, n = re.subn(r"\([^()]*\)", " ", s)
+    return s
+
+
 def too_big(cols, rows, sql):
     """Why a result cannot stand as a computed point's evidence, or "" when it can."""
     if len(rows) > ROWS or len(cols) > COLS:
         return f"the result has more than {ROWS} rows or {COLS} columns: a result is a figure or a short table; aggregate, filter or LIMIT"
-    if len(rows) > 1 and not re.search(r"\border\s+by\b", re.sub(r"--[^\n]*|/\*.*?\*/|'(?:[^']|'')*'", " ", sql, flags=re.S), re.I):
+    if len(rows) > 1 and not re.search(r"\border\s+by\b", _top_level(sql), re.I):
         return "a result of more than one row needs ORDER BY, or its order is not defined and it cannot be compared later"
     if len(render(cols, rows)) > CHARS:
         return f"the result is longer than {CHARS} characters: select fewer or shorter columns"
@@ -337,7 +389,9 @@ def run(inputs, sql, limits=True, notes=None, most=ROWS):
     holds text written like numbers: arithmetic over such a column is quietly wrong."""
     _need()
     con, state, names = _connect(inputs)
-    state.update(read=set(), cols=set(), denied="", deadline=time.monotonic() + SECONDS)
+    state.update(read=set(), cols=set(), denied="", ticks=0, deadline=time.monotonic() + 12 * SECONDS)
+    if not re.match(r"(?is)\s*(select|with)\b", _bare(sql)):
+        raise Refused("write one SELECT (it may start with WITH); nothing else is run")
     try:
         cur = con.execute(sql.strip().rstrip(";"))
         if cur.description is None:
@@ -347,7 +401,10 @@ def run(inputs, sql, limits=True, notes=None, most=ROWS):
     except (sqlite3.Error, sqlite3.Warning) as x:
         msg = str(x)
         if "interrupted" in msg:
-            raise Refused(f"the query ran longer than {SECONDS} seconds and was stopped")
+            raise Refused(f"the query was stopped: it needs more work than a figure should (over {STEPS:,} steps, a few seconds). "
+                          "Filter earlier or join fewer rows")
+        if "out of memory" in msg or "too big" in msg:
+            raise Refused("the query was stopped: it needs more memory, or a longer string, than a figure should")
         if state["denied"] or "not authorized" in msg or "prohibited" in msg:
             raise Refused(f"not allowed: {state['denied'] or msg}. A query is one SELECT over the tables {', '.join(names)}, "
                           "with arithmetic, text, aggregate, window and JSON functions only (no clock, no random numbers, no writes)")

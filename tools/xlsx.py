@@ -35,6 +35,8 @@ def _part(z, name, limit):
     if info.file_size > limit:
         raise Unreadable(f"the workbook part {name} is larger than {limit // (1024 * 1024)} MB unpacked")
     raw = z.read(name)
+    if raw[:2] in (b"\xff\xfe", b"\xfe\xff") or b"\x00" in raw[:200]:
+        raise Unreadable(f"the workbook part {name} is not UTF-8 text; not read")
     if b"<!DOCTYPE" in raw or b"<!ENTITY" in raw:
         raise Unreadable(f"the workbook part {name} declares a DTD or an entity, which no .xlsx needs; not read")
     try:

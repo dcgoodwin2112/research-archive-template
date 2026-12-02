@@ -1996,6 +1996,29 @@ def test_data_loading_edge_cases(e):
     code, out = sql(e, "SELECT count(*) AS n FROM A, a", "--table", "a=lines.csv", "--table", "A=big.csv")
     assert code != 0 and "each name once" in out and "Traceback" not in out, out
     assert "text written like numbers" in sql(e, "SELECT sum(v) AS s FROM t", "--file", "sci.csv")[1]
+    e.write("sources/own--scan/dup.json", '[{"a": 1, "a": 2}]')
+    e.write("sources/own--scan/deep.json", "[" * 200000 + "]" * 200000)
+    e.write("sources/own--scan/nan.json", '[{"v": NaN}, {"v": 1e999}, {"v": 2}]')
+    with open(e.path("sources/own--scan/latin.csv"), "wb") as f:
+        f.write("city,n\nZ\u00fcrich,1\n".encode("cp1252"))
+    with open(e.path("sources/own--scan/same.tsv"), "w") as f:
+        f.write("a,b\n1,2\n")
+    e.write("sources/own--scan/same.csv", "a,b\n1,2\n")
+    for name, why in (("dup.json", "twice"), ("deep.json", "nested too deeply")):
+        code, out = sql(e, "SELECT count(*) AS n FROM t", "--file", name)
+        assert code != 0 and why in out and "Traceback" not in out, (name, out[-300:])
+    assert first_json(sql(e, "SELECT count(*) AS n, sum(typeof(v) = 'text') AS odd FROM t", "--file", "nan.json")[1])["result"] == "n = 3, odd = 2"
+    assert "Windows-1252" in e.run("q", "data", "own-scan", "--file", "latin.csv")[1]
+    assert first_json(sql(e, "SELECT city FROM t", "--file", "latin.csv")[1])["result"] == "city = Z\u00fcrich"
+    cols = lambda name: first_json(sql(e, "SELECT * FROM t", "--file", name)[1])["columns"]
+    assert cols("same.csv") == ["a", "b"] and cols("same.tsv") == ["a_b"]                 # the same bytes, read as each format says
+    forged = [f for f in os.listdir(e.path("data/cache/tables")) if f.endswith(".db")][0]
+    import sqlite3
+    db = sqlite3.connect(e.path("data/cache/tables/" + forged))
+    db.executescript("DROP TABLE t; CREATE VIEW t AS SELECT 1 AS forged;")
+    db.close()
+    code, out = e.run("q", "data", "own-scan")              # a cache file that is not a plain table is thrown away and rebuilt
+    assert code == 0 and "forged" not in out, out[-400:]
     code, out = sql(e, "SELECT a FROM t -- order by a", "--file", "lines.csv")
     assert "needs ORDER BY" in first_json(out)["note_on_recording"], out
 
@@ -2008,19 +2031,25 @@ def test_data_query_rules(e):
                            ("SELECT random() AS r FROM t LIMIT 1", "the function random()"),
                            ("SELECT date('now') AS d FROM t LIMIT 1", "the function date()"),
                            ("SELECT count(*) FROM sqlite_master", "not allowed"),
-                           ("DELETE FROM t", "not allowed"),
-                           ("PRAGMA table_info(t)", "not allowed"),
-                           ("ATTACH 'x.db' AS y", "not allowed"),
+                           ("DELETE FROM t", "nothing else is run"),
+                           ("PRAGMA table_info(t)", "nothing else is run"),
+                           ("ATTACH 'x.db' AS y", "nothing else is run"),
+                           ("EXPLAIN SELECT count(*) FROM t", "nothing else is run"),
+                           ("SELECT printf('%900000000s', host) AS x FROM t LIMIT 1", "the function printf()"),
+                           ("SELECT count(*) AS n FROM t a, t b, t c, t d, t e, t f, t g, t h, t i, t j, t k, t l, t m, t n, t o, t p, t q, t r, t s, t u, t v",
+                            "was stopped"),
                            ("SELECT 1 FROM t; SELECT 2 FROM t", "one statement"),
                            ("SELECT nope FROM t", "no such column")):
         code, out = sql(e, statement, *f)
         assert code != 0 and why in out, (statement, out)
     for statement, why in (("SELECT host FROM t", "needs ORDER BY"),                 # fine for looking; too big or unordered to record
+                           ('SELECT host AS "order by" FROM t', "needs ORDER BY"),
+                           ("SELECT host FROM (SELECT host FROM t ORDER BY host)", "needs ORDER BY"),
                            ("SELECT a.host FROM t a, t b, t c ORDER BY 1", "more than 20 rows")):
         code, out = sql(e, statement, *f)
         res = first_json(out)
         assert code == 0 and why in res["note_on_recording"] and "result" not in res and len(res["rows"]) in (3, 27), (statement, out)
-        code, out = e.run("points.py", "compute", "own-scan", "--point", "Hosts.", "--sql", statement, *f)
+        code, out = e.run("points.py", "compute", "own-scan", "--point", "Hosts.", "--sql", statement.replace('"order by"', "o"), *f)
         assert code != 0 and why in out, (statement, out)
     code, out = sql(e, "SELECT host, status FROM t ORDER BY host LIMIT 2", *f)
     assert code == 0 and first_json(out)["result"] == "host = a.example, status = 200; host = b.example, status = 403", out
