@@ -80,7 +80,7 @@ Key points are how the archive remembers what a source says. Extract them for ev
 python3 -I tools/points.py review <point-id> --status checked --by <name> --log notes/verification-<round>.md
 ```
 
-Add `--saw "..."` when the checker read more than the stored quote, and `--result "..."` for anything other than a plain confirmation. A point whose wording is wrong is corrected with `python3 -I tools/points.py reword <point-id> --point "..."`, which sends it back for a new check. A point you added by mistake, and nobody has reviewed, is removed with `python3 -I tools/points.py withdraw <point-id>`.
+Add `--saw "..."` when the checker read more than the stored quote, and `--result "..."` for anything other than a plain confirmation. A point whose wording is wrong is corrected with `python3 -I tools/points.py reword <point-id> --point "..."`, which sends it back for a new check. The tool refuses when a fact rests on the point: add a corrected point, have it checked, put its id in place of the old one in the fact's `point_ids`, then withdraw the old point. A point you added by mistake, and nobody has reviewed, is removed with `python3 -I tools/points.py withdraw <point-id>`.
 
 To promote a checked point to a fact: `python3 -I tools/facts.py add --section "..." --fact "..." --as-of "..." --source <id> --point <point-id>` (the logged check is picked up from the point).
 
