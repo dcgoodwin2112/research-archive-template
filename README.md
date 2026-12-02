@@ -27,6 +27,10 @@ tools/q search "plain writing deadline" --md
 tools/q facts regulation
 ```
 
+```bash
+tools/q data federal-register-plain-writing-search --at results --sql "SELECT type, count(*) AS n FROM t GROUP BY type ORDER BY n DESC"
+```
+
 ## Start your own archive
 
 ```bash
@@ -112,7 +116,7 @@ The server is read-only: ten tools that mirror `tools/q` (`brief`, `search`, `so
 
 ## Sharing an archive
 
-Saved copies remain under their owners' terms; do not publish them unless the licence allows it. The example's three copies are works of the US federal government (17 U.S.C. 105). Before publishing a repository, put names and other private terms in `private/terms.txt` and read the `personal hits` count from `tools/check.sh`.
+Saved copies remain under their owners' terms; do not publish them unless the licence allows it. The example's four copies are works of the US federal government (17 U.S.C. 105). Before publishing a repository, put names and other private terms in `private/terms.txt` and read the `personal hits` count from `tools/check.sh`.
 
 ## Related work
 

@@ -16,7 +16,8 @@ Queries (run): one SELECT over the named tables, in a private in-memory database
 and a fixed list of functions is allowed, so a query cannot write, attach a file, read the clock or draw a random
 number; it is stopped after 5 seconds. A result is a figure or a short table: at most 20 rows, 8 columns and 600
 characters, and more than one row needs ORDER BY (without it the order is not defined, so the result could not be
-compared later). Refusals raise Refused with a message for the user.
+compared later). `tools/q data --sql` shows up to 200 rows for looking at the data and says when a result is
+too big to record. Refusals raise Refused with a message for the user.
 
 Loaded tables are cached in data/cache/tables/ by the file's SHA-256, so a file is parsed once.
 """
@@ -271,8 +272,20 @@ def tidy(v):
     return v
 
 
-def run(inputs, sql, limits=True, notes=None):
+def too_big(cols, rows, sql):
+    """Why a result cannot stand as a computed point's evidence, or "" when it can."""
+    if len(rows) > ROWS or len(cols) > COLS:
+        return f"the result has more than {ROWS} rows or {COLS} columns: a result is a figure or a short table; aggregate, filter or LIMIT"
+    if len(rows) > 1 and not re.search(r"\border\s+by\b", sql, re.I):
+        return "a result of more than one row needs ORDER BY, or its order is not defined and it cannot be compared later"
+    if len(render(cols, rows)) > CHARS:
+        return f"the result is longer than {CHARS} characters: select fewer or shorter columns"
+    return ""
+
+
+def run(inputs, sql, limits=True, notes=None, most=ROWS):
     """(columns, rows) of one SELECT over the inputs ([{"table", "path", "at"}]). Raises Refused.
+    limits=False is for looking at the data (tools/q data): up to `most` rows come back and the size rules are not applied.
     notes, when given a list, receives a warning for each column the query read that mixes numbers with text or
     holds text written like numbers: arithmetic over such a column is quietly wrong."""
     _need()
@@ -283,7 +296,7 @@ def run(inputs, sql, limits=True, notes=None):
         if cur.description is None:
             raise Refused("the query returns nothing: write one SELECT")
         cols = [d[0] for d in cur.description]
-        rows = [[tidy(v) for v in r] for r in cur.fetchmany(ROWS + 1)]
+        rows = [[tidy(v) for v in r] for r in cur.fetchmany(most + 1)]
     except (sqlite3.Error, sqlite3.Warning) as x:
         msg = str(x)
         if "interrupted" in msg:
@@ -301,14 +314,9 @@ def run(inputs, sql, limits=True, notes=None):
                 notes.append(f"column {name}: {t['number_like_text']} of its values are text written like numbers (such as 1,200 or 12% or 075) "
                              f"and {t['number']} are numbers. Sums and comparisons misread such text: cast it, for example "
                              f"cast(replace({name}, ',', '') AS REAL), or filter it out")
-    if limits:
-        if len(rows) > ROWS or len(cols) > COLS:
-            raise Refused(f"the result has more than {ROWS} rows or {COLS} columns: a result is a figure or a short table; aggregate, filter or LIMIT")
-        if len(rows) > 1 and not re.search(r"\border\s+by\b", sql, re.I):
-            raise Refused("a result of more than one row needs ORDER BY, or its order is not defined and it cannot be compared later")
-        if len(render(cols, rows)) > CHARS:
-            raise Refused(f"the result is longer than {CHARS} characters: select fewer or shorter columns")
-    return cols, rows
+    if limits and too_big(cols, rows, sql):
+        raise Refused(too_big(cols, rows, sql))
+    return cols, rows[:most] if not limits else rows
 
 
 def render(cols, rows):

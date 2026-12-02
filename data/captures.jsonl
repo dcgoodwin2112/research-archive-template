@@ -2,5 +2,7 @@
 {"path": "sources/guidance--digital-gov-plain-language/page.html", "sha256": "48d8935b59bb3996773317fd7e5d3d2d0c717ed373181dc2d0a43c9dd2e44f16", "bytes": 25650, "first_seen": "2026-11-30"}
 {"path": "sources/guidance--omb-m-11-15/page.hdr", "sha256": "4ef76810ccbea6d3cd6c2b17ad6774e23883d6166a6b910314f9d7b87f09301e", "bytes": 700, "first_seen": "2026-11-30"}
 {"path": "sources/guidance--omb-m-11-15/page.pdf", "sha256": "dfe4293f5f38f1e4462f4f3b5aee20f899619bd8802f6a0be37d2c9114b7d97d", "bytes": 275641, "first_seen": "2026-11-30"}
+{"path": "sources/law--federal-register-plain-writing-search/page.hdr", "sha256": "c0ed1f3b403e5eff3b13ce1955dca13ba024f04a9fbb677db377141f0b9b756f", "bytes": 939, "first_seen": "2026-12-02"}
+{"path": "sources/law--federal-register-plain-writing-search/page.json", "sha256": "6b79a0460be53f0199f898daf5ee4d2ebbfd5a3c3f47edefe6fc53a6cf275f49", "bytes": 5358, "first_seen": "2026-12-02"}
 {"path": "sources/law--plain-writing-act/page.hdr", "sha256": "d58a9dd25f19f10c59b57bce71f27ed44cb3df13ce7233cca0529e418211db4f", "bytes": 1880, "first_seen": "2026-11-30"}
 {"path": "sources/law--plain-writing-act/page.html", "sha256": "ec1f5172f3e5be56718c13a9352c99b7f064a4b7974165b36ac3401e9d1051ff", "bytes": 7657, "first_seen": "2026-11-30"}

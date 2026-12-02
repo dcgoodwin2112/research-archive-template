@@ -1965,10 +1965,15 @@ def test_data_query_rules(e):
                            ("PRAGMA table_info(t)", "not allowed"),
                            ("ATTACH 'x.db' AS y", "not allowed"),
                            ("SELECT 1 FROM t; SELECT 2 FROM t", "one statement"),
-                           ("SELECT host FROM t", "needs ORDER BY"),
-                           ("SELECT a.host FROM t a, t b, t c ORDER BY 1", "more than 20 rows"),
                            ("SELECT nope FROM t", "no such column")):
         code, out = sql(e, statement, *f)
+        assert code != 0 and why in out, (statement, out)
+    for statement, why in (("SELECT host FROM t", "needs ORDER BY"),                 # fine for looking; too big or unordered to record
+                           ("SELECT a.host FROM t a, t b, t c ORDER BY 1", "more than 20 rows")):
+        code, out = sql(e, statement, *f)
+        res = first_json(out)
+        assert code == 0 and why in res["too_big_for_a_point"] and "result" not in res and len(res["rows"]) in (3, 27), (statement, out)
+        code, out = e.run("points.py", "compute", "own-scan", "--point", "Hosts.", "--sql", statement, *f)
         assert code != 0 and why in out, (statement, out)
     code, out = sql(e, "SELECT host, status FROM t ORDER BY host LIMIT 2", *f)
     assert code == 0 and first_json(out)["result"] == "host = a.example, status = 200; host = b.example, status = 403", out

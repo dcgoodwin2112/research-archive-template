@@ -2,9 +2,10 @@
 
 # Law and policy
 
-2 sources, newest first. Back to [INDEX.md](../INDEX.md).
+3 sources, newest first. Back to [INDEX.md](../INDEX.md).
 
 | Source | Publisher | Date | Type | Verification | Saved copy | Summary |
 |---|---|---|---|---|---|---|
+| [Federal Register search: documents mentioning the Plain Writing Act, 20 earliest](<https://www.federalregister.gov/api/v1/documents.json?conditions%5Bterm%5D=%22plain+writing+act%22&per_page=20&order=oldest&fields%5B%5D=title&fields%5B%5D=type&fields%5B%5D=publication_date&fields%5B%5D=agency_names&fields%5B%5D=document_number>) `federal-register-plain-writing-search` | Office of the Federal Register | 2026-12-02 | government | verified | `sources/law--federal-register-plain-writing-search/page.json` | A Federal Register API search for the phrase "plain writing act", oldest first: the total number of matching documents and the 20 earliest, each with its title, type, publication date, agencies and document number. |
 | [M-11-15: Final Guidance on Implementing the Plain Writing Act of 2010](<https://obamawhitehouse.archives.gov/sites/default/files/omb/memoranda/2011/m11-15.pdf>) `omb-m-11-15` | Office of Management and Budget | 2011-04-13 | government | verified | `sources/guidance--omb-m-11-15/page.pdf` | OMB's final guidance on the Act. Restates the deadlines as calendar dates (13 July 2011, 13 October 2011, 13 April 2012), names PLAIN as the official interagency working group, and rescinds the preliminary guidance M-11-05. |
 | [Plain Writing Act of 2010 (Public Law 111-274)](<https://www.govinfo.gov/content/pkg/PLAW-111publ274/html/PLAW-111publ274.htm>) `plain-writing-act` | U.S. Congress; text from the U.S. Government Publishing Office | 2010-10-13 | government | verified | `sources/law--plain-writing-act/page.html` | Requires executive agencies to use plain writing in every covered document they issue or substantially revise, starting one year after enactment. Defines plain writing and covered document (regulations are excluded), sets agency duties and reports, and bars judicial review of compliance. |

@@ -12,3 +12,4 @@
 {"q": "blogs", "expect": [], "kind": "source-copy"}
 {"q": "when must new documents be in plain writing", "expect": ["f004", "p006"]}
 {"q": "does the law cover regulations", "expect": ["f003", "p003"]}
+{"q": "how many Federal Register documents match plain writing act", "expect": ["f006", "p011"]}

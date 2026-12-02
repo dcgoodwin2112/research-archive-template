@@ -9,3 +9,4 @@ Key points that carry the date of what they describe, in order. Back to [INDEX.m
 | 2010-10-13 | The Act is Public Law 111-274, approved on 13 October 2010. | `p001` | `plain-writing-act` | checked |
 | 2011-04-13 | M-11-15 rescinds and replaces the preliminary guidance, M-11-05. | `p007` | `omb-m-11-15` | checked |
 | 2011-10-13 | OMB gives 13 October 2011 as the date from which new or substantially revised documents must be in plain writing. | `p006` | `omb-m-11-15` | checked |
+| 2026-12-02 | The Federal Register's search found 649 documents whose text matches the phrase "plain writing act" on 2026-12-02. | `p011` | `federal-register-plain-writing-search` | checked |
