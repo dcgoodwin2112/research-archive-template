@@ -977,6 +977,14 @@ def test_quotation_of_a_fact_with_inner_marks_code_and_a_leading_sign(e):
     assert e.run("check_reports.py")[0] == 1
 
 
+def test_numbers_that_name_a_document_are_not_figures(e):
+    e.write("reports/r.md", "# R\n\nUnder EO 14409, Executive Order 14434 and Section 280, H.R. 9643 and S. 5051 (issue #4585, NSF 26-512, "
+            "OCC Bulletin 2026-54, RIN 0955-AA10, § 3501, Public Law 111-274) the count in the U.S. was 77 of 105 hosts.\n")
+    out = e.run("check_reports.py")[1]
+    assert "number 77 is not in any fact" in out and "number 105 is not in any fact" in out, out
+    assert "REPORT PROBLEMS: 2 " in out, out
+
+
 def test_cited_paragraph_must_match_the_cited_fact(e):
     lint_setup(e)
     e.write("reports/r.md", "# R\n\nThe threshold is 42 percent [f001].\n\nInspectors sampled 1,250 jars [f001].\n\n"

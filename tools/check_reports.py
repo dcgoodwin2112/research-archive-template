@@ -18,8 +18,9 @@ Where it must be found:
   date, plus the quotations of the points it was promoted from; a point's statement and quotation; a question's
   text; a conflict's text and the points it links.
 - If it cites nothing (reports only; topic pages must cite), in any fact.
-Not checked: headings, code, link addresses, ids, document numbers written with letters (M-11-15), a version
-number after an acronym (OZG 2.0, TLS 1.3), and any
+Not checked: headings, code, link addresses, ids, document numbers written with letters (M-11-15), a number that
+names a document or provision (after EO, Executive Order, Section, Sec., §, H.R., S., RIN, Bulletin, Public Law,
+issue or #, and in forms such as NSF 26-512), a version number after an acronym (OZG 2.0, TLS 1.3), and any
 paragraph that contains <!-- nolint --> (for example a dated note about the report itself).
 
 The check is mechanical. It catches a figure or quotation that is in no fact, or not in the fact cited for it.
@@ -37,6 +38,10 @@ ISO = re.compile(r"(?<![\w-])\d{4}-\d\d-\d\d(?![\w-])")     # a date written 202
 QUOTE = re.compile(r'"([^"]*)"|“([^”]*)”')      # every pair in the paragraph, short ones too, so the marks stay paired
 DOCNUM = re.compile(r"\b[A-Za-z]+(?:\.[A-Za-z]+)*\.?-\d[\w-]*|\b\d+[A-Za-z]\w*"      # M-11-15, 260a
                     r"|\b[A-Z][A-Za-z]*[A-Z]\w*[ \u00a0]\d+\.\d+\b")                   # a version in a name: OZG 2.0, TLS 1.3
+# a number that names a document or a provision: EO 14409, Section 280, § 3501, H.R. 9643, S. 5051, RIN 0955-AA10,
+# Bulletin 2026-54, Public Law 111-274, issue #4585, NSF 26-512
+REF = re.compile(r"(?:§+\s*|\b(?:EO|E\.O\.|Executive Order|Section|Sec\.|H\.\s?R\.|(?<!U\.)S\.|RIN|Bulletin|Public Law|Pub\. ?L\.|[Ii]ssue)\s+(?:No\.\s*)?#?)\d[\w.-]*"
+                 r"|(?<![\w&])#\d+\b|\b[A-Z]{2,}\s\d+(?:-\d+)+\b")
 
 
 def clean(text, docnum=True):
@@ -47,7 +52,7 @@ def clean(text, docnum=True):
     text = re.sub(r"\]\((<[^>]*>|[^)\s]*)\)", "]", text)      # link addresses
     text = re.sub(r"<https?://[^>]*>|https?://\S+", " ", text)
     text = CITE.sub(" ", text)
-    return DOCNUM.sub(" ", text) if docnum else text
+    return DOCNUM.sub(" ", REF.sub(" ", text)) if docnum else text
 
 
 def numbers(text):
