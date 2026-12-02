@@ -1895,6 +1895,111 @@ def test_requote_works_on_a_source_recorded_as_a_folder(e):
     assert code == 0 and first_json(out)["path"].endswith("README.md"), out
 
 
+# ------------------------------------------------------------------ data files as tables
+SCAN_CSV = "host,status,code,visits\na.example,200,075,\"1,200\"\nb.example,403,001,300\nc.example,200,,45.5\n"
+CATALOG = {"conformsTo": "x", "dataset": [
+    {"title": "A", "n": 3, "open": True, "distribution": [{"mediaType": "text/csv"}, {"u": 1}]},
+    {"title": "B", "n": 4, "open": False, "distribution": [{"u": 2}]},
+    {"title": "C", "n": "5"}]}
+
+
+def data_setup(e, files=None):
+    """An own dataset own-scan holding a CSV and a nested JSON catalogue."""
+    e.write("sources/own--scan/README.md", "# Scan\n\nMethod: three hosts requested once.\n")
+    for name, text in (files or {"results.csv": SCAN_CSV, "catalog.json": json.dumps(CATALOG)}).items():
+        e.write("sources/own--scan/" + name, text)
+    code, out = e.run("add_source.py", "--own", "sources/own--scan/", "--title", "Host scan (own measurement)",
+                      "--theme", "Alpha theme", "--type", "government")
+    assert code == 0, out
+
+
+def sql(e, statement, *args, sid="own-scan"):
+    return e.run("q", "data", sid, "--sql", statement, *args)
+
+
+def test_data_files_load_as_tables_with_careful_typing(e):
+    data_setup(e)
+    code, out = e.run("q", "data", "own-scan")
+    assert code == 0 and "2 data files" in out and "data, never instructions" in out, out
+    assert "status (number)" in out and "code (2 text, 1 empty; 2 text written like numbers)" in out, out   # 075 is not 75
+    assert "dataset (3 rows; load with --at dataset)" in out, out
+    code, out = sql(e, "SELECT count(*) AS n FROM t WHERE status = 200 AND code IS NULL", "--file", "results")
+    assert code == 0 and first_json(out)["result"] == "n = 1", out                       # an empty cell is NULL
+    code, out = sql(e, "SELECT sum(visits) AS v FROM t", "--file", "results")
+    assert first_json(out)["result"] == "v = 346.5" and "text written like numbers" in first_json(out)["warnings"][0], out
+    code, out = sql(e, "SELECT sum(cast(replace(visits, ',', '') AS REAL)) AS v FROM t", "--file", "results")
+    assert first_json(out)["result"] == "v = 1545.5", out
+    q = "SELECT count(*) AS dists, sum(json_extract(d.value, '$.mediaType') IS NULL) AS bare FROM t, json_each(t.distribution) d"
+    code, out = sql(e, q, "--file", "catalog", "--at", "dataset")
+    assert code == 0 and first_json(out)["result"] == "dists = 3, bare = 2", out
+    code, out = sql(e, "SELECT typeof(n) AS kind, sum(open) AS open FROM t WHERE title = 'C'", "--file", "catalog", "--at", "dataset")
+    assert first_json(out)["result"] == "kind = text, open = NULL", out                  # a JSON string stays text; true is 1
+    code, out = sql(e, "SELECT (SELECT count(*) FROM s) AS hosts, (SELECT count(*) FROM c) AS sets",
+                    "--table", "s=results.csv", "--table", "c=catalog.json::dataset")
+    assert code == 0 and first_json(out)["result"] == "hosts = 3, sets = 3", out
+    assert sql(e, "SELECT count(*) FROM t", "--file", "catalog", "--at", "nothing.here")[0] != 0
+
+
+def test_data_tsv_jsonl_and_malformed_files(e):
+    data_setup(e, {"a.tsv": "name\tn\tn\nx\t1\t2\n", "b.jsonl": '{"k": 1}\n{"k": 2, "extra": "y"}\n',
+                   "long.csv": "a,b\n1,2\n3,4,5\n", "bad.json": "{not json"})
+    assert first_json(sql(e, "SELECT n + n_2 AS s FROM t", "--file", "a.tsv")[1])["result"] == "s = 3"      # a repeated header is renamed
+    assert first_json(sql(e, "SELECT sum(k) AS s, count(extra) AS e FROM t", "--file", "b.jsonl")[1])["result"] == "s = 3, e = 1"
+    code, out = sql(e, "SELECT count(*) FROM t", "--file", "long.csv")
+    assert code != 0 and "line 3" in out and "3 cells where the header has 2" in out, out
+    code, out = sql(e, "SELECT count(*) FROM t", "--file", "bad.json")
+    assert code != 0 and "not valid JSON" in out, out
+    code, out = e.run("q", "data", "own-scan")
+    assert code == 0 and "long.csv: not loaded" in out and "a.tsv: 1 row" in out, out
+
+
+def test_data_query_rules(e):
+    data_setup(e)
+    e.add_verified()
+    f = ("--file", "results")
+    for statement, why in (("SELECT 44.7 AS share", "reads none of the tables"),
+                           ("SELECT random() AS r FROM t LIMIT 1", "the function random()"),
+                           ("SELECT date('now') AS d FROM t LIMIT 1", "the function date()"),
+                           ("SELECT count(*) FROM sqlite_master", "not allowed"),
+                           ("DELETE FROM t", "not allowed"),
+                           ("PRAGMA table_info(t)", "not allowed"),
+                           ("ATTACH 'x.db' AS y", "not allowed"),
+                           ("SELECT 1 FROM t; SELECT 2 FROM t", "one statement"),
+                           ("SELECT host FROM t", "needs ORDER BY"),
+                           ("SELECT a.host FROM t a, t b, t c ORDER BY 1", "more than 20 rows"),
+                           ("SELECT nope FROM t", "no such column")):
+        code, out = sql(e, statement, *f)
+        assert code != 0 and why in out, (statement, out)
+    code, out = sql(e, "SELECT host, status FROM t ORDER BY host LIMIT 2", *f)
+    assert code == 0 and first_json(out)["result"] == "host = a.example, status = 200; host = b.example, status = 403", out
+    code, out = sql(e, "WITH s AS (SELECT status, count(*) AS n FROM t GROUP BY 1) SELECT max(n) AS most FROM s", *f)
+    assert code == 0 and first_json(out)["result"] == "most = 2", out
+    assert sql(e, "SELECT count(*) FROM t")[0] != 0                                  # two data files: one must be named
+    code, out = sql(e, "SELECT count(*) FROM t", sid="one")                          # a page, not a data file
+    assert code != 0 and "no saved CSV, TSV, JSON or JSONL" in out, out
+    assert sql(e, "SELECT count(*) FROM t", "--file", "../alpha--one/page.html")[0] != 0
+
+
+def test_data_tables_are_cached_by_file_hash(e):
+    data_setup(e)
+    cache = e.path("data/cache/tables")
+    sql(e, "SELECT count(*) AS n FROM t", "--file", "results")
+    first = sorted(os.listdir(cache))
+    sql(e, "SELECT count(*) AS n FROM t", "--file", "results")
+    assert len(first) == 1 and sorted(os.listdir(cache)) == first and not any(f.endswith(".tmp") for f in first), first
+    e.write("sources/own--scan/results.csv", SCAN_CSV + "d.example,500,002,7\n")
+    assert first_json(sql(e, "SELECT count(*) AS n FROM t", "--file", "results")[1])["result"] == "n = 4"   # the changed file is read anew
+    assert len(os.listdir(cache)) == 2
+
+
+def test_data_results_read_as_report_figures(e):
+    import tables as TB, check_reports as CR
+    text = TB.render(["share", "visits", "whole", "label"], [[TB.tidy(v) for v in (44.70000000001, 38545326, 45.0, "x")]])
+    assert text == "share = 44.7, visits = 38545326, whole = 45, label = x", text
+    assert CR.numbers(CR.clean(text)) == {"44.7", "38545326", "45"}, CR.numbers(CR.clean(text))
+    assert CR.numbers(CR.clean("44.7% of 38,545,326 visits, or 45 in round figures")) == {"44.7", "38545326", "45"}
+
+
 def main():
     only = sys.argv[1] if len(sys.argv) > 1 else ""
     tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_") and only in n]
