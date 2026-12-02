@@ -28,7 +28,7 @@ Step 6 is the step most often skipped and the one that catches the most errors: 
 | `snippet` | Seen only as a search-result snippet or title | No |
 | `unreviewed` | Added, not yet read | No |
 
-`verified` describes the record, not the source: it says the record matches the copy, not that the source is right. Reliability is carried by `type` and the credibility note. Types listed in `archive.json` `weak_types` (by default `reference`, for encyclopedias and similar) are useful for leads but cannot be a fact's only verified support. Use a weak type for sources that summarise others (encyclopedias, tutorials, community-edited documentation); a vendor's documentation of its own product is a primary source for what that product does and takes an ordinary type.
+`verified` describes the record, not the source: it says the record matches the copy, not that the source is right. Reliability is carried by `type` and the credibility note. The shipped types: `government` (an agency, legislature or court speaking for itself, including bills, statutes and official data), `academic` (peer-reviewed or scholarly work), `industry` (analysts, trade bodies, standards groups), `practitioner` (people or vendors writing about their own work), `press` (journalism and commentary, blogs included) and `reference` (encyclopedias, tutorials, aggregators and feeds of other people's items). Types listed in `archive.json` `weak_types` (by default `reference`, for encyclopedias and similar) are useful for leads but cannot be a fact's only verified support. Use a weak type for sources that summarise others (encyclopedias, tutorials, community-edited documentation); a vendor's documentation of its own product is a primary source for what that product does and takes an ordinary type.
 
 ## Refused pages
 
@@ -46,7 +46,7 @@ One JSON object per line. `tools/check_records.py` validates against `archive.js
 |---|---|---|
 | `id` | yes | Lower-case letters, digits, dots, hyphens; never reused. Generated from the URL unless `--id` is given |
 | `title`, `url`, `publisher` | yes | As the source states them. For an own dataset, `url` is its folder, `sources/own--<name>/` |
-| `date` | yes | Free text, for example `2026-03-04` or `undated; retrieved 2026-11-30` |
+| `date` | yes | Free text, for example `2026-03-04` or `undated; retrieved 2026-11-30`. For a feed or a status file that changes, the day it was retrieved; for an edition of a code or handbook, the edition's year |
 | `sort_date` | yes | `YYYY-MM-DD`, `00` for an unknown month or day, or empty |
 | `type` | yes | One of `archive.json` `types` |
 | `verification` | yes | A level from the table above |
@@ -187,7 +187,7 @@ While a conflict is open, briefs mark its points `DISPUTED` and no fact may be p
 | `point_ids` | Optional: the checked points this fact was promoted from; none may be in an open conflict |
 | `fast_changing`, `recheck_by` | `true` and a date for facts that go stale |
 
-## Verification logs (`notes/verification-<date>.md`)
+## Verification logs (`notes/verification-<round>.md`)
 
 One table; the first column is the row number that `check` cites. `tools/points.py review --log` appends rows in this format, in the order points are reviewed; the fourth column is the point's quote unless the checker gives what they read with `--saw "..."`. Rows for claims that are not points are written by hand.
 

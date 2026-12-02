@@ -508,6 +508,8 @@ def test_html_text_widens_when_a_furniture_rule_drops_the_text_itself(e):
     e.page("side.html", side)
     out = first_json(e.add("side.html", "side")[1])
     assert "characters of paragraph text" in out.get("warning", ""), out
+    e.page("embed.html", f"<html><body><main><h1>Post</h1>{post}</main><div id='disqus_thread'></div></body></html>")
+    assert "loads its reader comments by script (disqus_thread)" in first_json(e.add("embed.html", "embed")[1]).get("note", "")
     stats = first_json(e.run("q", "stats")[1])
     assert stats["saved_files_text_left_out"] == "1" and "side" in stats["text_left_out_files"], stats
 
@@ -525,6 +527,14 @@ def test_pdf_margin_line_numbers_are_dropped(e):
     assert not re.search(r"(?m)^\d+( |$)", bill.replace("# Page", "")), bill[:500]                                  # no number left at a line start
     import points as PT
     assert PT.norm(bill).count(PT.norm("interact with AI agents to comply with such standards, guidelines, and directives")) == 3
+    slug = "\n\nVerDate Sep 11 2014\n\n04:21 Jul 16, 2026\n\nJkt 069200\n\nPO 00000\n\nFrm 00002\n\nFmt 6652\n\nSfmt 6201\n\nE:\\BILLS\\H139.RFS\n\nclerk on DSK7ZCZBW3PROD with $$_JOB"
+    short_bill = X.pages_text("\x0c".join(["119TH CONGRESS\n\nH. R. 139\n\nAN ACT\n\nTo make a thing permanent." + slug, same_line + slug, own_line + slug,
+                                           "1 date of the enactment of this Act.\n2 (3) CONFORMING AMENDMENT.—Such section\n3 is further amended.\n\nPassed the House." + slug]))
+    assert "VerDate" not in short_bill and "Jkt" not in short_bill and "DSK7" not in short_bill and "BILLS" not in short_bill, short_bill[:300]
+    plain = X.pages_text("The policy on communications with Members\nwas based on discussions with contracting officers.\n\nJkt lag is not a slug line here.")
+    assert "policy on communications with Members" in plain and "based on discussions with contracting officers." in plain and "Jkt lag" in plain, plain
+    assert "date of the enactment of this Act.\n(3) CONFORMING AMENDMENT" in short_bill, short_bill[-300:]      # a four-page bill: two full pages are enough,
+    assert PT.norm(short_bill).count(PT.norm("interact with AI agents to comply with such standards")) == 2       # and its short last page loses its numbers too
     notes = "References\n\n" + "\n\n".join(f"{n}\n\nOffice of the Inspector General, report {n}.\nSee the appendix." for n in range(1, 13))
     axis = "Share of visits\n\n" + "\n".join(str(y) for y in range(2012, 2026))
     prose = "\n\n".join("A page of ordinary text about the method and its limits." for _ in range(3))
@@ -626,6 +636,17 @@ def test_pdf_pages_become_sections(e):
     t = X.pages_text("First page text.\x0cSecond page\ntext.\x0c")
     assert t == "# Page 1\n\nFirst page text.\n\n# Page 2\n\nSecond page\ntext.", repr(t)
     assert [h for h, _ in X.md_sections(t)] == ["Page 1", "Page 2"]
+    cache, tool = e.path("data/cache-test/x.v1.txt"), X.pdf_tool
+    os.makedirs(os.path.dirname(cache), exist_ok=True)
+    X.pdf_tool = lambda: "none"                                  # stand in for the extractor: it writes this process's own raw file
+    try:
+        for _ in range(2):                                       # a second build of the same file must not tidy the tidied text again
+            with open(f"{cache}.{os.getpid()}.raw", "w", encoding="utf-8") as f:
+                f.write("First page text.\x0cSecond page\ntext.\x0c")
+            X._pdfs([("unused.pdf", cache)])
+            assert open(cache, encoding="utf-8").read() == t and os.listdir(os.path.dirname(cache)) == ["x.v1.txt"]
+    finally:
+        X.pdf_tool = tool
 
 
 def test_source_chunks_carry_section_heading_and_context(e):
@@ -1416,6 +1437,12 @@ def test_point_reword_review_saw_and_number_note(e):
     e.add_verified()
     code, out = point(e, text="Since 2019 the threshold is 42 percent.")
     assert code == 0 and "note: 2019 in the point is not in its quote" in out, out
+    import points as PT, io, contextlib
+    buf = io.StringIO()
+    with contextlib.redirect_stderr(buf):                       # a table row: two figures side by side, not one grouped number
+        PT.figure_note({"point": "The vote was 308 to 117 under 15 U.S.C. 260a.", "quote": "Totals 308 117 0 6"})
+    assert buf.getvalue() == "", buf.getvalue()
+    assert PT.where("Second post", "# Feed\n\n## First post\n\nBody one.\n\n## Second post\n\nBody two.") .endswith("Second post")
     e.run("points.py", "review", "p001", "--status", "checked", "--by", "reader-b", "--log", "notes/v.md",
           "--saw", "Heading, then: threshold is 42 percent", "--result", "confirmed with doubt")
     row = e.read("notes/v.md").strip().split("\n")[-1]
@@ -1426,6 +1453,12 @@ def test_point_reword_review_saw_and_number_note(e):
     code, out = e.run("points.py", "reword", "p001", "--point", "The threshold is 42 percent.")
     p = first_json(out)
     assert code == 0 and p["status"] == "extracted" and "check" not in p and "checked_by" not in p, out
+    code, out = e.run("points.py", "review", "p001", "--status", "returned", "--by", "reader-b")
+    assert code != 0 and "needs --log and --result" in out, out                              # a return says why, in the log
+    code, out = e.run("points.py", "review", "p001", "--status", "returned", "--by", "reader-b", "--log", "notes/v.md", "--result", "the copy says percent of hosts")
+    assert code == 0 and first_json(out)["status"] == "extracted", out                       # logged, not decided
+    assert "returned for rewording: the copy says percent of hosts (point p001, checked by reader-b)" in e.read("notes/v.md")
+    assert "status" in e.read("data/points.jsonl") and '"checked_by"' not in e.read("data/points.jsonl")
     e.run("points.py", "review", "p001", "--status", "checked", "--by", "reader-b", "--log", "notes/v.md")
     code, out = e.run("facts.py", "add", "--section", "S", "--fact", "The threshold is 42 percent, set in 2019.", "--as-of", "2026",
                       "--source", "one", "--point", "p001")

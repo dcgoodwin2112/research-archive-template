@@ -94,8 +94,13 @@ def out(obj, md=False, cols=None, width=None):
                 return v[:width - 1] + "…" if width and len(v) > width else v
             print("| " + " | ".join(cols) + " |")
             print("|" + "---|" * len(cols))
+            cut = False
             for r in rows:
-                print("| " + " | ".join(esc(r.get(c)) for c in cols) + " |")
+                cells = [esc(r.get(c)) for c in cols]
+                cut = cut or any(c.endswith("…") for c in cells)
+                print("| " + " | ".join(cells) + " |")
+            if cut and width:
+                print(f"\nCells are cut at {width} characters (…); leave out --md for the full text.")
         print(f"\n{len(rows)} rows")
         return
     print(json.dumps(obj, ensure_ascii=False, indent=None if rows and len(rows) > 5 else 1))

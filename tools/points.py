@@ -77,6 +77,7 @@ def norm(s):
 def figures(text):
     """Numbers of two or more digits in a statement, for warning when its evidence does not contain them."""
     text = re.sub(r"(§+|\b(Art|Abs|Nr|Sec|Section|Article|Paragraph)\b\.?)\s*\d+\w*", " ", text, flags=re.I)   # references, not figures
+    text = re.sub(r"\b\d+ (?:U\.S\.C\.|USC|C\.F\.R\.|CFR)(?: §+)? ?\d+\w*", " ", text)   # 15 U.S.C. 260a: a citation
     text = re.sub(r"\b[A-Za-z]+(?:-\d+[A-Za-z]*)+\b|\b\d+[A-Za-z]+\b", " ", text)                              # M-26-18, CMS-9873-P, 260a
     text = re.sub(r"\b[pfqc]\d{3,}\b", " ", text)                                                               # the archive's own ids: p491, f013
     text = re.sub(r"\b[A-Z]{2,}\s\d+(?:-\d+)+\b", " ", text)                # FCSM 25-03: a document number
@@ -107,7 +108,7 @@ def cmd_withdraw(a):
 def where(quote, raw):
     """The section (heading path or "Page N") whose text holds the quote; "" when it spans sections."""
     q = norm(quote)
-    return next((h for h, body in X.md_sections(raw) if h and q in norm(body)), "")
+    return next((h for h, body in X.md_sections(raw) if h and (q in norm(body) or q in norm(h))), "")   # a title quoted from a feed is its own section
 
 
 def source_texts(rec, saved, raw=False):
@@ -360,7 +361,8 @@ def cmd_add(a):
 
 def figure_note(p):
     """Say which figures a point states that its quote does not hold. A note, never a refusal."""
-    extra = sorted(figures(p["point"]) - figures(p["quote"]) - set(re.findall(r"\d+", p.get("date", ""))))
+    extra = sorted(n for n in figures(p["point"]) - figures(p["quote"]) - set(re.findall(r"\d+", p.get("date", "")))
+                   if not re.search(r"(?<![\d.,])" + n + r"(?![\d])", p["quote"]))    # "308 117" in a table is two figures, not 308,117
     if extra:
         print(f"note: {', '.join(extra)} in the point is not in its quote. Quote the words that carry it, or record it "
               "as a second point; a checker will look for it.", file=sys.stderr)
@@ -412,8 +414,15 @@ def cmd_review(a):
     p = next((x for x in points if x["id"] == a.id), None)
     if not p:
         sys.exit(f"no point {a.id!r}")
-    if a.status == "checked" and a.by == p.get("extracted_by"):
+    if a.status in ("checked", "returned") and a.by == p.get("extracted_by"):
         sys.exit(f"{a.by!r} extracted this point; it must be checked by a different reader")
+    if a.status == "returned":             # the copy supports something, but not the point as worded: logged, not decided
+        if not (a.log and a.result):
+            sys.exit("--status returned needs --log and --result \"what the copy supports\"; the point stays unchecked "
+                     "until its extractor rewords it (points.py reword) and it is checked again")
+        ref = log_row(a.log, dict(p, checked_by=a.by), "returned for rewording: " + a.result, a.saw)
+        print(json.dumps({"id": p["id"], "status": p.get("status", "extracted"), "returned": ref}, ensure_ascii=False, indent=1))
+        return
     p.update(status=a.status, checked_by=a.by)
     if a.check:
         p["check"] = a.check
@@ -433,11 +442,13 @@ def main():
     s.add_argument("--date")
     s = sub.add_parser("set-date"); s.add_argument("id"); s.add_argument("date")
     s = sub.add_parser("review"); s.add_argument("id")
-    s.add_argument("--status", required=True, choices=("checked", "rejected"))
+    s.add_argument("--status", required=True, choices=("checked", "rejected", "returned"),
+                   help="returned: the wording overstates or misreads; logs why and leaves the point unchecked for its extractor to reword")
     s.add_argument("--by", required=True, help="who checked it; must differ from the point's extracted_by")
     s.add_argument("--log", help="notes/<file>.md: append a verification-log row and store its reference as the check")
     s.add_argument("--result", help='the row\'s Result text (default "confirmed", or "not supported" when rejected)')
-    s.add_argument("--saw", help="the row's 'What the saved copy says' text, when the checker read more than the stored quote")
+    s.add_argument("--saw", help="the source's own words for the row's 'What the saved copy says' column, when the checker read more than "
+                                 "the stored quote; put page references and remarks in --result")
     s.add_argument("--check", help='reference to a log row written by hand, as "notes/x.md #3" (not needed with --log)')
     s = sub.add_parser("reword"); s.add_argument("id"); s.add_argument("--point", required=True)
     s = sub.add_parser("withdraw"); s.add_argument("id")

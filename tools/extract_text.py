@@ -14,7 +14,8 @@ PDF: `pdftotext` (Poppler) when installed, else tools/pdf_text.swift (macOS PDFK
 "# Page N" line (N counts pages of the file, not the number printed on the page). A short line that opens or closes
 most pages (a running header, a page number) is dropped, and so are the line numbers printed down the margin of a
 bill or draft (ten or more numbers rising by one down the page, on three or more pages and at least three pages
-in ten; a single table of ranks or page of footnotes is left as it is). Words hyphenated across a line
+in ten, or on two pages of a short bill whose count starts again on each; a single table of ranks or page of
+footnotes is left as it is), and the typesetter's margin lines in US Government Publishing Office PDFs. Words hyphenated across a line
 stay as printed ("authen-" / "tication"); quote matching ignores that hyphen and break. With neither tool, PDFs get no text and are listed by `tools/q stats`.
 Text, Markdown, reStructuredText, CSV, patch and configuration files (TOML, YAML, INI): as is. JSON: re-indented, one value per line. Files are parsed as data only; nothing in them is run.
 Raise VERSION when extraction changes: cached text from an older version is ignored.
@@ -26,7 +27,7 @@ from html.parser import HTMLParser
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lib as L
 
-VERSION = 17
+VERSION = 18
 CACHE = L.P("data", "cache", "text")
 TEXT_EXT = {".html": "html", ".htm": "html", ".xml": "html", ".pdf": "pdf", ".txt": "text", ".md": "text", ".rst": "text",
             ".json": "text", ".csv": "text", ".patch": "text", ".diff": "text",
@@ -357,52 +358,74 @@ def joined_words(text):
     return " ".join(a + b for a, b in re.findall(r"(\w{2,})-\n(\w{2,})", text) if b[0].islower())
 
 
-def line_number_runs(page):
-    """Lines of a page that carry a margin line number: [(line index, bare?)]. A bill or a draft numbers its lines,
-    and the extractor puts each number on a line of its own or at the start of the text line, so a sentence reads
-    "interact with AI / 18 / agents". A run counts when ten or more such numbers rise by one down the page."""
+def line_number_runs(page, least=10):
+    """Lines of a page that carry a margin line number: [(line index, bare?, number)]. A bill or a draft numbers its
+    lines, and the extractor puts each number on a line of its own or at the start of the text line, so a sentence
+    reads "interact with AI / 18 / agents". A run counts when `least` or more such numbers rise by one down the page."""
     lines, cand = page.split("\n"), []
     for i, l in enumerate(lines):
         m = re.match(r"\s*(\d{1,4})(?:\s*$| (?=\S))", l)
         if m:
-            cand.append((i, int(m.group(1)), not l[m.end():].strip()))
+            cand.append((i, not l[m.end():].strip(), int(m.group(1))))
     found, run = [], []
     for item in cand + [None]:
-        if run and item and item[1] == run[-1][1] + 1:
+        if run and item and item[2] == run[-1][2] + 1:
             run.append(item)
             continue
-        if len(run) >= 10:
-            found += [(i, bare) for i, _, bare in run]
+        if len(run) >= least:
+            found += run
         run = [item] if item else []
     return found
 
 
 def strip_line_numbers(page, runs):
     """The page without the numbers found by line_number_runs; the blank lines a bare number sat between go too."""
-    lines, bare = page.split("\n"), sorted(i for i, b in runs if b)
+    lines, bare = page.split("\n"), sorted(i for i, b, _ in runs if b)
     drop = set(bare)
     if bare:
-        drop.update(j for j in range(min(i for i, _ in runs), max(i for i, _ in runs) + 1) if not lines[j].strip())
-    for i, b in runs:
+        drop.update(j for j in range(min(i for i, _, _ in runs), max(i for i, _, _ in runs) + 1) if not lines[j].strip())
+    for i, b, _ in runs:
         if not b:
             lines[i] = re.sub(r"^\s*\d{1,4} ", "", lines[i])
     return "\n".join(l for j, l in enumerate(lines) if j not in drop)
 
 
+# lines a typesetting system prints in the margin of US Government Publishing Office PDFs (bills, the Federal Register)
+_SLUG = re.compile(r"(?m)^(?:VerDate \w{3} \d{1,2} \d{4}|\d{2}:\d{2} \w{3} \d{1,2}, \d{4}|Jkt \d+|PO \d+|Frm \d+|Fmt \d+|Sfmt \d+|"
+                   r"[A-Z]:\\[A-Z]+\\\S+|\w+ on DSK\w+ with \S+)[ \t]*(?:\n|$)")
+
+
 def pages_text(raw):
     """PDF text with each page as a section. Both extractors end a page with a form feed."""
     pages = [tidy(pg) for pg in raw.split("\x0c")]
+    pages = [re.sub(r"\n{3,}", "\n\n", _SLUG.sub("", pg)).strip("\n") for pg in pages]
     runs = [line_number_runs(pg) for pg in pages]
     numbered, full = sum(1 for r in runs if r), sum(1 for pg in pages if pg.strip())
-    if numbered >= 3 and numbered >= 0.3 * full:        # a line-numbered document numbers most of its pages; one table
-        pages = [strip_line_numbers(pg, r) if r else pg for pg, r in zip(pages, runs)]      # of ranks or page of notes does not
+    from_one = numbered and all(r[0][2] <= 2 for r in runs if r)        # a bill starts each page's count again
+    if (numbered >= 3 and numbered >= 0.3 * full) or (numbered >= 2 and numbered >= 0.4 * full and from_one):
+        # a line-numbered document numbers most of its pages; one table of ranks or page of notes does not. In a bill a
+        # short first or last page is numbered too, from 1.
+        short = [line_number_runs(pg, 3) if from_one else [] for pg in pages]
+        runs = [r or (s if s and s[0][2] <= 2 else []) for r, s in zip(runs, short)]
+        pages = [strip_line_numbers(pg, r) if r else pg for pg, r in zip(pages, runs)]
     pages = strip_running(pages)
     return "\n\n".join(f"# Page {n}\n\n{pg}" for n, pg in enumerate(pages, 1) if pg)
 
 
+def _write(path, text):
+    """Write a cache file whole or not at all: two builds running at once must never see, or reprocess, a half-made one."""
+    tmp = f"{path}.{os.getpid()}.tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(text)
+    os.replace(tmp, path)
+
+
 def _pdfs(pairs):
     """pairs: [(pdf path, cache path)]. Writes what it can; a PDF with no extractor or no text layer gets no file
-    or an empty one."""
+    or an empty one. The extractor writes to a file of this process's own, which is then read, tidied and moved into
+    place: tidying a cache file in place let a second build tidy it again."""
+    final = [c for _, c in pairs]
+    pairs = [(p, f"{c}.{os.getpid()}.raw") for p, c in pairs]
     tool = pdf_tool()
     if tool == "pdftotext":
         for p, c in pairs:                               # keep line-end hyphens: joining "800-" and "63B" loses a real one
@@ -419,12 +442,12 @@ def _pdfs(pairs):
                            stderr=subprocess.DEVNULL, timeout=1800)
         finally:
             os.unlink(t.name)
-    for _, c in pairs:
-        if os.path.isfile(c):
-            with open(c, encoding="utf-8", errors="replace") as f:
+    for (_, raw), c in zip(pairs, final):
+        if os.path.isfile(raw):
+            with open(raw, encoding="utf-8", errors="replace") as f:
                 text = pages_text(f.read())
-            with open(c, "w", encoding="utf-8") as f:
-                f.write(text)
+            os.unlink(raw)
+            _write(c, text)
 
 
 def extract_all(items):
@@ -443,12 +466,10 @@ def extract_all(items):
             raw = f.read()
         if k == "html":
             text, whole = _html(raw, path)
-            with open(c[:-4] + ".left", "w", encoding="utf-8") as f:      # beside the text: how much paragraph text it leaves out
-                f.write(str(left_out(text, whole)))
+            _write(c[:-4] + ".left", str(left_out(text, whole)))          # beside the text: how much paragraph text it leaves out
         else:
             text = plain_text(raw, path)
-        with open(c, "w", encoding="utf-8") as f:
-            f.write(text)
+        _write(c, text)
     if pdfs:
         _pdfs(pdfs)
     out = {}

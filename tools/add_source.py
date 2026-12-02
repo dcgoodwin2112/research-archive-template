@@ -205,7 +205,12 @@ def main():
                 out["warning"] = "very little text was extracted from this page; check it in a browser"
             elif X.kind(full) == "html":
                 with open(full, "rb") as f:
-                    gone = X.html_left_out(f.read(), full)
+                    page = f.read()
+                embed = re.search(rb"disqus_thread|disqus\.com/embed|giscus\.app|utteranc\.es|fb-comments|commento\.io|coral-?talk|hyvor-talk", page)
+                if embed:
+                    out["note"] = ("this page loads its reader comments by script (" + embed.group(0).decode() + "): they are not in the saved "
+                                   "copy. The article is; a comment needs a copy saved from a browser (--from-file).")
+                gone = X.html_left_out(page, full)
                 if gone >= 1000:
                     out["warning"] = (f"about {gone:,} characters of paragraph text on this page are not in the extracted text (the page marks "
                                       "them as a sidebar, a header or the like). If they are the content, the extracted text is incomplete and a "

@@ -119,8 +119,8 @@ def add(argv):
     for k in ("section", "fact", "as-of"):
         ap.add_argument("--" + k, required=True)
     ap.add_argument("--check")
-    ap.add_argument("--source", action="append", required=True)
-    ap.add_argument("--point", action="append", default=[])
+    ap.add_argument("--source", action="append", required=True, help="a source id; repeat for more")
+    ap.add_argument("--point", action="append", default=[], help="a checked key point the fact rests on; repeat for more")
     ap.add_argument("--caveat", default="")
     ap.add_argument("--recheck-by")
     a = ap.parse_args(argv)
