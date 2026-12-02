@@ -28,7 +28,7 @@ too big to record. Refusals raise Refused with a message for the user.
 
 Loaded tables are cached in data/cache/tables/ by the file's SHA-256, so a file is parsed once.
 """
-import csv, hashlib, io, json, math, os, re, sqlite3, time
+import csv, hashlib, io, itertools, json, math, os, re, sqlite3, time
 
 import lib as L
 
@@ -286,6 +286,7 @@ def load(path, at=None, header_row=None):
 
 
 _OPEN = {}
+_RUNS = itertools.count()
 GONE = {"printf", "format", "char", "hex", "quote", "unicode"}      # allowed until v0.3.0
 
 
@@ -346,6 +347,8 @@ def _connect(inputs):
         state["ticks"] += 1
         return state["ticks"] * 20000 > STEPS or time.monotonic() > state["deadline"]
 
+    for fn in ("json_each", "json_tree"):   # SQLite before 3.38 sets these up on first use with a schema write the rules would refuse
+        con.execute(f"SELECT count(*) FROM {fn}('[]')").fetchall()
     con.set_authorizer(allow)
     con.set_progress_handler(tick, 20000)
     _OPEN[key] = (con, state, names)
@@ -400,7 +403,8 @@ def run(inputs, sql, limits=True, notes=None, most=ROWS):
     if not re.match(r"(?is)\s*(select|with)\b", _bare(sql)):
         raise Refused("write one SELECT (it may start with WITH); nothing else is run")
     try:
-        cur = con.execute(sql.strip().rstrip(";"))
+        cur = con.execute(sql.strip().rstrip(";") + f"\n-- {next(_RUNS)}")     # never the same text twice: Python before 3.10 always
+                                                                                # caches statements, and a cached one skips the rules
         if cur.description is None:
             raise Refused("the query returns nothing: write one SELECT")
         cols = [d[0] for d in cur.description]

@@ -2549,7 +2549,8 @@ def test_json_keys_named_like_notes_and_values_too_long_to_query(e):
     e.write("sources/own--scan/wide.csv", "a,b\n" + "".join(f"{i},{'x' * 40}{i}\n" for i in range(9000)))
     e.run("captures.py", "update")
     code, out = sql(e, "SELECT count(*) AS n FROM (SELECT DISTINCT x.b AS p, y.b AS q FROM t x, t y)", "--file", "wide")
-    assert code != 0 and "the query was stopped" in out and "Traceback" not in out, out[-600:]      # 81 million pairs: memory or steps
+    stopped = code != 0 and "the query was stopped" in out      # 81 million pairs: stopped where SQLite enforces its memory limit,
+    assert "Traceback" not in out and (stopped or first_json(out)["result"] == "n = 81000000"), out[-600:]     # answered where it does not
 
 
 def test_workbook_edge_cases_are_refused_in_words(e):
