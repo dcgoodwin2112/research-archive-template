@@ -2000,6 +2000,116 @@ def test_data_results_read_as_report_figures(e):
     assert CR.numbers(CR.clean("44.7% of 38,545,326 visits, or 45 in round figures")) == {"44.7", "38545326", "45"}
 
 
+# ------------------------------------------------------------------ computed points
+SHARE = "SELECT round(100.0 * sum(status = 403) / count(*), 1) AS share FROM t"
+SHARE_2 = "SELECT round(100.0 * count(*) / (SELECT count(*) FROM t), 1) AS refused FROM t WHERE status = 403"
+
+
+def compute(e, text="33.3% of hosts refused the request.", statement=SHARE, *args, by="reader-a", sid="own-scan", file="results"):
+    return e.run("points.py", "compute", sid, "--point", text, "--sql", statement, "--by", by, *(("--file", file) if file else ()), *args)
+
+
+def test_computed_point_states_only_what_its_query_gives(e):
+    data_setup(e)
+    code, out = compute(e, "About 35% of hosts refused.")
+    assert code != 0 and "35 in the statement is not in the result (share = 33.3)" in out, out
+    code, out = compute(e, "No host answered 500.", "SELECT sum(visits) AS v FROM t WHERE status = 500")
+    assert code != 0 and "NULL" in out, out
+    assert compute(e, "33.3% refused.", "SELECT 33.3 AS share")[0] != 0                       # not from the data
+    assert compute(e, "33.3% refused.", SHARE, file="../alpha--one/page.html")[0] != 0        # not this source's file
+    code, out = compute(e)
+    p = first_json(out)
+    assert code == 0 and p["id"] == "p001" and p["quote"] == "share = 33.3" and p["status"] == "extracted" and p["kind"] == "number", out
+    c = p["compute"]
+    assert c["result"] == [[33.3]] and c["columns"] == ["share"] and len(c["inputs"][0]["sha256"]) == 64 and c["inputs"][0]["rows"] == 3, c
+    assert compute(e)[0] != 0                                                                 # the same point twice
+    code, out = compute(e, "Of 3 hosts, 1 refused on 2026-11-19; the largest count of visits was 300.",       # single digits are not tested;
+                        "SELECT count(*) AS hosts, max(visits) AS most FROM t WHERE status = 403", "--date", "2026-11-19")   # the date is evidence
+    assert code == 0 and first_json(out)["quote"] == "hosts = 1, most = 300", out
+    code, out = compute(e, "The catalogue lists 3 datasets with 3 distributions, 2 of them without a media type; 66.7% lack one.",
+                        "SELECT count(*) AS dists, round(100.0 * sum(json_extract(d.value, '$.mediaType') IS NULL) / count(*), 1) AS bare "
+                        "FROM t, json_each(t.distribution) d", "--at", "dataset", file="catalog")
+    assert code == 0 and first_json(out)["compute"]["inputs"][0]["at"] == "dataset", out
+    assert "POINT PROBLEMS: 0 (points 3, quotes found 3" in e.run("points.py", "check")[1]
+    assert e.run("points.py", "requote", "p001", "--quote", "share = 33.3 and more")[0] != 0
+    code, out = e.run("points.py", "reword", "p001", "--point", "34% of hosts refused.")
+    assert code != 0 and "34 in the statement" in out, out
+    assert e.run("points.py", "reword", "p001", "--point", "A third of hosts (33.3%) refused.")[0] == 0
+
+
+def test_computed_point_is_checked_by_a_second_query(e):
+    data_setup(e)
+    compute(e)
+    review = lambda *args, by="reader-b": e.run("points.py", "review", "p001", "--status", "checked", "--by", by, *args)
+    assert "different reader" in review("--sql", SHARE_2, by="reader-a")[1]
+    code, out = review()
+    assert code != 0 and "your own query" in out and "--blind p001" in out, out
+    code, out = review("--sql", "select round(100.0 * sum(status = 403) / count(*), 1)   AS share from t;")
+    assert code != 0 and "the point's own query" in out, out
+    code, out = review("--sql", "SELECT round(100.0 * sum(status = 403) / count(*)) AS share FROM t")
+    assert code != 0 and "your query gives share = 33" in out and "33.3" not in out.replace("share = 33,", ""), out   # the answer is not handed over
+    assert review("--sql", "SELECT 33.3 AS share")[0] != 0
+    code, out = e.run("q", "points", "--blind", "p001")
+    assert code == 0 and "33.3% of hosts refused the request." in out and "columns: share" in out and "sum(status" not in out, out
+    assert first_json(e.run("q", "sql", "SELECT computed, compute_sql, input_paths FROM points")[1])["rows"] == [
+        {"computed": 1, "compute_sql": "", "input_paths": "sources/own--scan/results.csv"}]          # hidden until checked
+    code, out = e.run("points.py", "review", "p001", "--status", "returned", "--by", "reader-b", "--log", "notes/verification-1.md",
+                      "--sql", "SELECT count(*) AS n FROM t WHERE status = 403", "--result", "one host of three; the share is fine")
+    assert code == 0 and "the checker's query gave n = 1" in e.read("notes/verification-1.md"), out
+    code, out = review("--sql", SHARE_2, "--log", "notes/verification-1.md")
+    p = first_json(out)
+    assert code == 0 and p["status"] == "checked" and p["compute"]["check_sql"] == SHARE_2 and p["check"] == "notes/verification-1.md #2", out
+    assert "the checker's own query gave the same" in e.read("notes/verification-1.md")
+    assert "sum(status" in e.run("q", "sql", "SELECT compute_sql FROM points")[1]
+    assert "POINT PROBLEMS: 0" in e.run("points.py", "check")[1]
+    code, out = e.run("facts.py", "add", "--section", "Scan", "--fact", "33.3% of the hosts scanned refused the request.", "--as-of", "2026",
+                      "--source", "own-scan", "--point", "p001")
+    assert code == 0, out
+    e.write("reports/scan.md", "# Scan\n\nA third of hosts, 33.3%, refused the request [f001].\n")
+    assert "REPORT PROBLEMS: 0" in e.run("check_reports.py")[1]
+    e.write("reports/scan.md", "# Scan\n\nA third of hosts, 33.8%, refused the request [f001].\n")
+    code, out = e.run("check_reports.py")
+    assert code == 1 and "number 33.8" in out, out
+    pts = e.read("data/points.jsonl")                           # a checked computed point without a second query fails the check
+    e.write("data/points.jsonl", pts.replace(', "check_sql": ' + json.dumps(SHARE_2), ""))
+    assert "checked with a second query" in e.run("points.py", "check")[1]
+    e.write("data/points.jsonl", pts)
+    e.run("points.py", "reword", "p001", "--point", "33.3% of hosts refused.")      # blocked: a fact rests on it
+    assert "check_sql" in e.read("data/points.jsonl")
+
+
+def test_computed_point_fails_the_check_when_the_data_changes(e):
+    data_setup(e)
+    compute(e)
+    e.run("points.py", "review", "p001", "--status", "checked", "--by", "reader-b", "--sql", SHARE_2)
+    assert e.run("points.py", "check")[0] == 0
+    e.write("sources/own--scan/results.csv", SCAN_CSV.replace("c.example,200", "c.example,403"))
+    code, out = e.run("points.py", "check")
+    assert code == 1 and "p001: the result no longer reproduces" in out and "'share = 33.3'" in out and "'share = 66.7'" in out, out
+    e.write("sources/own--scan/results.csv", SCAN_CSV)
+    assert e.run("points.py", "check")[0] == 0
+    pts = e.read("data/points.jsonl")
+    e.write("data/points.jsonl", pts.replace('"quote": "share = 33.3"', '"quote": "share = 35"'))       # a result typed by hand
+    assert "no longer reproduces" in e.run("points.py", "check")[1]
+    e.write("data/points.jsonl", pts.replace("sum(status = 403)", "random()"))
+    assert "its query is refused" in e.run("points.py", "check")[1]
+
+
+def test_computed_point_is_not_quote_tested_on_recapture(e):
+    rows = [{"host": f"h{n}.example", "status": 403 if n % 4 == 0 else 200, "note": "filler " * 8} for n in range(40)]
+    e.page("scan.json", json.dumps({"results": rows}))
+    assert e.add("scan.json", "scan")[0] == 0
+    e.run("review.py", "scan", "--verification", "verified", "--summary", "Forty hosts.")
+    code, out = compute(e, "25% of the hosts refused.", SHARE.replace("1)", "0)"), "--at", "results", sid="scan", file=None)
+    assert code == 0 and first_json(out)["quote"] == "share = 25", out
+    rows[1]["note"] = "changed"
+    e.page("scan.json", json.dumps({"results": rows}))
+    res = recaptured(e.run("recapture.py", "scan")[1])
+    assert res["result"] == "changed" and res.get("points_gone", []) == [], res            # the result text is not a quotation
+    code, out = e.run("points.py", "check")
+    assert code == 0 and "STALE POINTS: 0" in out, out
+
+
 def main():
     only = sys.argv[1] if len(sys.argv) > 1 else ""
     tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_") and only in n]

@@ -5,10 +5,14 @@ copy. Stored in data/points.jsonl. Facts are points that passed an independent c
 Usage: python3 -I tools/points.py add <source-id> --point "One statement." --quote "exact words from the copy"
                                       [--kind finding|number|date|definition|quotation|recommendation|limitation]
                                       [--by NAME] [--date YYYY[-MM[-DD]]]
+       python3 -I tools/points.py compute <source-id> --point "One statement." --sql "SELECT ..."
+                                      [--file PART [--at json.path] | --table name=PART[::json.path] ...]
+                                      [--kind ...] [--by NAME] [--date YYYY[-MM[-DD]]]
        python3 -I tools/points.py set-date <point-id> YYYY[-MM[-DD]] | none
        python3 -I tools/points.py review <point-id> --status checked|rejected --by NAME
                                          [--log notes/verification-<round>.md [--result "confirmed"] [--saw "..."]]
                                          [--check "notes/x.md #3"]
+                                         [--sql "the checker's own SELECT"]      (a computed point cannot be checked without it)
        python3 -I tools/points.py reword <point-id> --point "The corrected statement."   (needs a new check)
        python3 -I tools/points.py withdraw <point-id>      remove a point added by mistake, before anyone has reviewed it
        python3 -I tools/points.py recheck [<source-id> ...]
@@ -40,6 +44,21 @@ Rules (add refuses, check reports):
 Because the quote is tested against the saved copy on every check, a copy that is replaced or edited shows up as
 a point whose quote is gone.
 
+Computed points. A figure worked out from a saved data file (a count, a share, a sum) has no words to quote. compute
+records it with the query that gives it: one SELECT over the source's own CSV, TSV, JSON or JSONL files, run by
+tools/tables.py (its rules: read-only, no clock or random numbers, a result of at most 20 rows). Explore the
+files first with tools/q data <source-id>. The point's quote field then holds the result as text, written by the
+tool, and its compute field holds the inputs, the query and the result.
+- Every number in the statement (two or more digits, a decimal or a percentage) must be in the result, the query or
+  --date, compared as values: 44.7% matches 44.7, and 45 does not match 44.7. Round in the query, not in your head.
+- The result must have at least one row and no NULL.
+- The check re-runs the query on the files as they are now; a different result fails it.
+- A computed point is checked with a second query: review --status checked --sql "...". The checker writes it
+  from the statement alone (tools/q points --blind <id> shows the statement, the files and the result's column
+  names, not the query or the values). It must give the same rows, and may not be the same text as the point's
+  query. Two queries can still share a wrong reading of the data: the checker also judges whether the statement
+  says what the query measures.
+
 Stale points. A source can have later copies (tools/recapture.py keeps one whenever the page's text changes).
 recheck tests every point's quote against the newest copy of its source; recapture runs it for you. A point
 whose quote is no longer there is marked stale (gone_from, gone_on): the page stopped saying it, or says it in
@@ -49,17 +68,18 @@ from it are listed by `tools/q facts --stale`. Settle each one:
 - the page no longer says it, and the point matters as a record of what it said: keep, with the reason;
 - the point is no longer true or useful: review --status rejected.
 """
-import argparse, json, os, re, sys, unicodedata
+import argparse, decimal, json, os, re, sys, unicodedata
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lib as L
 import extract_text as X
+import tables as T
 
 KINDS = ("finding", "number", "date", "definition", "quotation", "recommendation", "limitation")
 STATUS = ("extracted", "checked", "rejected")
 EVENT = re.compile(r"^\d{4}(-(0[1-9]|1[0-2])(-(0[1-9]|[12]\d|3[01]))?)?$")
-ORDER = ("id", "source_id", "point", "quote", "kind", "date", "status", "path", "where", "extracted_by", "checked_by",
-         "check", "added", "gone_from", "gone_on", "historical")
+ORDER = ("id", "source_id", "point", "quote", "compute", "kind", "date", "status", "path", "where", "extracted_by", "checked_by",
+         "check", "added", "gone_from", "gone_on", "now", "historical")
 _MAP = str.maketrans({"\u2018": "'", "\u2019": "'", "\u201a": "'", "\u2039": "'", "\u203a": "'",
                       "\u201c": '"', "\u201d": '"', "\u201e": '"', "\u00ab": '"', "\u00bb": '"',
                       "\u2013": "-", "\u2014": "-", "\u2011": "-", "\u00a0": " ",
@@ -154,7 +174,7 @@ def recheck(source_ids=None):
         if not r or (source_ids and sid not in source_ids):
             continue
         newest = newest_copy(r)
-        mine = [p for p in points if p["source_id"] == sid and p.get("status") != "rejected"]
+        mine = [p for p in points if p["source_id"] == sid and p.get("status") != "rejected" and not p.get("compute")]
         if not newest or newest in [i["path"] for i in r.get("local", [])]:     # no copy later than the original
             for p in mine:
                 p.pop("gone_from", None), p.pop("gone_on", None)
@@ -180,6 +200,9 @@ def cmd_requote(a):
     p = next((x for x in points if x["id"] == a.id), None)
     if not p:
         sys.exit(f"no point {a.id!r}")
+    if p.get("compute"):
+        sys.exit(f"{a.id} is computed from data: it has no quotation to replace. Correct its statement with points.py reword, "
+                 "or withdraw it and compute it again")
     r = recs[p["source_id"]]
     newest = newest_copy(r) or r["local"][0]["path"]
     raws = source_texts({"local": [{"path": newest}]}, L.Saved(), raw=True)
@@ -232,13 +255,20 @@ def problems(points, recs):
             bad.append(f"{pid}: status or kind not allowed")
         if p["status"] == "checked" and (not p.get("checked_by") or p.get("checked_by") == p.get("extracted_by")):
             bad.append(f"{pid}: a checked point needs checked_by, different from extracted_by")
-        if not 12 <= len(norm(p["quote"])) <= 600:
+        if not p.get("compute") and not 12 <= len(norm(p["quote"])) <= 600:
             bad.append(f"{pid}: quote must be 12 to 600 characters")
         if p.get("date") and not EVENT.match(p["date"]):
             bad.append(f"{pid}: date must be YYYY, YYYY-MM or YYYY-MM-DD")
         r = by.get(p["source_id"])
         if not r:
             bad.append(f"{pid}: unknown source {p['source_id']}")
+            continue
+        if p.get("compute"):                # evidence is a query and its result, not words in the extracted text
+            if p["status"] == "rejected":
+                continue
+            found, counted = computed_problems(p, r, saved)
+            bad += found
+            verified, unchecked = verified + (counted and not found), unchecked + (not counted)
             continue
         if not r.get("local"):
             bad.append(f"{pid}: source {r['id']} is link only; a point needs a saved copy")
@@ -359,6 +389,121 @@ def cmd_add(a):
     figure_note(p)
 
 
+def _values(strings):
+    """Numbers as comparable values: sign, thousands separators and a percent sign aside. Dates stay as written."""
+    out = set()
+    for s in strings:
+        s = str(s).replace(",", "").rstrip("%").lstrip("+-")
+        try:
+            out.add(decimal.Decimal(s).normalize())
+        except decimal.InvalidOperation:
+            out.add(s)
+    return out
+
+
+def unsupported_numbers(statement, c, date=""):
+    """Numbers the statement gives that are in neither the result, the query nor the point's date."""
+    import check_reports as CR              # imported here: check_reports itself imports this module
+    held = [v for r in c["result"] for v in r if isinstance(v, (int, float))]
+    text = " ".join(str(v) for r in c["result"] for v in r if isinstance(v, str))
+    held += list(CR.numbers(text)) + re.findall(r"\d+(?:\.\d+)?", c["sql"] + " " + text + " " + (date or ""))
+    held += CR.ISO.findall(c["sql"] + " " + text + " " + (date or ""))
+    have = _values(held)
+    return sorted(n for n in CR.numbers(CR.clean(statement)) if not _values([n]) & have)
+
+
+def same_rows(a, b):
+    """Two results hold the same rows, in any order; whole floats and integers are the same value."""
+    key = lambda rows: sorted(json.dumps([T.tidy(v) for v in r], ensure_ascii=False) for r in rows)
+    return key(a) == key(b)
+
+
+def squash_sql(s):
+    return re.sub(r"\s+", " ", s.strip().rstrip(";")).lower()
+
+
+def run_or_exit(inputs, sql, notes=None):
+    try:
+        return T.run(T.absolute(inputs), sql, notes=notes)
+    except T.Refused as x:
+        sys.exit(str(x))
+
+
+def cmd_compute(a):
+    recs, points = L.read_jsonl(L.RECORDS), L.read_jsonl(L.POINTS)
+    r = next((x for x in recs if x["id"] == a.source_id), None)
+    if not r:
+        sys.exit(f"no source {a.source_id!r}")
+    if a.date and not EVENT.match(a.date):
+        sys.exit("--date must be YYYY, YYYY-MM or YYYY-MM-DD")
+    try:
+        inputs = T.inputs_for(r, L.Saved(), a.file, a.table, a.at)
+    except T.Refused as x:
+        sys.exit(str(x))
+    notes = []
+    cols, rows = run_or_exit(inputs, a.sql, notes)
+    if not T.solid(rows):
+        sys.exit(f"the result is {T.render(cols, rows)}: a computed point needs at least one row and no NULL. An empty or NULL result "
+                 "usually means a filter matched nothing; check the values with tools/q data")
+    for i in inputs:
+        info = T.load(L.P(i["path"]), i.get("at"))[1]
+        i.update(sha256=info["sha256"], rows=info["rows"])
+    c = {"inputs": inputs, "sql": a.sql.strip(), "columns": cols, "result": rows}
+    extra = unsupported_numbers(a.point, c, a.date)
+    if extra:
+        sys.exit(f"{', '.join(extra)} in the statement is not in the result ({T.render(cols, rows)}), the query or --date. A computed "
+                 "point may only state numbers its evidence gives: round or scale in the query (round(x, 1), x / 1000000.0), "
+                 "select the missing figure as another column, or take it out of the statement")
+    if any(p.get("compute") and p["source_id"] == a.source_id and squash_sql(p["compute"]["sql"]) == squash_sql(a.sql)
+           and norm(p["point"]) == norm(a.point) and p.get("status") != "rejected" for p in points):
+        sys.exit("this point is already recorded")
+    n = max([int(p["id"][1:]) for p in points if re.fullmatch(r"p\d+", p.get("id", ""))] or [0]) + 1
+    p = {"id": f"p{n:03d}", "source_id": a.source_id, "point": a.point.strip(), "quote": T.render(cols, rows), "compute": c,
+         "kind": a.kind, "status": "extracted", "path": inputs[0]["path"], "extracted_by": a.by, "added": L.TODAY}
+    if a.date:
+        p["date"] = a.date
+    p = {k: p[k] for k in ORDER if k in p}
+    with open(L.POINTS, "a", encoding="utf-8") as f:
+        f.write(json.dumps(p, ensure_ascii=False) + "\n")
+    print(json.dumps(p, ensure_ascii=False, indent=1))
+    for note in notes:
+        print("note: " + note, file=sys.stderr)
+
+
+def computed_problems(p, r, saved):
+    """(problems, counted): re-run a computed point's query, and its checker's, on the files as they are now.
+    counted is False when a file is not on disk, so nothing can be said."""
+    pid, c, bad = p["id"], p["compute"], []
+    if not isinstance(c, dict) or any(k not in c for k in ("inputs", "sql", "columns", "result")) or not c["inputs"]:
+        return [f"{pid}: compute needs inputs, sql, columns and result"], True
+    own = set(T.data_files(r, saved)) | {f for i in r.get("local", []) for f in saved.files(i["path"])}
+    for i in c["inputs"]:
+        if i.get("path") not in own:
+            return [f"{pid}: {i.get('path')} is not one of the saved files of {r['id']}"], True
+    if not all(os.path.isfile(L.P(i["path"])) for i in c["inputs"]):
+        return [], False
+    try:
+        cols, rows = T.run(T.absolute(c["inputs"]), c["sql"])
+    except T.Refused as x:
+        return [f"{pid}: its query is refused: {x}"], True
+    if rows != c["result"] or cols != c["columns"] or T.render(cols, rows) != p["quote"]:
+        return [f"{pid}: the result no longer reproduces from {c['inputs'][0]['path']}: recorded {p['quote']!r}, now "
+                f"{T.render(cols, rows)!r} (the file changed, or the record was edited by hand)"], True
+    if p["status"] == "checked":
+        if not c.get("check_sql"):
+            bad.append(f"{pid}: a computed point is checked with a second query (points.py review --status checked --sql ...)")
+        elif squash_sql(c["check_sql"]) == squash_sql(c["sql"]):
+            bad.append(f"{pid}: the checker's query is the point's own query")
+        else:
+            try:
+                _, again = T.run(T.absolute(c.get("check_inputs") or c["inputs"]), c["check_sql"])
+                if not same_rows(again, rows):
+                    bad.append(f"{pid}: the checker's query now gives {T.render(cols, again)!r}, the point's {p['quote']!r}")
+            except T.Refused as x:
+                bad.append(f"{pid}: the checker's query is refused: {x}")
+    return bad, True
+
+
 def figure_note(p):
     """Say which figures a point states that its quote does not hold. A note, never a refusal."""
     extra = sorted(n for n in figures(p["point"]) - figures(p["quote"]) - set(re.findall(r"\d+", p.get("date", "")))
@@ -376,12 +521,18 @@ def cmd_reword(a):
     facts = [f["id"] for f in L.read_jsonl(L.FACTS) if a.id in f.get("point_ids", [])]
     if facts:
         sys.exit(f"{a.id} is behind {', '.join(facts)}; correct the fact record first, or add a new point")
+    if p.get("compute"):
+        extra = unsupported_numbers(a.point, p["compute"], p.get("date", ""))
+        if extra:
+            sys.exit(f"{', '.join(extra)} in the statement is not in the result ({p['quote']}), the query or the point's date")
+        p["compute"].pop("check_sql", None), p["compute"].pop("check_inputs", None)     # the new wording needs its own second query
     p.update(point=a.point.strip(), status="extracted")
     for k in ("checked_by", "check"):
         p.pop(k, None)
     save(points)
     print(json.dumps({k: p[k] for k in ORDER if k in p}, ensure_ascii=False, indent=1))
-    figure_note(p)
+    if not p.get("compute"):
+        figure_note(p)
 
 
 LOG_HEAD = ("# Verification log\n\nIndependent checks: each claim was reread in the saved copy by a reader who did not write it. "
@@ -420,9 +571,39 @@ def cmd_review(a):
         if not (a.log and a.result):
             sys.exit("--status returned needs --log and --result \"what the copy supports\"; the point stays unchecked "
                      "until its extractor rewords it (points.py reword) and it is checked again")
+        if p.get("compute") and a.sql and not a.saw:        # the checker's differing query and result go in the log
+            cols, theirs = run_or_exit(p["compute"]["inputs"], a.sql)
+            a.saw = f"computed: {p['quote']}; the checker's query gave {T.render(cols, theirs)}: {a.sql.strip()}"
         ref = log_row(a.log, dict(p, checked_by=a.by), "returned for rewording: " + a.result, a.saw)
         print(json.dumps({"id": p["id"], "status": p.get("status", "extracted"), "returned": ref}, ensure_ascii=False, indent=1))
         return
+    c = p.get("compute")
+    if c and a.status == "checked":
+        if not a.sql:
+            sys.exit(f"{a.id} is computed from data: check it with your own query, written from the statement alone "
+                     f"(tools/q points --blind {a.id}), as --sql \"SELECT ...\"")
+        if squash_sql(a.sql) == squash_sql(c["sql"]):
+            sys.exit("that is the point's own query; a check is a query written separately")
+        inputs = c["inputs"]
+        if a.file or a.table or a.at:
+            r = next((x for x in L.read_jsonl(L.RECORDS) if x["id"] == p["source_id"]), None)
+            try:
+                inputs = T.inputs_for(r, L.Saved(), a.file, a.table, a.at)
+            except T.Refused as x:
+                sys.exit(str(x))
+        _, mine = run_or_exit(c["inputs"], c["sql"])
+        cols, theirs = run_or_exit(inputs, a.sql)
+        if not T.solid(theirs) or not same_rows(theirs, mine):
+            sys.exit(f"your query gives {T.render(cols, theirs)}, which is not what the point records (same rows needed; column names "
+                     "and row order aside). The statement's numbers are all in its result, so a query that measures the statement "
+                     "gives them. If yours measures the statement and still differs, return the point: --status returned --sql ... "
+                     "--log notes/<file>.md --result \"what the data gives\"")
+        c["check_sql"] = a.sql.strip()
+        if [(i["table"], i["path"], i.get("at")) for i in inputs] != [(i["table"], i["path"], i.get("at")) for i in c["inputs"]]:
+            c["check_inputs"] = inputs
+        a.saw = a.saw or f"computed: {p['quote']}; the checker's own query gave the same: {a.sql.strip()}"
+    elif a.sql:
+        sys.exit("--sql is for checking a computed point")
     p.update(status=a.status, checked_by=a.by)
     if a.check:
         p["check"] = a.check
@@ -440,6 +621,14 @@ def main():
     s.add_argument("--kind", choices=KINDS, default="finding")
     s.add_argument("--by", default="unnamed", help="who extracted it (default unnamed); the checker must be someone else")
     s.add_argument("--date")
+    s = sub.add_parser("compute"); s.add_argument("source_id")
+    s.add_argument("--point", required=True); s.add_argument("--sql", required=True, help="one SELECT over the source's data files")
+    s.add_argument("--file", help="the data file whose path holds this text (table t); not needed when the source has one data file")
+    s.add_argument("--at", help='dot path to the rows inside a JSON file, such as "dataset"')
+    s.add_argument("--table", action="append", metavar="name=PART[::json.path]", help="a named table, for a query over several files; repeat")
+    s.add_argument("--kind", choices=KINDS, default="number")
+    s.add_argument("--by", default="unnamed", help="who worked it out (default unnamed); the checker must be someone else")
+    s.add_argument("--date")
     s = sub.add_parser("set-date"); s.add_argument("id"); s.add_argument("date")
     s = sub.add_parser("review"); s.add_argument("id")
     s.add_argument("--status", required=True, choices=("checked", "rejected", "returned"),
@@ -450,6 +639,9 @@ def main():
     s.add_argument("--saw", help="the source's own words for the row's 'What the saved copy says' column, when the checker read more than "
                                  "the stored quote; put page references and remarks in --result")
     s.add_argument("--check", help='reference to a log row written by hand, as "notes/x.md #3" (not needed with --log)')
+    s.add_argument("--sql", help="for a computed point: your own SELECT, written from the statement alone; it must give the same rows")
+    s.add_argument("--file", help="with --sql: run it over another of the source's data files than the point's"); s.add_argument("--at")
+    s.add_argument("--table", action="append", metavar="name=PART[::json.path]")
     s = sub.add_parser("reword"); s.add_argument("id"); s.add_argument("--point", required=True)
     s = sub.add_parser("withdraw"); s.add_argument("id")
     s = sub.add_parser("recheck"); s.add_argument("sources", nargs="*")
@@ -462,6 +654,8 @@ def main():
     a = ap.parse_args()
     if a.cmd == "add":
         cmd_add(a)
+    elif a.cmd == "compute":
+        cmd_compute(a)
     elif a.cmd == "review":
         cmd_review(a)
     elif a.cmd == "reword":

@@ -49,8 +49,10 @@ CREATE TABLE facts (               -- from data/facts.jsonl
   secondary TEXT);                 -- why the fact rests on sources that are not verified; '' for ordinary facts
 CREATE TABLE fact_sources (fact_id TEXT, source_id TEXT);
 CREATE TABLE fact_points (fact_id TEXT, point_id TEXT);
-CREATE TABLE points (              -- from data/points.jsonl: one statement per row, anchored to a quotation
-  id TEXT PRIMARY KEY, source_id TEXT, point TEXT, quote TEXT, kind TEXT,
+CREATE TABLE points (              -- from data/points.jsonl: one statement per row, anchored to a quotation or a computed result
+  id TEXT PRIMARY KEY, source_id TEXT, point TEXT,
+  quote TEXT,                      -- the source's words; for a computed point, the query's result as text
+  kind TEXT,
   status TEXT,                     -- extracted (not yet checked) | checked | rejected
   path TEXT,
   location TEXT,                   -- section heading or "Page N" where the quote sits; '' when unknown
@@ -58,7 +60,11 @@ CREATE TABLE points (              -- from data/points.jsonl: one statement per 
   gone_from TEXT, gone_on TEXT,    -- newest copy that no longer holds the quote, and when that was noticed; '' otherwise
   historical TEXT,                 -- reason the point is kept although the page no longer says it; '' otherwise
   stale INTEGER,                   -- 1: quote gone from the newest copy and not yet settled
-  event_date TEXT);                -- when the thing described happened (YYYY, YYYY-MM or YYYY-MM-DD); '' if undated
+  event_date TEXT,                 -- when the thing described happened (YYYY, YYYY-MM or YYYY-MM-DD); '' if undated
+  computed INTEGER,                -- 1: worked out from a data file by a query (tools/points.py compute), not quoted
+  input_paths TEXT,                -- computed: the data files queried, '; '-joined; '' otherwise
+  compute_sql TEXT,                -- computed: the query, shown once the point is checked ('' until then, so a checker writes their own)
+  now_result TEXT);                -- computed and stale: what the query gives on the newest copy; '' otherwise
 CREATE INDEX i_points_source ON points(source_id);
 CREATE TABLE questions (           -- from data/questions.jsonl: what the archive does not know yet
   id TEXT PRIMARY KEY, question TEXT, status TEXT,   -- open | answered | dropped
@@ -233,12 +239,15 @@ def main():
                 " ".join(f"{title_of[s]}. {context_of[s]}" for s in f["source_ids"] if s in title_of))
     points = L.read_jsonl(L.POINTS)
     for x in points:
-        db.execute("INSERT INTO points VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        c = x.get("compute") or {}
+        db.execute("INSERT INTO points VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                    (x["id"], x["source_id"], x["point"], x["quote"], x.get("kind", "finding"), x["status"],
                     x.get("path"), x.get("where", ""), x.get("extracted_by"), x.get("checked_by"), x.get("check"), x.get("added"),
                     x.get("gone_from", ""), x.get("gone_on", ""), x.get("historical", ""),
                     int(bool(x.get("gone_from")) and not x.get("historical") and x["status"] != "rejected"),
-                    x.get("date", "")))
+                    x.get("date", ""), int(bool(c)),
+                    "; ".join(i["path"] + (" at " + i["at"] if i.get("at") else "") for i in c.get("inputs", [])),
+                    c.get("sql", "") if x["status"] == "checked" else "", x.get("now", "")))
         if x["status"] != "rejected" and x["source_id"] in title_of:
             add_doc("point", x["source_id"], "data/points.jsonl", x["id"], origin_of[x["source_id"]], 0,
                     title_of[x["source_id"]], f"{x['point']}\n\n{x['quote']}", context_of[x["source_id"]])

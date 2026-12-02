@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Saved data files as tables, and read-only queries over them. A library: the command is `tools/q data`
-(explore a source's data files and query them).
+"""Saved data files as tables, and read-only queries over them. A library: the commands are `tools/q data`
+(explore a source's data files) and `tools/points.py compute` (record a figure worked out from them).
 
 Formats: CSV, TSV, JSON (an array of objects, or one object as one row; `at` is the dot path to the rows, such as
 "dataset" or "results.0.items") and JSONL. How values load:

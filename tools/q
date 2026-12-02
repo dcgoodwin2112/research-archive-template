@@ -12,6 +12,8 @@
                                  then source summaries, cut to about --budget tokens. Start here; drill down with `text` and `source`.
   tools/q points [words] [--source ID] [--status extracted|checked|rejected] [--stale]   key points with their quotations;
                                  --stale: the quote is gone from the newest copy of the page
+  tools/q points --blind <id>    a computed point as its checker should see it: the statement and the files,
+                                 without the query or the result
   tools/q changes [--since YYYY-MM-DD]   what was added, checked, answered or went stale since a date (default: 7 days ago)
   tools/q timeline [--theme NAME] [--from YYYY] [--to YYYY] [--sources]
                                  dated key points in order; --sources adds each source's publication date
@@ -22,7 +24,7 @@
   tools/q data <id> [--file PART] [--at json.path] [--table name=PART[::json.path] ...] [--sql "SELECT ..."]
                                  the source's saved data files (CSV, TSV, JSON, JSONL) as tables: columns, row counts,
                                  value types and sample rows; --sql runs one SELECT over them (one file is table t).
-                                 Rules and limits: tools/tables.py
+                                 Rules and limits: tools/tables.py. Record a figure with tools/points.py compute
   tools/q sql "SELECT ..."       any read-only SQL
   tools/q saved [name]           list or run the saved queries in queries/*.sql
   tools/q schema                 tables, columns, values in use, example queries
@@ -133,9 +135,33 @@ def data(a):
                 print("  arrays inside: " + ", ".join(f"{k} ({n} rows; load with --at {k})" for k, n in info["arrays"].items()))
         if len(files) > len(want) and not a.file and not a.table:
             print(f"\n{len(files) - len(want)} more not shown; name one with --file. All: " + ", ".join(os.path.basename(f) for f in files)[:1500])
-        print(f'\nQuery: tools/q data {a.id} --sql "SELECT count(*) AS n FROM t"' + (" --file PART" if len(files) > 1 else ""))
+        print(f'\nQuery: tools/q data {a.id} --sql "SELECT count(*) AS n FROM t"' + (" --file PART" if len(files) > 1 else "")
+              + f'\nRecord a figure: python3 -I tools/points.py compute {a.id} --point "..." --sql "..."')
     except T.Refused as x:
         sys.exit(str(x))
+
+
+def blind(pid):
+    """What a checker of a computed point may see before writing their own query."""
+    p = next((x for x in L.read_jsonl(L.POINTS) if x["id"] == pid), None)
+    if not p or not p.get("compute"):
+        sys.exit(f"no point {pid!r}" if not p else f"{pid} is not computed from data; check its quotation with tools/q text {p['source_id']}")
+    c = p["compute"]
+    files = " ".join(f"--table {i['table']}={os.path.basename(i['path'])}" + ("::" + i["at"] if i.get("at") else "") for i in c["inputs"])
+    print("\n".join([
+        f"Point {pid} ({p['status']}), source {p['source_id']}, worked out by {p.get('extracted_by', 'unnamed')}.",
+        f"Statement: {p['point']}" + (f" (dated {p['date']})" if p.get("date") else ""),
+        "Data files: " + "; ".join(f"table {i['table']} = {i['path']}" + (f" at {i['at']}" if i.get("at") else "") for i in c["inputs"]),
+        f"Its result has {len(c['result'])} row{'s' if len(c['result']) != 1 else ''} with the columns: {', '.join(c['columns'])}.",
+        "",
+        "To check it: do not open data/points.jsonl or the verification logs. Look at the data, write your own SELECT that",
+        "measures what the statement says, and judge whether the statement says no more than the data gives.",
+        f"  tools/q data {p['source_id']} {files}",
+        f"  tools/q data {p['source_id']} {files} --sql \"SELECT ...\"",
+        f"  python3 -I tools/points.py review {pid} --status checked --by YOUR-NAME --sql \"SELECT ...\" --log notes/verification-<round>.md",
+        "The review is refused unless your query gives the same rows. If it does not and you believe yours, return the point:",
+        f"  python3 -I tools/points.py review {pid} --status returned --by YOUR-NAME --sql \"SELECT ...\" --log notes/verification-<round>.md --result \"what the data gives\"",
+    ]))
 
 
 def out(obj, md=False, cols=None, width=None):
@@ -757,6 +783,7 @@ def main():
     s = sub.add_parser("conflicts"); s.add_argument("--status", choices=("open", "resolved", "not-a-conflict"))
     s = sub.add_parser("points"); s.add_argument("words", nargs="?"); s.add_argument("--source")
     s.add_argument("--status", choices=("extracted", "checked", "rejected")); s.add_argument("--stale", action="store_true")
+    s.add_argument("--blind", metavar="ID", help="a computed point as its checker should see it")
     s = sub.add_parser("brief"); s.add_argument("words", nargs="?"); s.add_argument("--theme")
     s.add_argument("--budget", type=int, default=1500, help="approximate tokens")
     s.add_argument("--checked", action="store_true", help="leave out unchecked points")
@@ -773,6 +800,8 @@ def main():
     a = p.parse_args()
     if a.cmd == "data":
         return data(a)                      # reads the saved files themselves; the database is not needed
+    if a.cmd == "points" and a.blind:
+        return blind(a.blind)
     db = connect(a.db)
     if a.cmd == "search":
         res = search(db, a)
