@@ -6,7 +6,7 @@ Usage: python3 -I tools/points.py add <source-id> --point "One statement." --quo
                                       [--kind finding|number|date|definition|quotation|recommendation|limitation]
                                       [--by NAME] [--date YYYY[-MM[-DD]]]
        python3 -I tools/points.py compute <source-id> --point "One statement." --sql "SELECT ..." | --like <point-id>
-                                      [--file PART [--at json.path] | --table name=PART[::json.path] ...]
+                                      [--file PART [--at json.path|sheet] [--header-row N] | --table name=PART[::json.path|sheet] ...]
                                       [--kind ...] [--by NAME] [--date YYYY[-MM[-DD]]]
        python3 -I tools/points.py set-date <point-id> YYYY[-MM[-DD]] | none
        python3 -I tools/points.py review <point-id> --status checked|rejected|returned --by NAME
@@ -48,7 +48,7 @@ Because the quote is tested against the saved copy on every check, a copy that i
 a point whose quote is gone.
 
 Computed points. A figure worked out from a saved data file (a count, a share, a sum) has no words to quote. compute
-records it with the query that gives it: one SELECT over the source's own CSV, TSV, JSON or JSONL files, run by
+records it with the query that gives it: one SELECT over the source's own CSV, TSV, JSON, JSONL or XLSX files, run by
 tools/tables.py (its rules: read-only, no clock or random numbers, a result of at most 20 rows). Explore the
 files first with tools/q data <source-id>. The point's quote field then holds the result as text, written by the
 tool, and its compute field holds the inputs, the query and the result.

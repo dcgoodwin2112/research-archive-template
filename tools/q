@@ -5,7 +5,7 @@
                  [--kind record|source-copy|point|fact|question|topic|note|report|guide] [--origin NAME] [--limit 10] [--sort date]
                  [--title] [--phrase] [--exclude "words"] [--compact | --json]   (compact is the default above --limit 20)
   tools/q source <id>            full record, saved files, facts that cite it
-  tools/q text <id> [--grep "words" [--phrase] [--context N]] [--max 20000] [--offset 0]
+  tools/q text <id> [--grep "words" [--phrase] [--context N]] [--file PART] [--section "Page 12"] [--max 20000] [--offset 0]
                                  extracted text of the saved copies; --grep keeps paragraphs holding every word
   tools/q brief "question" [--theme NAME] [--budget 1500] [--checked]
                                  a context pack in Markdown: topic pages to read, matching facts, then key points,
