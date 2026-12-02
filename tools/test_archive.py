@@ -2302,6 +2302,28 @@ def test_computed_statement_numbers_need_real_evidence(e):
     assert code == 1 and "35 in its statement is not in the result" in out, out
 
 
+def test_a_repeated_measurement_takes_the_earlier_points_query(e):
+    data_setup(e)
+    e.write("sources/own--rescan/README.md", "# Rescan\n\nMethod: the same three hosts, a quarter later.\n")
+    e.write("sources/own--rescan/results.csv", SCAN_CSV.replace("c.example,200", "c.example,403"))
+    assert e.run("add_source.py", "--own", "sources/own--rescan/", "--title", "Host rescan", "--theme", "Alpha theme", "--type", "government")[0] == 0
+    assert compute(e)[0] == 0                                                   # p001: 33.3% on the first scan
+    like = lambda text, *args: e.run("points.py", "compute", "own-rescan", "--like", "p001", "--point", text, "--by", "reader-a", *args)
+    code, out = like("33.3% of hosts refused the request.")
+    assert code != 0 and "33.3 in the statement is not in the result (share = 66.7)" in out, out      # the new figure, not the old
+    assert like("66.7% of hosts refused.", "--sql", SHARE)[0] != 0
+    code, out = like("66.7% of hosts refused the request on the rescan.")
+    p = first_json(out)
+    assert code == 0 and p["compute"]["like"] == "p001" and p["compute"]["sql"] == SHARE and p["source_id"] == "own-rescan", out
+    assert p["compute"]["inputs"][0]["path"] == "sources/own--rescan/results.csv" and p["quote"] == "share = 66.7", p
+    rows = first_json(e.run("q", "sql", "SELECT id, like_point FROM points ORDER BY id")[1])["rows"]
+    assert rows == [{"id": "p001", "like_point": ""}, {"id": "p002", "like_point": "p001"}], rows
+    assert e.run("points.py", "compute", "one", "--like", "p001", "--point", "x")[0] != 0             # no file of that name there
+    assert e.run("points.py", "compute", "own-rescan", "--like", "p999", "--point", "x")[0] != 0
+    assert e.run("points.py", "compute", "own-rescan", "--point", "x")[0] != 0                        # neither --sql nor --like
+    assert "POINT PROBLEMS: 0" in e.run("points.py", "check")[1]
+
+
 def test_two_points_may_share_a_query(e):
     data_setup(e)
     same = "SELECT count(*) AS hosts, sum(status = 403) AS refused FROM t"

@@ -65,7 +65,8 @@ CREATE TABLE points (              -- from data/points.jsonl: one statement per 
   input_paths TEXT,                -- computed: the data files queried, '; '-joined; '' otherwise
   compute_sql TEXT,                -- computed: the query, shown once the point is checked ('' until then, so a checker writes their own)
   now_result TEXT,                 -- computed and stale: what the query gives on the newest copy; '' otherwise
-  returned TEXT);                  -- log row of a checker's return for rewording, not yet acted on; '' otherwise
+  returned TEXT,                   -- log row of a checker's return for rewording, not yet acted on; '' otherwise
+  like_point TEXT);                -- computed with the query of this earlier point (the same measurement on another dataset); '' otherwise
 CREATE INDEX i_points_source ON points(source_id);
 CREATE TABLE questions (           -- from data/questions.jsonl: what the archive does not know yet
   id TEXT PRIMARY KEY, question TEXT, status TEXT,   -- open | answered | dropped
@@ -241,7 +242,7 @@ def main():
     points = L.read_jsonl(L.POINTS)
     for x in points:
         c = x.get("compute") or {}
-        db.execute("INSERT INTO points VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        db.execute("INSERT INTO points VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                    (x["id"], x["source_id"], x["point"], x["quote"], x.get("kind", "finding"), x["status"],
                     x.get("path"), x.get("where", ""), x.get("extracted_by"), x.get("checked_by"), x.get("check"), x.get("added"),
                     x.get("gone_from", ""), x.get("gone_on", ""), x.get("historical", ""),
@@ -249,7 +250,7 @@ def main():
                     x.get("date", ""), int(bool(c)),
                     "; ".join(i["path"] + (" at " + i["at"] if i.get("at") else "") + (f" (header row {i['header_row']})" if i.get("header_row") else "")
                               for i in c.get("inputs", [])),
-                    c.get("sql", "") if x["status"] == "checked" else "", x.get("now", ""), x.get("returned", "")))
+                    c.get("sql", "") if x["status"] == "checked" else "", x.get("now", ""), x.get("returned", ""), c.get("like", "")))
         if x["status"] != "rejected" and x["source_id"] in title_of:
             add_doc("point", x["source_id"], "data/points.jsonl", x["id"], origin_of[x["source_id"]], 0,
                     title_of[x["source_id"]], f"{x['point']}\n\n{x['quote']}", context_of[x["source_id"]])

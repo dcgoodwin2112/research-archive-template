@@ -5,7 +5,7 @@ copy. Stored in data/points.jsonl. Facts are points that passed an independent c
 Usage: python3 -I tools/points.py add <source-id> --point "One statement." --quote "exact words from the copy"
                                       [--kind finding|number|date|definition|quotation|recommendation|limitation]
                                       [--by NAME] [--date YYYY[-MM[-DD]]]
-       python3 -I tools/points.py compute <source-id> --point "One statement." --sql "SELECT ..."
+       python3 -I tools/points.py compute <source-id> --point "One statement." --sql "SELECT ..." | --like <point-id>
                                       [--file PART [--at json.path] | --table name=PART[::json.path] ...]
                                       [--kind ...] [--by NAME] [--date YYYY[-MM[-DD]]]
        python3 -I tools/points.py set-date <point-id> YYYY[-MM[-DD]] | none
@@ -62,6 +62,9 @@ tool, and its compute field holds the inputs, the query and the result.
 - When the source has a later copy of the file (tools/recapture.py), recheck runs the query on it. A different
   result marks the point stale and records it as `now`. Settle it with recompute (adopt the new result; the point
   returns to "extracted"), keep (the old figure stands as history) or review --status rejected.
+- A measurement repeated into a new dataset (a rescan, next year's file) is recorded with compute <new-source>
+  --like <point-id>: the earlier point's query on the new source's file of the same name, with a statement of its
+  own. The points form a series (compute.like names the first), each checked like any other.
 - A computed point is checked with a second query: review --status checked --sql "...". The checker writes it
   from the statement alone (tools/q points --blind <id> shows the statement, the files and the result's column
   names, not the query or the values). Its result must hold every figure the point records, in the same number
@@ -636,8 +639,30 @@ def cmd_compute(a):
         sys.exit(f"no source {a.source_id!r}")
     if a.date and not EVENT.match(a.date):
         sys.exit("--date must be YYYY, YYYY-MM or YYYY-MM-DD")
+    model = None
+    if a.like:                              # the query of an earlier point, run on this source's file of the same name
+        model = next((p for p in points if p["id"] == a.like and p.get("compute")), None)
+        if not model:
+            sys.exit(f"--like needs the id of a computed point; {a.like!r} is not one")
+        if a.sql:
+            sys.exit(f"--like takes its query from {a.like}; leave --sql out")
+        a.sql = model["compute"]["sql"]
+    elif not a.sql:
+        sys.exit("give the query with --sql, or --like <point-id> to run an earlier point's query on this source")
     try:
-        inputs = T.inputs_for(r, L.Saved(), a.file, a.table, a.at, a.header_row)
+        if model and not (a.file or a.table):
+            files, inputs = T.data_files(r, L.Saved()), []
+            for i in model["compute"]["inputs"]:
+                name = os.path.basename(i["path"])
+                hits = [f for f in files if os.path.basename(f) == name]
+                if len(hits) != 1:
+                    sys.exit(f"{a.source_id} has {len(hits)} data files named {name} (the file {a.like} reads): name the file with --file, "
+                             "or the tables with --table")
+                inputs.append({k: v for k, v in i.items() if k in ("table", "at", "header_row")} | {"path": hits[0]})
+        else:
+            first = model["compute"]["inputs"][0] if model else {}
+            inputs = T.inputs_for(r, L.Saved(), a.file, a.table, a.at or (first.get("at") if a.file else None),
+                                  a.header_row or (first.get("header_row") if a.file else None))
     except T.Refused as x:
         sys.exit(str(x))
     notes = []
@@ -653,6 +678,8 @@ def cmd_compute(a):
         info = T.info_of(i)
         i.update(sha256=info["sha256"], rows=info["rows"])
     c = {"inputs": inputs, "sql": a.sql.strip(), "columns": cols, "result": rows}
+    if model:
+        c["like"] = model["id"]
     extra = unsupported_numbers(a.point, c, a.date)
     if extra:
         sys.exit(f"{', '.join(extra)} in the statement is not in the result ({T.render(cols, rows)}), the query or --date. A computed "
@@ -854,7 +881,9 @@ def main():
     s.add_argument("--by", default="unnamed", help="who extracted it (default unnamed); the checker must be someone else")
     s.add_argument("--date")
     s = sub.add_parser("compute"); s.add_argument("source_id")
-    s.add_argument("--point", required=True); s.add_argument("--sql", required=True, help="one SELECT over the source's data files")
+    s.add_argument("--point", required=True); s.add_argument("--sql", help="one SELECT over the source's data files")
+    s.add_argument("--like", metavar="POINT-ID", help="instead of --sql: run an earlier computed point's query on this source's file of the "
+                                                      "same name (a measurement repeated into a new dataset)")
     s.add_argument("--file", help="the data file whose path holds this text (table t); not needed when the source has one data file")
     s.add_argument("--at", help='where the rows are inside the file: a dot path in a JSON file, such as "dataset"; a sheet of a workbook')
     s.add_argument("--header-row", help="XLSX: the row that holds the column names, when it is not the first")
