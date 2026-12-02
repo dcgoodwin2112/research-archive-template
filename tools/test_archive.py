@@ -1567,7 +1567,19 @@ def test_update_brings_an_older_archive_up_to_date(e):
     assert e.read("queries/mine.sql").startswith("-- my own") and os.path.isfile(e.path("queries/stale-points.sql"))
     assert os.path.isfile(e.path("tools/retired.py")) and "/dist/" in e.read(".gitignore") and "/sources/*" in e.read(".gitignore")
     assert json.loads(e.read("archive.json"))["name"] == "Trial"
-    assert up().stdout and e.read("AGENTS.md") == open(os.path.join(TOOLS, "..", "AGENTS.md"), encoding="utf-8").read()   # guides replaced
+    guide = open(os.path.join(TOOLS, "..", "AGENTS.md"), encoding="utf-8").read()
+    out = up().stdout                                                           # a guide the archive wrote itself is kept, and said to be
+    assert "kept, the archive's own version (--docs replaces it): AGENTS.md" in out and e.read("AGENTS.md") == "old guide\n", out
+    assert e.read("METHOD.md") == open(os.path.join(TOOLS, "..", "METHOD.md"), encoding="utf-8").read()        # the others are brought up to date
+    root = os.path.join(TOOLS, "..")
+    shas = subprocess.run(["git", "-C", root, "log", "-n", "2", "--format=%H", "--", "AGENTS.md"], capture_output=True, text=True).stdout.split()
+    old = subprocess.run(["git", "-C", root, "show", shas[-1] + ":AGENTS.md"], capture_output=True, text=True) if len(shas) == 2 else None
+    if old and old.returncode == 0 and old.stdout != guide:                             # needs history: an earlier version of the template's guide is replaced
+        e.write("AGENTS.md", old.stdout)
+        assert "changed: AGENTS.md" in up("--dry-run").stdout
+        e.write("AGENTS.md", "old guide\n")
+    assert "use one of" in up("--docs", "--keep-docs").stderr
+    assert up("--docs").stdout and e.read("AGENTS.md") == guide                 # --docs replaces it all the same
     assert "0 files changed, 0 new" in up().stdout
     bad = subprocess.run([sys.executable, "-I", os.path.join(TOOLS, "update.py"), e.web], capture_output=True, text=True)
     assert bad.returncode != 0 and "not an archive made from this template" in bad.stderr, bad.stderr

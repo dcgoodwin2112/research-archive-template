@@ -4,10 +4,13 @@
 Run it from the newer template checkout, naming the archive:
 
     git clone <template repository> /tmp/template        (or git pull in an existing checkout)
-    python3 -I /tmp/template/tools/update.py /path/to/my-archive [--keep-docs] [--dry-run] [--force]
+    python3 -I /tmp/template/tools/update.py /path/to/my-archive [--keep-docs | --docs] [--dry-run] [--force]
 
 Replaced in the archive (the template owns these): tools/, queries/*.sql, templates/ except facts-sheet.md,
-.github/workflows/check.yml, and the method documents AGENTS.md, METHOD.md and CLAUDE.md (kept with --keep-docs).
+.github/workflows/check.yml, and the method documents AGENTS.md, METHOD.md and CLAUDE.md.
+A method document the archive has made its own is kept: one whose text was never a version of the template's
+(checked against this checkout's git history, so run from a full clone; without history every document that
+differs is kept). It is listed as kept; --docs replaces it all the same, and --keep-docs leaves all three alone.
 Never touched (the archive owns these): archive.json, GOAL.md, README.md, data/, sources/, notes/, reports/,
 topics/, index/, queries/eval.jsonl, templates/facts-sheet.md, saved queries the template does not ship.
 Also: build products missing from .gitignore are added to it, and data files newer tools expect are created empty.
@@ -27,6 +30,14 @@ IGNORE = ["/dist/", "/data/archive.db", "/data/archive.db.tmp", "/data/cache/", 
 DATA = ["points.jsonl", "questions.jsonl", "conflicts.jsonl", "captures.jsonl", "facts.jsonl"]
 
 
+def template_text(path):
+    """Whether the file's exact content is, or once was, a file in this template checkout's history."""
+    h = subprocess.run(["git", "-C", HERE, "hash-object", "--", path], capture_output=True, text=True)
+    if h.returncode != 0 or not h.stdout.strip():
+        return False
+    return subprocess.run(["git", "-C", HERE, "cat-file", "-e", h.stdout.strip() + "^{blob}"], capture_output=True).returncode == 0
+
+
 def owned(keep_docs):
     """Paths, relative to the template root, of the files the template owns."""
     out = [os.path.relpath(p, HERE) for p in glob.glob(os.path.join(HERE, "tools", "*")) if os.path.isfile(p)]
@@ -41,6 +52,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("archive", help="the archive to update")
     ap.add_argument("--keep-docs", action="store_true", help="leave AGENTS.md, METHOD.md and CLAUDE.md as they are")
+    ap.add_argument("--docs", action="store_true", help="replace a method document even when the archive has made it its own")
     ap.add_argument("--dry-run", action="store_true", help="list what would change and stop")
     ap.add_argument("--force", action="store_true", help="replace files even when they have uncommitted changes")
     a = ap.parse_args()
@@ -49,13 +61,18 @@ def main():
         sys.exit(f"{dest} is not an archive made from this template (no archive.json or tools/)")
     if os.path.samefile(dest, HERE):
         sys.exit("run this from the newer template checkout, naming a different folder as the archive")
+    if a.keep_docs and a.docs:
+        sys.exit("use one of --keep-docs and --docs")
     files = owned(a.keep_docs)
     new = [f for f in files if not os.path.isfile(os.path.join(dest, f))]
     changed = [f for f in files if f not in new and not filecmp.cmp(os.path.join(HERE, f), os.path.join(dest, f), shallow=False)]
+    own = [] if a.docs else [f for f in changed if f in DOCS and not template_text(os.path.join(dest, f))]
+    files, changed = [f for f in files if f not in own], [f for f in changed if f not in own]
     dropped = sorted(os.path.relpath(p, dest) for p in glob.glob(os.path.join(dest, "tools", "*"))
                      if os.path.isfile(p) and os.path.relpath(p, dest) not in files)
     print(f"update: {len(changed)} files changed, {len(new)} new, {len(files) - len(changed) - len(new)} already current")
-    for label, group in (("changed", changed), ("new", new), ("in the archive but no longer in the template (left alone)", dropped)):
+    for label, group in (("changed", changed), ("new", new), ("kept, the archive's own version (--docs replaces it)", own),
+                         ("in the archive but no longer in the template (left alone)", dropped)):
         for f in group:
             print(f"  {label}: {f}")
     if a.dry_run or not (changed or new):
