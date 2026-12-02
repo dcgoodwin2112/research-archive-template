@@ -178,7 +178,7 @@ def cmd_show(a):
             print(f"- {i} (fact): {facts[i]['fact']}" + (f" Caveat: {facts[i]['caveat']}." if facts[i].get("caveat") else ""))
         elif i in points:
             p = points[i]
-            print(f"- {i} ({p['status']} point, {p['source_id']}): {p['point']} \"{p['quote']}\"")
+            print(f"- {i} ({p['status']} point, {p['source_id']}): {p['point']} " + L.evidence(p["quote"], L.data_names(p)))
         elif i in qs:
             print(f"- {i} ({qs[i]['status']} question): {qs[i]['question']}")
         elif i in cs:

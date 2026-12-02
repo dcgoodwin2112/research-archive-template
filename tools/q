@@ -343,7 +343,7 @@ def source(db, sid):
     res["other_urls"] = [dict(r) for r in db.execute("SELECT url, label FROM source_urls WHERE source_id = ? AND is_primary = 0", (sid,))]
     res["files"] = [dict(r) for r in db.execute("SELECT path, bytes, fetched, sha256, text_chars FROM captures WHERE source_id = ? ORDER BY path", (sid,))]
     res["facts"] = [dict(r) for r in db.execute("SELECT f.id, f.fact, f.as_of, f.caveat FROM facts f JOIN fact_sources x ON x.fact_id = f.id WHERE x.source_id = ?", (sid,))]
-    res["points"] = [dict(r) for r in db.execute("SELECT id, status, kind, point, quote FROM points WHERE source_id = ? AND status <> 'rejected' ORDER BY id", (sid,))]
+    res["points"] = [{k: r[k] for k in r.keys() if k != "computed" or r[k]} for r in db.execute("SELECT id, status, kind, point, quote, computed FROM points WHERE source_id = ? AND status <> 'rejected' ORDER BY id", (sid,))]
     res["topics"] = [r[0] for r in db.execute(
         "SELECT DISTINCT t.path FROM topic_cites t WHERE t.ref_id IN (SELECT id FROM points WHERE source_id = ?) "
         "OR t.ref_id IN (SELECT fact_id FROM fact_sources WHERE source_id = ?) ORDER BY 1", (sid, sid))]
@@ -467,8 +467,8 @@ def conflicts(db, a):
     for r in db.execute("SELECT * FROM conflicts" + (" WHERE status = ?" if a.status else "") + " ORDER BY id",
                         [a.status] if a.status else []):
         d = {k: r[k] for k in r.keys() if r[k] not in ("", None)}
-        d["points"] = [dict(x) for x in db.execute(
-            "SELECT p.id, p.source_id, p.status, p.point, p.quote FROM conflict_points c JOIN points p ON p.id = c.point_id "
+        d["points"] = [{k: x[k] for k in x.keys() if k != "computed" or x[k]} for x in db.execute(
+            "SELECT p.id, p.source_id, p.status, p.point, p.quote, p.computed FROM conflict_points c JOIN points p ON p.id = c.point_id "
             "WHERE c.conflict_id = ? ORDER BY p.id", (r["id"],))]
         res.append(d)
     return {"rows": res}
@@ -630,7 +630,7 @@ def brief(db, a):
         elif r["historical"]:
             flag += f" HISTORICAL (the page no longer says this; kept: {r['historical']})"
         return (f"- {p} {'checked' if r['status'] == 'checked' else 'UNCHECKED'}{flag} [{r['source_id']}{at}]: "
-                f"{r['point']} \"{r['quote']}\"")
+                f"{r['point']} " + L.evidence(r["quote"], ", ".join(os.path.basename(f.split(" at ")[0]) for f in r["input_paths"].split("; ")) if r["computed"] else ""))
 
     def source_line(s):
         r = src[s]

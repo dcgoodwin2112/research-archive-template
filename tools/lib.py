@@ -231,6 +231,17 @@ class Saved:
         return sorted(p for p in self.man if p.startswith(rel))
 
 
+def evidence(quote, computed_from=""):
+    """A point's evidence as it reads in a list: the source's words in quotation marks, or, for a figure worked out
+    from a data file (tools/points.py compute), the result and the file it came from."""
+    return f"(computed from {computed_from}: {quote})" if computed_from else f'"{quote}"'
+
+
+def data_names(p):
+    """File names behind a computed point (a row of data/points.jsonl); "" for a quoted point."""
+    return ", ".join(os.path.basename(i["path"]) for i in (p.get("compute") or {}).get("inputs", []))
+
+
 def linked_files(recs, saved=None):
     """{relative path: stated fetch date or None} for every file in a source directory a record links to."""
     saved = saved or Saved()

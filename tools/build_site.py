@@ -251,11 +251,13 @@ def build(out_dir):
     def point_html(p, up, with_source=True):
         flags = p["status"] + (", stale" if p.get("gone_from") and not p.get("historical") else "") + (", historical" if p.get("historical") else "")
         return (f'<div class="item" id="{p["id"]}"><p><span class="tag">{p["id"]}</span> <span class="tag">{e(flags)}</span> {il(p["point"], up)}</p>'
-                f'<blockquote><p>{e(p["quote"])}</p></blockquote><p>'
+                + (f'<blockquote><p>Computed from {e(L.data_names(p))}: {e(p["quote"])}</p>'
+                   + (f'<p><code>{e(p["compute"]["sql"])}</code></p>' if p["status"] == "checked" else "") + "</blockquote><p>"
+                   if p.get("compute") else f'<blockquote><p>{e(p["quote"])}</p></blockquote><p>')
                 + (f'{src_link(p["source_id"], up)}' if with_source else "")
                 + (f' ({e(p["where"])})' if p.get("where") else "") + (f' · {e(p["date"])}' if p.get("date") else "") + "</p></div>")
 
-    body = ["<h1>Key points</h1>", "<p>One statement per point, each with the exact words from the saved copy. "
+    body = ["<h1>Key points</h1>", "<p>One statement per point, each with the exact words from the saved copy or, for a figure worked out from a data file, the result of its query. "
             "Points marked extracted have not been independently checked.</p>"] + [point_html(p, "") for p in points]
     write("points.html", "\n".join(body), "Key points")
 

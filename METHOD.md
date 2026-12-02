@@ -67,7 +67,7 @@ The layer between a source's full text and the facts sheet. A summary says what 
 | `id` | `p001`, `p002`, ... assigned by `tools/points.py add` |
 | `source_id` | One record with a saved copy |
 | `point` | One statement in your words |
-| `quote` | 12 to 600 characters copied from the saved copy; checked word for word on every `tools/check.sh` (spacing, line breaks, table-cell bars, hyphens within a word or at a line end, invisible joiners, and the style of quotation mark aside) |
+| `quote` | For a computed point (below), the query's result as text, written by the tool. Otherwise 12 to 600 characters copied from the saved copy; checked word for word on every `tools/check.sh` (spacing, line breaks, table-cell bars, hyphens within a word or at a line end, invisible joiners, and the style of quotation mark aside) |
 | `kind` | `finding`, `number`, `date`, `definition`, `quotation`, `recommendation`, `limitation` |
 | `date` | Optional: when the thing described happened (`YYYY`, `YYYY-MM` or `YYYY-MM-DD`), not when the source was published. Feeds `tools/q timeline` and `index/timeline.md` |
 | `status` | `extracted`, `checked` or `rejected` |
@@ -90,6 +90,25 @@ Pages change. `tools/recapture.py` keeps a new copy when a page's text differs f
 | The page says it in other words | `points.py requote <id> --quote "..."` | New quote, tested against the newest copy; status returns to `extracted` |
 | The page dropped it; the point records what it used to say | `points.py keep <id> --reason "..."` | Marked `historical`; no longer counted as stale |
 | It is no longer true or useful | `points.py review <id> --status rejected --by <name>` | Leaves briefs and search |
+
+### Computed points
+
+A figure worked out from a saved data file is a point whose evidence is a query (`tools/points.py compute`; explore first with `tools/q data <id>`). It carries a `compute` field and, when stale, `now`.
+
+| `compute` key | Content |
+|---|---|
+| `inputs` | The files queried: table name, path, SHA-256 and row count when recorded, and `at` (the dot path to the rows in a JSON file) |
+| `sql` | One `SELECT` over those tables |
+| `columns`, `result` | What it returned; `quote` holds the same as text, such as `share = 44.7` |
+| `check_sql` | The checker's own query, added by `review --status checked --sql` |
+
+- **Loading (`tools/tables.py`):** CSV, TSV, JSON (an array of objects, or one object as one row) and JSONL. A CSV cell is a number only when written as a plain number with no leading zero; `075`, `1,200` and `12%` stay text and an empty cell is NULL. JSON values keep their types; nested values are JSON text for `json_extract` and `json_each`. Tables are cached in `data/cache/tables/` by file hash.
+- **Queries:** read-only, over the source's own files, with arithmetic, text, aggregate, window and JSON functions. No clock, no random numbers; stopped after 5 seconds. A result has at most 20 rows, 8 columns and 600 characters, at least one row and no NULL; more than one row needs `ORDER BY`.
+- **Statement:** every number in it must be in the result, the query or the point's date, compared as values.
+- **Check (fails):** `tools/check.sh` re-runs the query, and the checker's, on the files as they are; a result that differs from the record fails. A computed point marked `checked` without a second query fails.
+- **Independent check:** the checker's query must return every figure the point records, in the same number of rows, and may not be the same text. `tools/q points --blind <id>` and the database hide the query until the point is checked; `data/points.jsonl` does not, so a checking agent is told not to open it.
+- **Stale:** when the source has a later copy of the file, `recheck` runs the query on it; a different result is recorded in `now`. Settle with `points.py recompute <id> [--point "..."]` (adopts the result; status returns to `extracted`), `keep` or `review --status rejected`. Own datasets and sources with several saved files are not refetched by `recapture.py`, so they do not go stale this way.
+- **What it does not show:** that the query measures what the statement says. Two queries can share a wrong filter or a wrong reading of a column. The checker judges that; the tools cannot.
 
 ## Topic pages (`topics/<slug>.md`)
 
@@ -116,6 +135,7 @@ The check proves a paragraph names its evidence, not that the paragraph says wha
 | `facts_sheet` | Path of the generated facts sheet (default `reports/facts-sheet.md`) |
 | `synonyms` | Lists of words or phrases the archive's sources use for the same thing, such as `["site", "host", "website"]`. A search or brief for one also matches the others; results are still ordered by the words the question itself used. Add a group when a brief misses a fact you know is there |
 | `site_skip`, `lint_skip`, `docs_skip`, `tables` | Pages left out of the site; files left out of the report check; files left out of the link check; CSVs loaded as tables |
+| `data_max_mb`, `data_max_rows` | Largest data file `tools/tables.py` loads for `tools/q data` and computed points (defaults 50 and 1,000,000) |
 
 - `templates/facts-sheet.md` may place a section's table under its own prose with a `{{facts:Section name}}` line; sections without one go where `{{facts}}` is.
 - A fact's optional `source_text` replaces its generated Source cell, for a link more exact than the record's address.
@@ -197,7 +217,7 @@ One table; the first column is the row number that `check` cites. `tools/points.
 | 1 | The claim as the note states it | source-id | The words or figure found in the copy | confirmed |
 ```
 
-Results: `confirmed`, `corrected` (say how), `not supported`.
+Results: `confirmed`, `corrected` (say how), `not supported`. For a computed point the fourth column holds the result and the checker's query.
 
 ## Text extraction and search
 
@@ -218,7 +238,7 @@ Data the archive produces itself (a scan, a count, an API pull):
 
 - Put the files in `sources/own--<name>/` with a `README.md` stating the method, date, client or User-Agent sent, and limits. These directories are kept in git. Another folder name directly under `sources/` works too (a dated scan filed under its theme, say); `add_source.py` then names the `.gitignore` line that keeps it in git.
 - Record it: `python3 -I tools/add_source.py --own sources/own--<name>/ --title "..." --theme "<theme name>" --type <type>`. The record's address is the folder, its flag is `own-measurement` and its origin is `own`.
-- To query a CSV as a table, add `{"name": "table_name", "glob": "sources/own--*/results.csv"}` to `archive.json` `tables`.
+- To query a CSV as a table in the database, add `{"name": "table_name", "glob": "sources/own--*/results.csv"}` to `archive.json` `tables`. A figure a report will cite is recorded as a computed point instead (above), so the check re-runs it.
 
 ## Origins
 

@@ -2065,11 +2065,16 @@ def test_computed_point_is_checked_by_a_second_query(e):
     assert "the checker's own query gave the same" in e.read("notes/verification-1.md")
     assert "sum(status" in e.run("q", "sql", "SELECT compute_sql FROM points")[1]
     assert "POINT PROBLEMS: 0" in e.run("points.py", "check")[1]
+    assert "(computed from results.csv: share = 33.3)" in e.run("q", "brief", "hosts refused")[1]        # shown as a result, not a quotation
     code, out = e.run("facts.py", "add", "--section", "Scan", "--fact", "33.3% of the hosts scanned refused the request.", "--as-of", "2026",
                       "--source", "own-scan", "--point", "p001")
     assert code == 0, out
     e.write("reports/scan.md", "# Scan\n\nA third of hosts, 33.3%, refused the request [f001].\n")
     assert "REPORT PROBLEMS: 0" in e.run("check_reports.py")[1]
+    assert first_json(e.run("q", "source", "own-scan")[1])["points"][0]["computed"] == 1
+    assert e.run("build_site.py")[0] == 0
+    page = e.read("dist/site/points.html")
+    assert "Computed from results.csv: share = 33.3" in page and "sum(status = 403)" in page, page[:600]
     e.write("reports/scan.md", "# Scan\n\nA third of hosts, 33.8%, refused the request [f001].\n")
     code, out = e.run("check_reports.py")
     assert code == 1 and "number 33.8" in out, out

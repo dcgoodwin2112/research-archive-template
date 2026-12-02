@@ -95,7 +95,7 @@ def build():
     open_c = [c for c in cs if c["status"] == "open"]
     for c in open_c:
         page.append(f"### {c['id']}: {esc(c['about'])}\n")
-        page += [f"- `{i}` (`{pts[i]['source_id']}`): {pts[i]['point']} \"{pts[i]['quote']}\"" for i in c["point_ids"] if i in pts]
+        page += [f"- `{i}` (`{pts[i]['source_id']}`): {pts[i]['point']} " + L.evidence(pts[i]["quote"], L.data_names(pts[i])) for i in c["point_ids"] if i in pts]
         page.append("")
     if not open_c:
         page.append("None recorded.")

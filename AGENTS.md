@@ -84,6 +84,22 @@ Add `--saw "..."` (the source's own words; it fills the log's "what the saved co
 
 To promote a checked point to a fact: `python3 -I tools/facts.py add --section "..." --fact "..." --as-of "..." --source <id> --point <point-id>` (the logged check is picked up from the point).
 
+### A figure worked out from data
+
+A count, share or sum taken from a saved CSV, TSV, JSON or JSONL file has no words to quote. Record it as a computed point: its evidence is a query and the result it gave.
+
+```bash
+tools/q data <id>
+tools/q data <id> --sql "SELECT count(*) AS n FROM t"
+python3 -I tools/points.py compute <id> --point "One statement." --sql "SELECT ..." --by <your name or role>
+```
+
+- The query is one read-only `SELECT` over the source's own files. One file is table `t`; `--file <part of its name>` picks one of several; `--at dataset` names the rows inside a JSON file; `--table name=<file>` (repeatable) joins several.
+- Every number in the statement must be in the result, the query or `--date`. Round in the query (`round(x, 1)`) and select each count you state as a column.
+- Read the warnings. Text written like a number (`1,200`, `12%`, `075`) is not summed or compared as a number: cast it or filter it.
+- The checker starts from `tools/q points --blind <point-id>`, writes their own query from the statement, and confirms with `python3 -I tools/points.py review <point-id> --status checked --by <name> --sql "SELECT ..." --log notes/verification-<round>.md`. Give a checking agent the point ids and the `--blind` command, nothing else.
+- When `recapture.py` lists a point under `results_changed`, the query gives another result on the new copy: `python3 -I tools/points.py recompute <point-id> --point "the corrected statement"`, or `keep`, or reject.
+
 - **Own data:** results the archive produces itself (a scan, a count) go in `sources/own--<name>/` with a `README.md` giving method, date and limits, then `python3 -I tools/add_source.py --own sources/own--<name>/ --title "..." --theme "..." --type <type>`.
 - **Refused pages:** when a site refuses the request (401, 403, a challenge page; some sites answer 400 to every non-browser client), the record is link only. A timeout or failed connection writes no record: if the address is right, record it with `--no-fetch "reason"` instead of asking again. Redirects are followed, up to five. Tell the person; they can save the page from their own browser and hand you the file. Store it with `python3 -I tools/review.py <id> --attach <file>`, or for a new source `add_source.py <url> --from-file <file>`. Never fetch it another way yourself.
 - `python3 -I tools/recapture.py <id>` fetches a page again and reports whether its text changed. If it did, the output lists `points_gone`: key points whose quotation is no longer on the page. Settle each one (`tools/q points --stale` lists them):
