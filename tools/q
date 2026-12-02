@@ -104,7 +104,7 @@ def data(a):
             res = {"note": note, "tables": {i["table"]: i["path"] + (" at " + i["at"] if i.get("at") else "") for i in inputs},
                    "columns": cols, "rows": rows}
             if T.too_big(cols, rows, a.sql):
-                res["too_big_for_a_point"] = T.too_big(cols, rows, a.sql)
+                res["note_on_recording"] = "Fine for looking at the data. To record it as a computed point, shape it first: " + T.too_big(cols, rows, a.sql)
             else:
                 res["result"] = T.render(cols, rows)
             if notes:
@@ -154,33 +154,40 @@ def blind(pid):
     p = next((x for x in L.read_jsonl(L.POINTS) if x["id"] == pid), None)
     if not p or not p.get("compute"):
         sys.exit(f"no point {pid!r}" if not p else f"{pid} is not computed from data; check its quotation with tools/q text {p['source_id']}")
-    c = p["compute"]
+    c, log = p["compute"], f"notes/verification-{L.TODAY[:7]}.md"
     rec = next((r for r in L.read_jsonl(L.RECORDS) if r["id"] == p["source_id"]), {})
     fetched = {x["path"]: x.get("fetched") for x in rec.get("captures", [])}
+    import tables as T
+    known = T.data_files(rec, L.Saved())
+    name = lambda i: T.short_name(i["path"], known)         # enough of the path to name one file among the source's
     if len(c["inputs"]) == 1 and c["inputs"][0]["table"] == "t":
         i = c["inputs"][0]
-        files = f"--file {os.path.basename(i['path'])}" + (f" --at {i['at']}" if i.get("at") else "")
+        files = f"--file {name(i)}" + (f" --at {i['at']}" if i.get("at") else "")
     else:
-        files = " ".join(f"--table {i['table']}={os.path.basename(i['path'])}" + ("::" + i["at"] if i.get("at") else "") for i in c["inputs"])
+        files = " ".join(f"--table {i['table']}={name(i)}" + ("::" + i["at"] if i.get("at") else "") for i in c["inputs"])
     print("\n".join([
         f"Point {pid} ({p['status']}), source {p['source_id']}, worked out by {p.get('extracted_by', 'unnamed')}.",
         f"Statement: {p['point']}" + (f" (dated {p['date']})" if p.get("date") else ""),
         "Data files: " + "; ".join(f"table {i['table']} = {i['path']}" + (f" at {i['at']}" if i.get("at") else "")
                                    + (f" (fetched {fetched[i['path']]})" if fetched.get(i["path"]) else "") for i in c["inputs"]),
-        f"Its result has {len(c['result'])} row{'s' if len(c['result']) != 1 else ''}. The author named its columns: {', '.join(c['columns'])} "
-        "(a hint at what was measured; your columns need not match).",
+        f"Its result has {len(c['result'])} row{'s' if len(c['result']) != 1 else ''} of {len(c['columns'])} value{'s' if len(c['columns']) != 1 else ''}: "
+        "the figures the statement takes from the data. The author named the columns "
+        f"{', '.join(c['columns'])} (a hint at what was measured; your columns need not match).",
         "",
         "To check it: do not open data/points.jsonl or the verification logs. Look at the data and write your own SELECT that",
         "returns each figure the statement takes from the data, rounded as the statement gives it. Your result must have the",
-        "same number of rows and hold every figure the point records; further columns are fine. A date the statement gives",
-        "for when the data was fetched is checked against the date beside the file above, not by a query. Then judge the",
-        "statement: does it say more than the data gives, leave out a limit a reader needs, or word a figure misleadingly?",
-        "Log to the round's verification file: the one you were given, or notes/verification-<year-month>.md.",
+        "same number of rows and hold every figure the point records; further columns are fine."
+        + (" A date the statement gives\nfor when the data was fetched is checked against the fetched date beside the file above, not by a query."
+           if any(fetched.get(i["path"]) for i in c["inputs"]) else ""),
+        "Then judge the statement: does it say more than the data gives, leave out a limit a reader needs, or word a figure",
+        "misleadingly?",
+        f"Log to the verification file you were given for this round; without one, use {log}.",
         f"  tools/q data {p['source_id']} {files}",
         f"  tools/q data {p['source_id']} {files} --sql \"SELECT ...\"",
-        f"  python3 -I tools/points.py review {pid} --status checked --by YOUR-NAME --sql \"SELECT ...\" --log notes/verification-<round>.md",
-        "The review is refused unless your result holds the point's figures. If your figures differ, or the statement misleads, return the point:",
-        f"  python3 -I tools/points.py review {pid} --status returned --by YOUR-NAME --sql \"SELECT ...\" --log notes/verification-<round>.md --result \"one sentence: what the data gives, or what misleads\"",
+        f"  python3 -I tools/points.py review {pid} --status checked --by YOUR-NAME --sql \"SELECT ...\" --log {log}",
+        "The review is refused unless your result holds the point's figures. If your figures differ, or the statement misleads, return the point",
+        "(the query you give with a return is logged with its result, whatever it gives):",
+        f"  python3 -I tools/points.py review {pid} --status returned --by YOUR-NAME --sql \"SELECT ...\" --log {log} --result \"one sentence: what the data gives, or what misleads\"",
     ]))
 
 
@@ -492,8 +499,8 @@ def changes(db, a):
     since = a.since or (datetime.date.today() - datetime.timedelta(days=7)).isoformat()
     sec = []
 
-    def add(title, sql, fmt):
-        rows = db.execute(sql, (since,)).fetchall()
+    def add(title, sql, fmt, dated=True):
+        rows = db.execute(sql, (since,) if dated else ()).fetchall()
         if rows:
             sec.append(f"\n## {title} ({len(rows)})\n" + "\n".join("- " + fmt(r) for r in rows))
 
@@ -505,6 +512,8 @@ def changes(db, a):
         lambda r: f"{r['id']} {r['status']} [{r['source_id']}]: {r['point']}")
     add("Key points rejected", "SELECT id, source_id, point FROM points WHERE added >= ? AND status = 'rejected' ORDER BY id",
         lambda r: f"{r['id']} [{r['source_id']}]: {r['point']}")
+    add("Key points returned for rewording", "SELECT id, source_id, returned, point FROM points WHERE returned <> '' AND status = 'extracted' ORDER BY id",
+        lambda r: f"{r['id']} [{r['source_id']}] see {r['returned']}: {r['point']}", dated=False)
     add("Key points gone stale", "SELECT id, source_id, gone_on, point, quote, now_result FROM points WHERE gone_on >= ? AND stale = 1 ORDER BY id",
         lambda r: f"{r['id']} [{r['source_id']}] since {r['gone_on']}: {r['point']}"
                   + (f" (computed: was {r['quote']}; now {r['now_result']})" if r["now_result"] else ""))

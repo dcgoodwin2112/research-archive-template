@@ -9,7 +9,7 @@ Usage: python3 -I tools/points.py add <source-id> --point "One statement." --quo
                                       [--file PART [--at json.path] | --table name=PART[::json.path] ...]
                                       [--kind ...] [--by NAME] [--date YYYY[-MM[-DD]]]
        python3 -I tools/points.py set-date <point-id> YYYY[-MM[-DD]] | none
-       python3 -I tools/points.py review <point-id> --status checked|rejected --by NAME
+       python3 -I tools/points.py review <point-id> --status checked|rejected|returned --by NAME
                                          [--log notes/verification-<round>.md [--result "confirmed"] [--saw "..."]]
                                          [--check "notes/x.md #3"]
                                          [--sql "the checker's own SELECT"]      (a computed point cannot be checked without it)
@@ -34,6 +34,8 @@ Rules (add refuses, check reports):
   the source was published. Dated points make the timeline (tools/q timeline, index/timeline.md).
 - review --log FILE writes the check down for you: it appends a row to that verification log (creating the file
   with its table if needed) and stores the row reference in the point's check field, ready for a fact to cite.
+- review --status returned logs why a point's wording does not fit its evidence and leaves it unchecked; the point
+  carries the log row in `returned` until it is reworded, requoted, recomputed or reviewed again.
 - status is extracted (default), checked or rejected. checked needs checked_by, and it must differ from
   extracted_by: the reader who checks a point is not the one who wrote it.
 - When the copy is not downloaded, or no text could be extracted from it, the quote is reported as not
@@ -84,7 +86,7 @@ KINDS = ("finding", "number", "date", "definition", "quotation", "recommendation
 STATUS = ("extracted", "checked", "rejected")
 EVENT = re.compile(r"^\d{4}(-(0[1-9]|1[0-2])(-(0[1-9]|[12]\d|3[01]))?)?$")
 ORDER = ("id", "source_id", "point", "quote", "compute", "kind", "date", "status", "path", "where", "extracted_by", "checked_by",
-         "check", "added", "gone_from", "gone_on", "now", "historical")
+         "check", "returned", "added", "gone_from", "gone_on", "now", "historical")
 _MAP = str.maketrans({"\u2018": "'", "\u2019": "'", "\u201a": "'", "\u2039": "'", "\u203a": "'",
                       "\u201c": '"', "\u201d": '"', "\u201e": '"', "\u00ab": '"', "\u00bb": '"',
                       "\u2013": "-", "\u2014": "-", "\u2011": "-", "\u00a0": " ",
@@ -261,7 +263,7 @@ def cmd_recompute(a):
         sys.exit(f"the query now gives {T.render(cols, rows)}, and {', '.join(extra)} in the statement is no longer in it: "
                  "give the corrected statement with --point \"...\"")
     p.update(point=statement, quote=T.render(cols, rows), compute=new, path=inputs[0]["path"], status="extracted")
-    for k in ("gone_from", "gone_on", "now", "historical", "checked_by", "check"):
+    for k in ("gone_from", "gone_on", "now", "historical", "checked_by", "check", "returned"):
         p.pop(k, None)
     save(points)
     print(json.dumps({k: p[k] for k in ORDER if k in p}, ensure_ascii=False, indent=1))
@@ -288,7 +290,7 @@ def cmd_requote(a):
         sys.exit(f"quote not found in the newest copy ({newest}). Find the words with: tools/q text {r['id']} --grep \"...\"")
     newest = hit
     p.update(quote=a.quote.strip(), path=newest, status="extracted")
-    for k in ("gone_from", "gone_on", "historical", "checked_by", "check", "where"):
+    for k in ("gone_from", "gone_on", "historical", "checked_by", "check", "returned", "where"):
         p.pop(k, None)
     w = where(a.quote, raws[newest])
     if w:
@@ -612,7 +614,7 @@ def cmd_reword(a):
             sys.exit(f"{', '.join(extra)} in the statement is not in the result ({p['quote']}), the query or the point's date")
         p["compute"].pop("check_sql", None), p["compute"].pop("check_inputs", None)     # the new wording needs its own second query
     p.update(point=a.point.strip(), status="extracted")
-    for k in ("checked_by", "check"):
+    for k in ("checked_by", "check", "returned"):
         p.pop(k, None)
     save(points)
     print(json.dumps({k: p[k] for k in ORDER if k in p}, ensure_ascii=False, indent=1))
@@ -659,8 +661,11 @@ def cmd_review(a):
         if p.get("compute") and a.sql and not a.saw:        # the checker's differing query and result go in the log
             cols, theirs = run_or_exit(p["compute"]["inputs"], a.sql)
             a.saw = f"computed: {p['quote']}; the checker's query gave {T.render(cols, theirs)}: {a.sql.strip()}"
-        ref = log_row(a.log, dict(p, checked_by=a.by), "returned for rewording: " + a.result, a.saw)
-        print(json.dumps({"id": p["id"], "status": p.get("status", "extracted"), "returned": ref}, ensure_ascii=False, indent=1))
+        ref = p["returned"] = log_row(a.log, dict(p, checked_by=a.by), "returned for rewording: " + a.result, a.saw)
+        save(points)
+        print(json.dumps({"id": p["id"], "returned": ref, "status": p.get("status", "extracted"),
+                          "note": "logged; the point stays unchecked until its extractor rewords it and it is checked again"},
+                         ensure_ascii=False, indent=1))
         return
     c = p.get("compute")
     if c and a.status == "checked":
@@ -691,12 +696,14 @@ def cmd_review(a):
     elif a.sql:
         sys.exit("--sql is for checking a computed point")
     p.update(status=a.status, checked_by=a.by)
+    p.pop("returned", None)
     if a.check:
         p["check"] = a.check
     if a.log:
         p["check"] = log_row(a.log, p, a.result or ("confirmed" if a.status == "checked" else "not supported"), a.saw)
     save(points)
-    print(json.dumps(p, ensure_ascii=False, indent=1))
+    shown = dict(p, compute={k: v for k, v in c.items() if k != "sql"}) if c else p    # a checker with more points to do does not see the author's query
+    print(json.dumps(shown, ensure_ascii=False, indent=1))
 
 
 def main():

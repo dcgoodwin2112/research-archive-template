@@ -73,6 +73,7 @@ The layer between a source's full text and the facts sheet. A summary says what 
 | `status` | `extracted`, `checked` or `rejected` |
 | `extracted_by`, `checked_by` | Who wrote it and who checked it; they must differ |
 | `check`, `path`, `where`, `added` | Verification-log row; the file the quote was found in; its section heading or `Page N`; date |
+| `returned` | Log row of a checker's `review --status returned`, until the point is reworded or reviewed again; `tools/q changes` lists these |
 | `gone_from`, `gone_on`, `historical` | Set by `recheck` when the newest copy lacks the quote; the reason a point is kept regardless |
 
 What the quote check does and does not show: the words are in the copy, so the point cannot cite a source that never said them, and a copy that later changes is flagged. It does not show the point reads the words correctly; that is what `checked` means.

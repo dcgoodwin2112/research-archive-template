@@ -16,7 +16,8 @@ Queries (run): one SELECT over the named tables, in a private in-memory database
 and a fixed list of functions is allowed, so a query cannot write, attach a file, read the clock or draw a random
 number; it is stopped after 5 seconds. A result is a figure or a short table: at most 20 rows, 8 columns and 600
 characters, and more than one row needs ORDER BY (without it the order is not defined, so the result could not be
-compared later). `tools/q data --sql` shows up to 200 rows for looking at the data and says when a result is
+compared later). SQLite's round(x, -3) does not round to thousands: write round(x / 1000.0) * 1000.
+`tools/q data --sql` shows up to 200 rows for looking at the data and says when a result is
 too big to record. Refusals raise Refused with a message for the user.
 
 Loaded tables are cached in data/cache/tables/ by the file's SHA-256, so a file is parsed once.
@@ -353,6 +354,17 @@ def pick(files, want):
         raise Refused(f"{want!r} matches {len(hits)} of this source's data files" + (": " + ", ".join(hits[:6]) if hits else "")
                       + ". Name one by a part of its path that no other has (tools/q data <source-id> lists them)")
     return hits[0]
+
+
+def short_name(path, files):
+    """The shortest tail of a path that `pick` resolves to it among the source's files: page.json, or 2026-11/page.json
+    when two folders hold a page.json."""
+    parts = path.split("/")
+    for n in range(1, len(parts) + 1):
+        tail = "/".join(parts[-n:])
+        if [f for f in files if tail in f] == [path]:
+            return tail
+    return path
 
 
 def inputs_for(rec, saved, file=None, tables=None, at=None):

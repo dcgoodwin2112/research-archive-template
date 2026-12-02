@@ -1925,6 +1925,9 @@ def test_data_files_load_as_tables_with_careful_typing(e):
     assert "dataset (3 rows; load with --at dataset)" in out, out
     e.write("sources/own--scan/wrapped.json", json.dumps({"request": {}, "response": {"results": [{"a": 1}, {"a": 2}]}}))
     assert "response.results (2 rows; load with --at response.results)" in e.run("q", "data", "own-scan", "--file", "wrapped")[1]
+    import tables as TB
+    files = ["sources/a--x/2026-11/page.json", "sources/a--x/2026-12/page.json", "sources/a--x/other.csv"]
+    assert [TB.short_name(f, files) for f in files] == ["2026-11/page.json", "2026-12/page.json", "other.csv"]
     code, out = sql(e, "SELECT count(*) AS n FROM t WHERE status = 200 AND code IS NULL", "--file", "results")
     assert code == 0 and first_json(out)["result"] == "n = 1", out                       # an empty cell is NULL
     code, out = sql(e, "SELECT sum(visits) AS v FROM t", "--file", "results")
@@ -1974,7 +1977,7 @@ def test_data_query_rules(e):
                            ("SELECT a.host FROM t a, t b, t c ORDER BY 1", "more than 20 rows")):
         code, out = sql(e, statement, *f)
         res = first_json(out)
-        assert code == 0 and why in res["too_big_for_a_point"] and "result" not in res and len(res["rows"]) in (3, 27), (statement, out)
+        assert code == 0 and why in res["note_on_recording"] and "result" not in res and len(res["rows"]) in (3, 27), (statement, out)
         code, out = e.run("points.py", "compute", "own-scan", "--point", "Hosts.", "--sql", statement, *f)
         assert code != 0 and why in out, (statement, out)
     code, out = sql(e, "SELECT host, status FROM t ORDER BY host LIMIT 2", *f)
@@ -2073,16 +2076,18 @@ def test_computed_point_is_checked_by_a_second_query(e):
     assert code != 0 and "your query gives share = 33" in out and "33.3" not in out.replace("share = 33,", ""), out   # the answer is not handed over
     assert review("--sql", "SELECT 33.3 AS share")[0] != 0
     code, out = e.run("q", "points", "--blind", "p001")
-    assert code == 0 and "33.3% of hosts refused the request." in out and "named its columns: share" in out and "sum(status" not in out, out
+    assert code == 0 and "33.3% of hosts refused the request." in out and "1 row of 1 value" in out and "named the columns share" in out and "sum(status" not in out, out
     assert first_json(e.run("q", "sql", "SELECT computed, compute_sql, input_paths FROM points")[1])["rows"] == [
         {"computed": 1, "compute_sql": "", "input_paths": "sources/own--scan/results.csv"}]          # hidden until checked
     code, out = e.run("points.py", "review", "p001", "--status", "returned", "--by", "reader-b", "--log", "notes/verification-1.md",
                       "--sql", "SELECT count(*) AS n FROM t WHERE status = 403", "--result", "one host of three; the share is fine")
     assert code == 0 and "the checker's query gave n = 1" in e.read("notes/verification-1.md"), out
+    assert first_json(out)["returned"] == "notes/verification-1.md #1" and '"returned": "notes/verification-1.md #1"' in e.read("data/points.jsonl")
+    assert "Key points returned for rewording (1)" in e.run("q", "changes")[1]             # a return leaves a trace until it is acted on
     wide = SHARE_2.replace(" AS refused", " AS refused, count(*) AS hosts_refusing")        # a further column is fine
     code, out = review("--sql", wide, "--log", "notes/verification-1.md")
     p = first_json(out)
-    assert code == 0 and p["status"] == "checked" and p["compute"]["check_sql"] == wide and p["check"] == "notes/verification-1.md #2", out
+    assert code == 0 and p["status"] == "checked" and p["compute"]["check_sql"] == wide and "sql" not in p["compute"] and "returned" not in p and p["check"] == "notes/verification-1.md #2", out
     assert "the checker's own query gave the same" in e.read("notes/verification-1.md")
     assert "sum(status" in e.run("q", "sql", "SELECT compute_sql FROM points")[1]
     assert "POINT PROBLEMS: 0" in e.run("points.py", "check")[1]
