@@ -11,7 +11,8 @@
                                  a context pack in Markdown: topic pages to read, matching facts, then key points,
                                  then source summaries, cut to about --budget tokens. Start here; drill down with `text` and `source`.
   tools/q points [words] [--source ID] [--status extracted|checked|rejected] [--stale]   key points with their quotations;
-                                 --stale: the quote is gone from the newest copy of the page
+                                 --stale: the quote is gone from the newest copy of the page, or a computed point's
+                                 query gives another result on it (now_result)
   tools/q points --blind <id>    a computed point as its checker should see it: the statement and the files,
                                  without the query or the result
   tools/q changes [--since YYYY-MM-DD]   what was added, checked, answered or went stale since a date (default: 7 days ago)
@@ -135,8 +136,11 @@ def data(a):
                 print("  arrays inside: " + ", ".join(f"{k} ({n} rows; load with --at {k})" for k, n in info["arrays"].items()))
         if len(files) > len(want) and not a.file and not a.table:
             print(f"\n{len(files) - len(want)} more not shown; name one with --file. All: " + ", ".join(os.path.basename(f) for f in files)[:1500])
-        print(f'\nQuery: tools/q data {a.id} --sql "SELECT count(*) AS n FROM t"' + (" --file PART" if len(files) > 1 else "")
-              + f'\nRecord a figure: python3 -I tools/points.py compute {a.id} --point "..." --sql "..."')
+        named = (" " + " ".join(f"--table {t}" for t in a.table) if a.table else (f" --file {a.file}" if a.file else
+                 ' --file "part of one file\'s name"' if len(files) > 1 else "") + (f" --at {a.at}" if a.at else ""))
+        table = a.table[0].split("=")[0] if a.table else "t"
+        print(f'\nQuery: tools/q data {a.id}{named} --sql "SELECT count(*) AS n FROM {table}"'
+              + f'\nRecord a figure: python3 -I tools/points.py compute {a.id}{named} --point "..." --sql "..."')
     except T.Refused as x:
         sys.exit(str(x))
 
@@ -152,14 +156,17 @@ def blind(pid):
         f"Point {pid} ({p['status']}), source {p['source_id']}, worked out by {p.get('extracted_by', 'unnamed')}.",
         f"Statement: {p['point']}" + (f" (dated {p['date']})" if p.get("date") else ""),
         "Data files: " + "; ".join(f"table {i['table']} = {i['path']}" + (f" at {i['at']}" if i.get("at") else "") for i in c["inputs"]),
-        f"Its result has {len(c['result'])} row{'s' if len(c['result']) != 1 else ''} with the columns: {', '.join(c['columns'])}.",
+        f"Its result has {len(c['result'])} row{'s' if len(c['result']) != 1 else ''}. The author named its columns: {', '.join(c['columns'])} "
+        "(a hint at what was measured; your columns need not match).",
         "",
-        "To check it: do not open data/points.jsonl or the verification logs. Look at the data, write your own SELECT that",
-        "measures what the statement says, and judge whether the statement says no more than the data gives.",
+        "To check it: do not open data/points.jsonl or the verification logs. Look at the data and write your own SELECT that",
+        "returns each figure the statement takes from the data, rounded as the statement gives it. Your result must have the",
+        "same number of rows and hold every figure the point records; further columns are fine. Then judge the statement:",
+        "does it say more than the data gives, leave out a limit a reader needs, or word a figure misleadingly?",
         f"  tools/q data {p['source_id']} {files}",
         f"  tools/q data {p['source_id']} {files} --sql \"SELECT ...\"",
         f"  python3 -I tools/points.py review {pid} --status checked --by YOUR-NAME --sql \"SELECT ...\" --log notes/verification-<round>.md",
-        "The review is refused unless your query gives the same rows. If it does not and you believe yours, return the point:",
+        "The review is refused unless your result holds the point's figures. If your figures differ, or the statement misleads, return the point:",
         f"  python3 -I tools/points.py review {pid} --status returned --by YOUR-NAME --sql \"SELECT ...\" --log notes/verification-<round>.md --result \"what the data gives\"",
     ]))
 
@@ -485,8 +492,9 @@ def changes(db, a):
         lambda r: f"{r['id']} {r['status']} [{r['source_id']}]: {r['point']}")
     add("Key points rejected", "SELECT id, source_id, point FROM points WHERE added >= ? AND status = 'rejected' ORDER BY id",
         lambda r: f"{r['id']} [{r['source_id']}]: {r['point']}")
-    add("Key points gone stale", "SELECT id, source_id, gone_on, point FROM points WHERE gone_on >= ? AND stale = 1 ORDER BY id",
-        lambda r: f"{r['id']} [{r['source_id']}] since {r['gone_on']}: {r['point']}")
+    add("Key points gone stale", "SELECT id, source_id, gone_on, point, quote, now_result FROM points WHERE gone_on >= ? AND stale = 1 ORDER BY id",
+        lambda r: f"{r['id']} [{r['source_id']}] since {r['gone_on']}: {r['point']}"
+                  + (f" (computed: was {r['quote']}; now {r['now_result']})" if r["now_result"] else ""))
     add("Facts added", "SELECT id, fact, as_of FROM facts WHERE added >= ? ORDER BY id",
         lambda r: f"{r['id']}: {r['fact']} (as of {r['as_of']})")
     add("Questions opened", "SELECT id, question FROM questions WHERE added >= ? AND status = 'open' ORDER BY id",
@@ -617,7 +625,8 @@ def brief(db, a):
         at = f", {short_location(r['location'])}" if r["location"] else ""
         flag = f" DISPUTED ({', '.join(disputed[p])})" if p in disputed else ""
         if r["stale"]:
-            flag += f" STALE (gone from the page by {r['gone_on']})"
+            flag += (f" STALE (the newest copy of the data gives {r['now_result']})" if r["now_result"]
+                     else f" STALE (gone from the page by {r['gone_on']})")
         elif r["historical"]:
             flag += f" HISTORICAL (the page no longer says this; kept: {r['historical']})"
         return (f"- {p} {'checked' if r['status'] == 'checked' else 'UNCHECKED'}{flag} [{r['source_id']}{at}]: "

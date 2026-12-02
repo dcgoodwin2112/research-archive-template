@@ -88,6 +88,8 @@ def main():
     for c in changed:
         if c["id"] in stale:
             c["points_gone"], c["points_still_present"] = stale[c["id"]]["gone"], stale[c["id"]]["present"]
+            if stale[c["id"]].get("results"):      # computed points: what the query gave, and gives on the new copy
+                c["results_changed"] = stale[c["id"]]["results"]
         print(json.dumps(c))
 
 

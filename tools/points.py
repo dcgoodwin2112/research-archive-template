@@ -17,6 +17,7 @@ Usage: python3 -I tools/points.py add <source-id> --point "One statement." --quo
        python3 -I tools/points.py withdraw <point-id>      remove a point added by mistake, before anyone has reviewed it
        python3 -I tools/points.py recheck [<source-id> ...]
        python3 -I tools/points.py requote <point-id> --quote "the words in the newest copy"
+       python3 -I tools/points.py recompute <point-id> [--point "The corrected statement."]   (a computed point; needs a new check)
        python3 -I tools/points.py keep <point-id> --reason "why the point still stands as history"
        python3 -I tools/points.py conflict <point-id> <point-id> [...] --about "what the sources disagree on"
        python3 -I tools/points.py resolve <conflict-id> --resolution "which reading holds, and why"
@@ -49,14 +50,18 @@ records it with the query that gives it: one SELECT over the source's own CSV, T
 tools/tables.py (its rules: read-only, no clock or random numbers, a result of at most 20 rows). Explore the
 files first with tools/q data <source-id>. The point's quote field then holds the result as text, written by the
 tool, and its compute field holds the inputs, the query and the result.
-- Every number in the statement (two or more digits, a decimal or a percentage) must be in the result, the query or
-  --date, compared as values: 44.7% matches 44.7, and 45 does not match 44.7. Round in the query, not in your head.
+- Every number in the statement, single digits included, must be in the result, the query or --date, compared as
+  values: 44.7% matches 44.7, and 45 does not match 44.7. Round in the query, not in your head, and select each
+  count the statement gives as a column.
 - The result must have at least one row and no NULL.
 - The check re-runs the query on the files as they are now; a different result fails it.
+- When the source has a later copy of the file (tools/recapture.py), recheck runs the query on it. A different
+  result marks the point stale and records it as `now`. Settle it with recompute (adopt the new result; the point
+  returns to "extracted"), keep (the old figure stands as history) or review --status rejected.
 - A computed point is checked with a second query: review --status checked --sql "...". The checker writes it
   from the statement alone (tools/q points --blind <id> shows the statement, the files and the result's column
-  names, not the query or the values). It must give the same rows, and may not be the same text as the point's
-  query. Two queries can still share a wrong reading of the data: the checker also judges whether the statement
+  names, not the query or the values). Its result must hold every figure the point records, in the same number
+  of rows (further columns are fine), and it may not be the same text as the point's query. Two queries can still share a wrong reading of the data: the checker also judges whether the statement
   says what the query measures.
 
 Stale points. A source can have later copies (tools/recapture.py keeps one whenever the page's text changes).
@@ -68,7 +73,7 @@ from it are listed by `tools/q facts --stale`. Settle each one:
 - the page no longer says it, and the point matters as a record of what it said: keep, with the reason;
 - the point is no longer true or useful: review --status rejected.
 """
-import argparse, decimal, json, os, re, sys, unicodedata
+import argparse, collections, decimal, json, os, re, sys, unicodedata
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lib as L
@@ -165,8 +170,10 @@ def is_stale(p):
 
 
 def recheck(source_ids=None):
-    """Test each point's quote against the newest copy of its source and mark or clear gone_from.
-    Returns {source id: {"newest": path, "gone": [point ids], "present": n}} for sources that have a later copy."""
+    """Test each point's quote against the newest copy of its source and mark or clear gone_from; a computed
+    point's query is run on the newest copy instead, and a different result is recorded in `now`.
+    Returns {source id: {"newest": path, "gone": [point ids], "present": n, "results": {point id: {"was", "now"}}}}
+    for sources that have a later copy."""
     recs, points, saved = {r["id"]: r for r in L.read_jsonl(L.RECORDS)}, L.read_jsonl(L.POINTS), L.Saved()
     out = {}
     for sid in sorted({p["source_id"] for p in points if p.get("status") != "rejected"}):
@@ -175,14 +182,29 @@ def recheck(source_ids=None):
             continue
         newest = newest_copy(r)
         mine = [p for p in points if p["source_id"] == sid and p.get("status") != "rejected" and not p.get("compute")]
+        worked = [p for p in points if p["source_id"] == sid and p.get("status") != "rejected" and p.get("compute")]
         if not newest or newest in [i["path"] for i in r.get("local", [])]:     # no copy later than the original
-            for p in mine:
-                p.pop("gone_from", None), p.pop("gone_on", None)
+            for p in mine + worked:
+                p.pop("gone_from", None), p.pop("gone_on", None), p.pop("now", None)
             continue
+        res = {"newest": newest, "gone": [], "present": 0}
+        for p in worked:
+            now = result_on(p, r, newest)
+            if now is None:                 # the newest copy is not on disk, or the query does not read a file that has a later copy
+                continue
+            out[sid] = res
+            if now == p["quote"]:
+                res["present"] += 1
+                p.pop("gone_from", None), p.pop("gone_on", None), p.pop("now", None)
+            else:
+                res["gone"].append(p["id"])
+                res.setdefault("results", {})[p["id"]] = {"was": p["quote"], "now": now}
+                if p.get("gone_from") != newest or p.get("now") != now:
+                    p.update(gone_from=newest, gone_on=L.TODAY, now=now)
         text = source_texts({"local": [{"path": newest}]}, saved).get(newest)
         if not text:                        # not downloaded, or no extractor for the format: nothing can be said
             continue
-        res = out[sid] = {"newest": newest, "gone": [], "present": 0}
+        out[sid] = res
         for p in mine:
             if norm(p["quote"]) in text:
                 res["present"] += 1
@@ -195,14 +217,67 @@ def recheck(source_ids=None):
     return out
 
 
+def on_newest(p, r, newest):
+    """A computed point's inputs with each file that has a later copy replaced by the newest one; None when none has."""
+    copies = {i["path"] for i in r.get("local", [])} | {c["path"] for c in r.get("captures", [])}
+    inputs = [{k: v for k, v in i.items() if k in ("table", "at")} | {"path": newest if i["path"] in copies else i["path"]}
+              for i in p["compute"]["inputs"]]
+    return inputs if any(i["path"] == newest for i in inputs) and os.path.isfile(L.P(newest)) and T.kind(newest) else None
+
+
+def result_on(p, r, newest):
+    """The text a computed point's query gives on the newest copy, or why it gives none; None when nothing can be said."""
+    inputs = on_newest(p, r, newest)
+    if not inputs:
+        return None
+    try:
+        return T.render(*T.run(T.absolute(inputs), p["compute"]["sql"]))
+    except T.Refused as x:
+        return f"the query fails on this copy: {x}"
+
+
+def cmd_recompute(a):
+    """Adopt what a computed point's query gives now (on the newest copy, or on its file after a correction)."""
+    recs, points = {r["id"]: r for r in L.read_jsonl(L.RECORDS)}, L.read_jsonl(L.POINTS)
+    p = next((x for x in points if x["id"] == a.id), None)
+    if not p or not p.get("compute"):
+        sys.exit(f"no point {a.id!r}" if not p else f"{a.id} is quoted, not computed; use requote")
+    r, c = recs[p["source_id"]], p["compute"]
+    newest = newest_copy(r)
+    inputs = (newest and on_newest(p, r, newest)) or [{k: v for k, v in i.items() if k in ("table", "path", "at")} for i in c["inputs"]]
+    cols, rows = run_or_exit(inputs, c["sql"])
+    if not T.solid(rows):
+        sys.exit(f"the query now gives {T.render(cols, rows)}: no figure to record. Withdraw or reject the point, or keep it as history "
+                 "(points.py keep)")
+    for i in inputs:
+        info = T.load(L.P(i["path"]), i.get("at"))[1]
+        i.update(sha256=info["sha256"], rows=info["rows"])
+    if rows == c["result"] and inputs == c["inputs"] and not a.point:
+        sys.exit(f"{a.id}: nothing changed; the query still gives {p['quote']} on the same file")
+    new = {"inputs": inputs, "sql": c["sql"], "columns": cols, "result": rows}
+    statement = (a.point or p["point"]).strip()
+    extra = unsupported_numbers(statement, new, p.get("date", ""))
+    if extra:
+        sys.exit(f"the query now gives {T.render(cols, rows)}, and {', '.join(extra)} in the statement is no longer in it: "
+                 "give the corrected statement with --point \"...\"")
+    p.update(point=statement, quote=T.render(cols, rows), compute=new, path=inputs[0]["path"], status="extracted")
+    for k in ("gone_from", "gone_on", "now", "historical", "checked_by", "check"):
+        p.pop(k, None)
+    save(points)
+    print(json.dumps({k: p[k] for k in ORDER if k in p}, ensure_ascii=False, indent=1))
+    facts = [f["id"] for f in L.read_jsonl(L.FACTS) if a.id in f.get("point_ids", [])]
+    if facts:
+        print(f"note: {', '.join(facts)} rests on this point: it needs a new check, and the fact's wording may need the new figure.", file=sys.stderr)
+
+
 def cmd_requote(a):
     recs, points = {r["id"]: r for r in L.read_jsonl(L.RECORDS)}, L.read_jsonl(L.POINTS)
     p = next((x for x in points if x["id"] == a.id), None)
     if not p:
         sys.exit(f"no point {a.id!r}")
     if p.get("compute"):
-        sys.exit(f"{a.id} is computed from data: it has no quotation to replace. Correct its statement with points.py reword, "
-                 "or withdraw it and compute it again")
+        sys.exit(f"{a.id} is computed from data: it has no quotation to replace. To adopt what its query gives now, use "
+                 "points.py recompute; to correct its statement, points.py reword")
     r = recs[p["source_id"]]
     newest = newest_copy(r) or r["local"][0]["path"]
     raws = source_texts({"local": [{"path": newest}]}, L.Saved(), raw=True)
@@ -409,13 +484,23 @@ def unsupported_numbers(statement, c, date=""):
     held += list(CR.numbers(text)) + re.findall(r"\d+(?:\.\d+)?", c["sql"] + " " + text + " " + (date or ""))
     held += CR.ISO.findall(c["sql"] + " " + text + " " + (date or ""))
     have = _values(held)
-    return sorted(n for n in CR.numbers(CR.clean(statement)) if not _values([n]) & have)
+    prose = CR.clean(statement)
+    stated = set(CR.ISO.findall(prose)) | {m.group(1) for m in CR.NUM.finditer(CR.ISO.sub(" ", prose))
+                                           if m.group(2) not in ("st", "nd", "rd", "th")}       # single digits too; not 1st, 2nd
+    return sorted(n for n in stated if not _values([n]) & have)
 
 
-def same_rows(a, b):
-    """Two results hold the same rows, in any order; whole floats and integers are the same value."""
-    key = lambda rows: sorted(json.dumps([T.tidy(v) for v in r], ensure_ascii=False) for r in rows)
-    return key(a) == key(b)
+def covers(theirs, mine):
+    """Every row the point records is found, value for value, in a different row of the checker's result. The
+    checker's rows may hold further columns, in any order; the number of rows must be the same."""
+    if len(theirs) != len(mine):
+        return False
+    count = lambda r: collections.Counter(json.dumps(T.tidy(v), ensure_ascii=False) for v in r)
+    have, need = [count(r) for r in theirs], [count(r) for r in mine]
+
+    def place(k, used):
+        return k == len(need) or any(i not in used and not need[k] - have[i] and place(k + 1, used | {i}) for i in range(len(have)))
+    return place(0, frozenset())
 
 
 def squash_sql(s):
@@ -497,7 +582,7 @@ def computed_problems(p, r, saved):
         else:
             try:
                 _, again = T.run(T.absolute(c.get("check_inputs") or c["inputs"]), c["check_sql"])
-                if not same_rows(again, rows):
+                if not covers(again, rows):
                     bad.append(f"{pid}: the checker's query now gives {T.render(cols, again)!r}, the point's {p['quote']!r}")
             except T.Refused as x:
                 bad.append(f"{pid}: the checker's query is refused: {x}")
@@ -593,11 +678,12 @@ def cmd_review(a):
                 sys.exit(str(x))
         _, mine = run_or_exit(c["inputs"], c["sql"])
         cols, theirs = run_or_exit(inputs, a.sql)
-        if not T.solid(theirs) or not same_rows(theirs, mine):
-            sys.exit(f"your query gives {T.render(cols, theirs)}, which is not what the point records (same rows needed; column names "
-                     "and row order aside). The statement's numbers are all in its result, so a query that measures the statement "
-                     "gives them. If yours measures the statement and still differs, return the point: --status returned --sql ... "
-                     "--log notes/<file>.md --result \"what the data gives\"")
+        if not T.solid(theirs) or not covers(theirs, mine):
+            sys.exit(f"your query gives {T.render(cols, theirs)}, which does not hold what the point records. It needs {len(mine)} "
+                     f"row{'s' if len(mine) != 1 else ''} and, in each, every figure the point records; further columns, other names and "
+                     "another order are fine. The figures the statement takes from the data are what the point records, so select each "
+                     "of them as a column, rounded as the statement gives it. If your figures differ from the statement's, return the "
+                     "point: --status returned --sql \"...\" --log notes/verification-<round>.md --result \"what the data gives\"")
         c["check_sql"] = a.sql.strip()
         if [(i["table"], i["path"], i.get("at")) for i in inputs] != [(i["table"], i["path"], i.get("at")) for i in c["inputs"]]:
             c["check_inputs"] = inputs
@@ -646,6 +732,7 @@ def main():
     s = sub.add_parser("withdraw"); s.add_argument("id")
     s = sub.add_parser("recheck"); s.add_argument("sources", nargs="*")
     s = sub.add_parser("requote"); s.add_argument("id"); s.add_argument("--quote", required=True)
+    s = sub.add_parser("recompute"); s.add_argument("id"); s.add_argument("--point", help="the corrected statement, when its numbers changed")
     s = sub.add_parser("keep"); s.add_argument("id"); s.add_argument("--reason", required=True)
     s = sub.add_parser("conflict"); s.add_argument("ids", nargs="+"); s.add_argument("--about", required=True)
     s = sub.add_parser("resolve"); s.add_argument("id"); s.add_argument("--resolution", required=True)
@@ -678,6 +765,8 @@ def main():
         print(f"STALE POINTS: {sum(is_stale(p) for p in L.read_jsonl(L.POINTS))}")
     elif a.cmd == "requote":
         cmd_requote(a)
+    elif a.cmd == "recompute":
+        cmd_recompute(a)
     elif a.cmd == "keep":
         cmd_keep(a)
     elif a.cmd == "conflict":
