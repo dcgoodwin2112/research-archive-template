@@ -3,9 +3,12 @@
 (explore a source's data files) and `tools/points.py compute` (record a figure worked out from them).
 
 Formats: CSV, TSV, JSON (an array of objects, or one object as one row; `at` is the dot path to the rows, such as
-"dataset" or "results.0.items") and JSONL. How values load:
+"dataset" or "results.0.items"), JSONL and XLSX (`at` is the sheet's name or position, the first sheet when not
+given; `header_row` is the row that holds the column names, 1 when not given). How values load:
 - CSV and TSV: a cell is a number only when it is written as a plain number with no leading zero (075 and 1,200
   and 12% stay text; cast them in the query). An empty cell is NULL. A row longer than the header is refused.
+- XLSX: what the file stores, not what Excel displays: a date is its serial number, a percentage its fraction, a
+  formula its last saved result; text stays text. See tools/xlsx.py.
 - JSON: values keep their JSON types (a string of digits stays text); true and false are 1 and 0; null is NULL;
   an object or array inside a row is stored as JSON text for json_extract and json_each.
 - Column names: characters other than letters, digits and _ become _ ("Award Amount" is Award_Amount, "@type" is
@@ -30,7 +33,7 @@ import lib as L
 
 VERSION = 1
 CACHE = L.P("data", "cache", "tables")
-EXT = {".csv": "csv", ".tsv": "tsv", ".json": "json", ".jsonl": "jsonl", ".ndjson": "jsonl"}
+EXT = {".csv": "csv", ".tsv": "tsv", ".json": "json", ".jsonl": "jsonl", ".ndjson": "jsonl", ".xlsx": "xlsx"}
 ROWS, COLS, CHARS, SECONDS = 20, 8, 600, 5
 INT, FLOAT = re.compile(r"-?(0|[1-9]\d*)"), re.compile(r"-?(0|[1-9]\d*)\.\d+")
 NAME = re.compile(r"[A-Za-z_]\w*")
@@ -128,11 +131,27 @@ def _objects(items, rel):
     return cols, [[_value(x.get(k)) for k in cols] for x in items], {}
 
 
-def _read(path, at):
-    """(header, rows, hints) for a data file. hints: for a JSON object, its keys that hold arrays, with lengths."""
+def _read(path, at, header_row=None):
+    """(header, rows, hints) for a data file. hints: for a JSON object, its keys that hold arrays, with lengths; for
+    a workbook, its sheet names and how full the header row is."""
     rel, k = os.path.relpath(path, L.ROOT), kind(path)
     if not k:
-        raise Refused(f"{rel}: not a format the tools can load as a table (CSV, TSV, JSON, JSONL)")
+        raise Refused(f"{rel}: not a format the tools can load as a table (CSV, TSV, JSON, JSONL, XLSX)")
+    if header_row and k != "xlsx":
+        raise Refused("--header-row is for XLSX files")
+    if k == "xlsx":
+        import xlsx
+        max_mb, max_rows = _limits()
+        if os.path.getsize(path) > max_mb * 1024 * 1024:
+            raise Refused(f"{rel}: larger than {max_mb} MB (archive.json \"data_max_mb\")")
+        try:
+            header, rows, name, names = xlsx.read(path, at, header_row or 1, max_mb * 1024 * 1024, max_rows)
+        except xlsx.Unreadable as x:
+            raise Refused(f"{rel}: {x}")
+        if len(header) > 1500:
+            raise Refused(f"{rel}: {len(header)} columns; more than 1,500 is not a table these tools load")
+        filled = sum(bool(h.strip()) for h in header)
+        return _names(header), rows, {"sheets": names, "sheet": name, "header_cells": [filled, len(header)]}
     max_mb, max_rows = _limits()
     if os.path.getsize(path) > max_mb * 1024 * 1024:
         raise Refused(f"{rel}: larger than {max_mb} MB (archive.json \"data_max_mb\")")
@@ -192,13 +211,14 @@ def _read(path, at):
     return _names(header), rows, hints
 
 
-def load(path, at=None):
+def load(path, at=None, header_row=None):
     """Cache database for a data file and what it holds: (cache path, {"rows", "columns", "types", "arrays"}).
     The cache has one table, t. types: per column, how many values are numbers, text or empty, and how many of the
     text values are written like numbers (1,200 or 12% or 075), which SQL arithmetic would misread."""
     _need()
     sha = L.sha256(path)
-    where = hashlib.sha256((at or "").encode("utf-8")).hexdigest()[:12] if at else "-"       # "a b" and "a_b" are different places
+    place = f"{at or ''}\n{header_row or ''}"
+    where = hashlib.sha256(place.encode("utf-8")).hexdigest()[:12] if place.strip() else "-"       # "a b" and "a_b" are different places
     cache = os.path.join(CACHE, f"{sha}.{where}.v{VERSION}.db")
     if os.path.isfile(cache):
         db = sqlite3.connect(f"file:{cache}?mode=ro", uri=True)
@@ -207,7 +227,7 @@ def load(path, at=None):
         finally:
             db.close()
         return cache, dict(info, sha256=sha)
-    cols, rows, hints = _read(path, at)
+    cols, rows, hints = _read(path, at, header_row)
     types = {c: {"number": 0, "text": 0, "empty": 0, "number_like_text": 0} for c in cols}
     for r in rows:
         for c, v in zip(cols, r):
@@ -242,7 +262,7 @@ _OPEN = {}
 def _connect(inputs):
     """An in-memory database holding a copy of each input table, with the query rules installed. Kept per set of
     inputs for the life of the process, so a check that runs many queries over one file copies it once."""
-    key = tuple((i["table"], os.path.abspath(i["path"]), i.get("at") or "", os.path.getmtime(i["path"])) for i in inputs)
+    key = tuple((i["table"], os.path.abspath(i["path"]), i.get("at") or "", i.get("header_row") or 0, os.path.getmtime(i["path"])) for i in inputs)
     if key in _OPEN:
         return _OPEN[key]
     names = [i["table"] for i in inputs]
@@ -251,7 +271,7 @@ def _connect(inputs):
             raise Refused(f"table name {n!r}: use letters, digits and _, each name once")
     con, types = sqlite3.connect(":memory:", cached_statements=0), {}     # a cached statement is not shown to the authorizer again
     for i in inputs:
-        cache, info = load(i["path"], i.get("at"))
+        cache, info = load(i["path"], i.get("at"), i.get("header_row"))
         types[i["table"].lower()] = {c.lower(): (c, t) for c, t in info["types"].items()}
         con.execute("ATTACH DATABASE ? AS src", (cache,))
         con.execute(f'CREATE TABLE main."{i["table"]}" AS SELECT * FROM src.t')
@@ -392,13 +412,27 @@ def short_name(path, files):
     return path
 
 
-def inputs_for(rec, saved, file=None, tables=None, at=None):
+def place(i):
+    """The part of an input that says where in the file its rows are, for messages: " at dataset", " (header row 2)"."""
+    return (f" at {i['at']}" if i.get("at") else "") + (f" (header row {i['header_row']})" if i.get("header_row") else "")
+
+
+def info_of(i):
+    """What an input holds (see load); its path may be relative to the archive."""
+    return load(i["path"] if os.path.isabs(i["path"]) else L.P(i["path"]), i.get("at"), i.get("header_row"))[1]
+
+
+def inputs_for(rec, saved, file=None, tables=None, at=None, header_row=None):
     """The inputs a command line names, each a file among the source's own saved copies:
     --file PART [--at PATH] gives one table t; --table name=PART[::at] (repeatable) gives named tables;
-    neither is allowed when the source has exactly one data file."""
+    neither is allowed when the source has exactly one data file. `at` is a JSON path or a sheet;
+    --header-row applies to every XLSX file named."""
     files = data_files(rec, saved)
     if not files:
-        raise Refused(f"{rec['id']} has no saved CSV, TSV, JSON or JSONL file on disk")
+        raise Refused(f"{rec['id']} has no saved CSV, TSV, JSON, JSONL or XLSX file on disk")
+    head = lambda p: {"header_row": int(header_row)} if header_row and kind(p) == "xlsx" else {}
+    if header_row and (not str(header_row).isdigit() or int(header_row) < 1):
+        raise Refused("--header-row takes the number of the row that holds the column names, counting from 1")
     if tables and (file or at):
         raise Refused("use --file (one table, t) or --table name=FILE (several), not both; put a JSON path after :: in --table")
     if tables:
@@ -408,11 +442,15 @@ def inputs_for(rec, saved, file=None, tables=None, at=None):
             part, _, path = rest.partition("::")
             if not name or not part:
                 raise Refused(f"--table {spec!r}: write name=FILE or name=FILE::json.path")
-            out.append({"table": name, "path": pick(files, part), **({"at": path} if path else {})})
+            chosen = pick(files, part)
+            out.append({"table": name, "path": chosen, **({"at": path} if path else {}), **head(chosen)})
         return out
     if not file and len(files) > 1:
         raise Refused(f"{rec['id']} has {len(files)} data files: name one with --file (tools/q data {rec['id']} lists them)")
-    return [{"table": "t", "path": pick(files, file) if file else files[0], **({"at": at} if at else {})}]
+    chosen = pick(files, file) if file else files[0]
+    if header_row and kind(chosen) != "xlsx":
+        raise Refused("--header-row is for XLSX files")
+    return [{"table": "t", "path": chosen, **({"at": at} if at else {}), **head(chosen)}]
 
 
 def absolute(inputs):

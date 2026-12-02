@@ -2028,7 +2028,7 @@ def test_data_query_rules(e):
     assert code == 0 and first_json(out)["result"] == "most = 2", out
     assert sql(e, "SELECT count(*) FROM t")[0] != 0                                  # two data files: one must be named
     code, out = sql(e, "SELECT count(*) FROM t", sid="one")                          # a page, not a data file
-    assert code != 0 and "no saved CSV, TSV, JSON or JSONL" in out, out
+    assert code != 0 and "no saved CSV, TSV, JSON, JSONL or XLSX" in out, out
     assert sql(e, "SELECT count(*) FROM t", "--file", "../alpha--one/page.html")[0] != 0
 
 
@@ -2151,6 +2151,33 @@ def test_xlsx_reader_gives_what_the_file_stores(e):
         assert False, "no size limit"
     except XL.Unreadable as x:
         assert "larger than" in str(x), str(x)
+
+
+def test_xlsx_sheet_as_a_table_and_a_computed_point(e):
+    data_setup(e)
+    make_xlsx(e.path("sources/own--scan/inventory.xlsx"),
+              {"All use cases": [["2026 inventory"], ["Use Case ID", "Stage", "Classification"], ["U-1", "Deployed", "Agentic AI"],
+                                 ["U-2", "Pre-deployment", "Agentic AI"], ["U-3", "Pre-deployment", "Classical ML"]],
+               "Lists": [["Stage"], ["Deployed"], ["Pre-deployment"]]})
+    e.run("captures.py", "update")
+    code, out = e.run("q", "data", "own-scan", "--file", "inventory")
+    assert code == 0 and "sheet: All use cases; other sheets" in out and "Lists" in out and "may be a title" in out, out
+    code, out = e.run("q", "data", "own-scan", "--file", "inventory", "--header-row", "2")
+    assert code == 0 and "Use_Case_ID (text), Stage (text), Classification (text)" in out and ": 3 rows" in out and "--header-row 2" in out, out
+    agentic = "SELECT count(*) AS use_cases, sum(Classification = 'Agentic AI') AS agentic FROM t"
+    code, out = sql(e, agentic, "--file", "inventory", "--header-row", "2")
+    assert code == 0 and first_json(out)["result"] == "use_cases = 3, agentic = 2", out
+    assert first_json(sql(e, "SELECT count(*) AS n FROM t", "--file", "inventory", "--at", "Lists")[1])["result"] == "n = 2"
+    assert sql(e, "SELECT count(*) AS n FROM t", "--file", "results.csv", "--header-row", "2")[0] != 0      # not for a CSV
+    code, out = compute(e, "Of 3 use cases in the inventory, 2 are classified as agentic AI.", agentic, "--header-row", "2", file="inventory")
+    p = first_json(out)
+    assert code == 0 and p["compute"]["inputs"][0]["header_row"] == 2 and p["quote"] == "use_cases = 3, agentic = 2", out
+    code, out = e.run("q", "points", "--blind", "p001")
+    assert code == 0 and "--file inventory.xlsx --header-row 2" in out and "(header row 2)" in out, out
+    code, out = e.run("points.py", "review", "p001", "--status", "checked", "--by", "reader-b",
+                      "--sql", "SELECT count(Use_Case_ID) AS n, count(CASE WHEN Classification LIKE 'Agentic%' THEN 1 END) AS a FROM t")
+    assert code == 0 and first_json(out)["status"] == "checked", out
+    assert "POINT PROBLEMS: 0" in e.run("points.py", "check")[1]
 
 
 # ------------------------------------------------------------------ computed points

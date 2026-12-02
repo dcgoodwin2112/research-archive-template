@@ -247,7 +247,8 @@ def main():
                     x.get("gone_from", ""), x.get("gone_on", ""), x.get("historical", ""),
                     int(bool(x.get("gone_from")) and not x.get("historical") and x["status"] != "rejected"),
                     x.get("date", ""), int(bool(c)),
-                    "; ".join(i["path"] + (" at " + i["at"] if i.get("at") else "") for i in c.get("inputs", [])),
+                    "; ".join(i["path"] + (" at " + i["at"] if i.get("at") else "") + (f" (header row {i['header_row']})" if i.get("header_row") else "")
+                              for i in c.get("inputs", [])),
                     c.get("sql", "") if x["status"] == "checked" else "", x.get("now", ""), x.get("returned", "")))
         if x["status"] != "rejected" and x["source_id"] in title_of:
             add_doc("point", x["source_id"], "data/points.jsonl", x["id"], origin_of[x["source_id"]], 0,

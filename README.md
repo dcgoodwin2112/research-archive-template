@@ -76,7 +76,7 @@ Without `--dry-run` it replaces the archive's `tools/`, shipped queries, skeleto
 | `python3 -I tools/review.py <id> --verification verified --summary "..."` | Edits a record; `--attach` stores a hand-saved copy for a link-only record; `--remove` takes out a source added by mistake |
 | `python3 -I tools/points.py add <id> --point "..." --quote "..."` | Records one key point; refuses a quote that is not in the saved copy |
 | `python3 -I tools/points.py review <point-id> --status checked --by <name> --log notes/<file>.md` | A second reader's verdict, logged; `reword` corrects a point's statement |
-| `tools/q data <id>`, then `python3 -I tools/points.py compute <id> --point "..." --sql "SELECT ..."` | A figure worked out from a saved CSV or JSON file: the query is re-run on every check, and a second reader confirms it with a query of their own |
+| `tools/q data <id>`, then `python3 -I tools/points.py compute <id> --point "..." --sql "SELECT ..."` | A figure worked out from a saved CSV, JSON or XLSX file: the query is re-run on every check, and a second reader confirms it with a query of their own |
 | `python3 -I tools/questions.py add --question "..." --would-settle "..."` | Records an open question; `answer` needs a fact or checked point |
 | `python3 -I tools/points.py conflict p003 p010 --about "..."` | Links points that disagree; `resolve` closes it |
 | `python3 -I tools/topics.py draft <slug> --title "..."` | Starts a topic page from the available evidence; `check` enforces citations, `show` prints the cited text |

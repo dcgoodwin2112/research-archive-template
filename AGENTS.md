@@ -24,7 +24,7 @@ tools/q search "words" --verified
 - `tools/q timeline [--theme NAME] [--sources]`: dated key points in order.
 - `tools/q questions [words] [--status open]` and `tools/q conflicts [--status open]`: what is not known, and where sources disagree.
 - `tools/q facts [words] [--fast] [--stale]`: facts with their source ids; `--stale` lists facts whose recheck date has passed.
-- `tools/q data <id> [--sql "SELECT ..."]`: a source's saved data files (CSV, TSV, JSON, JSONL) as tables, with columns, value types and sample rows; `--sql` runs one read-only query over them.
+- `tools/q data <id> [--sql "SELECT ..."]`: a source's saved data files (CSV, TSV, JSON, JSONL, XLSX) as tables, with columns, value types and sample rows; `--sql` runs one read-only query over them.
 - `tools/q sql "SELECT ..."`: read-only SQL. `tools/q schema` prints tables, values in use and example queries.
 - `tools/q saved [name]`: saved queries in `queries/`.
 - Search filters: `--kind record|source-copy|point|fact|question|topic|note|report|guide`, `--origin`, `--theme`, `--type`, `--flag`, `--since YYYY-MM`, `--limit N`, `--sort date`, `--title`, `--phrase`, `--exclude "words"`.
@@ -87,7 +87,7 @@ To promote a checked point to a fact: `python3 -I tools/facts.py add --section "
 
 ### A figure worked out from data
 
-A count, share or sum taken from a saved CSV, TSV, JSON or JSONL file has no words to quote. Record it as a computed point: its evidence is a query and the result it gave.
+A count, share or sum taken from a saved CSV, TSV, JSON, JSONL or XLSX file has no words to quote. Record it as a computed point: its evidence is a query and the result it gave.
 
 ```bash
 tools/q data <id>
@@ -95,7 +95,7 @@ tools/q data <id> --sql "SELECT count(*) AS n FROM t"
 python3 -I tools/points.py compute <id> --point "One statement." --sql "SELECT ..." --by <your name or role>
 ```
 
-- The query is one read-only `SELECT` over the source's own files. One file is table `t`; `--file <part of its name>` picks one of several; `--at dataset` names the rows inside a JSON file; `--table name=<file>` (repeatable) joins several.
+- The query is one read-only `SELECT` over the source's own files. One file is table `t`; `--file <part of its name>` picks one of several; `--at dataset` names the rows inside a JSON file, or the sheet of a workbook (`--header-row N` when its column names are not on the first row); `--table name=<file>` (repeatable) joins several. A workbook gives what it stores, not what Excel shows: a date is a serial number and a percentage a fraction.
 - Every number in the statement must be in the result, in a filter of the query (`status = 403`) or be `--date`. Round in the query (`round(x, 1)`; to thousands, `round(x / 1000.0) * 1000`), select each count you state as a column, name every column (`AS share`), and select nothing the statement does not give.
 - Say what the figure is a share or count of, as the data defines it: a total in a file may leave rows out (a top-20 list, a filtered report), and the checker is asked to look for that.
 - Read the warnings. Text written like a number (`1,200`, `12%`, `075`) is not summed or compared as a number: cast it or filter it.
