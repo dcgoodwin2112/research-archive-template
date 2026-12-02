@@ -495,6 +495,26 @@ def test_html_text_widens_when_a_furniture_rule_drops_the_text_itself(e):
     assert stats["saved_files_text_left_out"] == "1" and "side" in stats["text_left_out_files"], stats
 
 
+def test_pdf_margin_line_numbers_are_dropped(e):
+    words = ["The Director shall require each agency procuring", "or deploying, as the case may be, AI", "agents or information systems that interact with AI",
+             "agents to comply with such standards, guide-", "lines, and directives as the Director", "considers appropriate, and shall", "report to Congress not later than",
+             "one year after the date of", "enactment of this Act on", "the progress made under", "this section and on any", "barriers that remain."]
+    own_line = "SEC. 4. STANDARDS.\n\n" + "\n\n".join(f"{n}\n\n{t}" for n, t in enumerate(words, 1))          # each number on a line of its own
+    same_line = "\n".join(f"{n} {t}" for n, t in enumerate(words, 1))                                             # or at the start of the text line
+    ranks = "Top sources\n\n" + "\n".join(f"{n} source-{n}.example 4{n},000 visits" for n in range(1, 13))
+    t = X.pages_text("\x0c".join([own_line, same_line, same_line, ranks]))
+    bill = t.split("# Page 4")[0]
+    assert "interact with AI\nagents to comply with such standards, guide-\nlines" in bill, bill[:400]
+    assert not re.search(r"(?m)^\d+( |$)", bill.replace("# Page", "")), bill[:500]                                  # no number left at a line start
+    import points as PT
+    assert PT.norm(bill).count(PT.norm("interact with AI agents to comply with such standards, guidelines, and directives")) == 3
+    notes = "References\n\n" + "\n\n".join(f"{n}\n\nOffice of the Inspector General, report {n}.\nSee the appendix." for n in range(1, 13))
+    axis = "Share of visits\n\n" + "\n".join(str(y) for y in range(2012, 2026))
+    prose = "\n\n".join("A page of ordinary text about the method and its limits." for _ in range(3))
+    kept = X.pages_text("\x0c".join([notes, axis, ranks] + [prose] * 9))
+    assert "\n7\n" in kept and "2012\n2013" in kept and "3 source-3.example" in kept, kept[:300]    # one page each of notes, axis years and ranks: left alone
+
+
 def test_feed_items_become_sections_and_cdata_is_read(e):
     post = "<p>" + "The gap between what the tools allow and what the law expects is about to grow. " * 6 + "</p>"
     feed = ("<?xml version='1.0'?><rss version='2.0' xmlns:content='http://purl.org/rss/1.0/modules/content/'><channel><title><![CDATA[Quince Notes]]></title>"

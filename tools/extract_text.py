@@ -12,7 +12,9 @@ can be split and cited by section. If the result is nearly empty the furniture i
 XML: read like HTML, with CDATA sections opened; in an RSS or Atom feed each item becomes a section under its title.
 PDF: `pdftotext` (Poppler) when installed, else tools/pdf_text.swift (macOS PDFKit); each page starts with a
 "# Page N" line (N counts pages of the file, not the number printed on the page). A short line that opens or closes
-most pages (a running header, a page number) is dropped. Words hyphenated across a line
+most pages (a running header, a page number) is dropped, and so are the line numbers printed down the margin of a
+bill or draft (ten or more numbers rising by one down the page, on three or more pages and at least three pages
+in ten; a single table of ranks or page of footnotes is left as it is). Words hyphenated across a line
 stay as printed ("authen-" / "tication"); quote matching ignores that hyphen and break. With neither tool, PDFs get no text and are listed by `tools/q stats`.
 Text, Markdown, reStructuredText, CSV, patch and configuration files (TOML, YAML, INI): as is. JSON: re-indented, one value per line. Files are parsed as data only; nothing in them is run.
 Raise VERSION when extraction changes: cached text from an older version is ignored.
@@ -24,7 +26,7 @@ from html.parser import HTMLParser
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lib as L
 
-VERSION = 14
+VERSION = 15
 CACHE = L.P("data", "cache", "text")
 TEXT_EXT = {".html": "html", ".htm": "html", ".xml": "html", ".pdf": "pdf", ".txt": "text", ".md": "text", ".rst": "text",
             ".json": "text", ".csv": "text", ".patch": "text", ".diff": "text",
@@ -352,9 +354,45 @@ def joined_words(text):
     return " ".join(a + b for a, b in re.findall(r"(\w{2,})-\n(\w{2,})", text) if b[0].islower())
 
 
+def line_number_runs(page):
+    """Lines of a page that carry a margin line number: [(line index, bare?)]. A bill or a draft numbers its lines,
+    and the extractor puts each number on a line of its own or at the start of the text line, so a sentence reads
+    "interact with AI / 18 / agents". A run counts when ten or more such numbers rise by one down the page."""
+    lines, cand = page.split("\n"), []
+    for i, l in enumerate(lines):
+        m = re.match(r"\s*(\d{1,4})(?:\s*$| (?=\S))", l)
+        if m:
+            cand.append((i, int(m.group(1)), not l[m.end():].strip()))
+    found, run = [], []
+    for item in cand + [None]:
+        if run and item and item[1] == run[-1][1] + 1:
+            run.append(item)
+            continue
+        if len(run) >= 10:
+            found += [(i, bare) for i, _, bare in run]
+        run = [item] if item else []
+    return found
+
+
+def strip_line_numbers(page, runs):
+    """The page without the numbers found by line_number_runs; the blank lines a bare number sat between go too."""
+    lines, bare = page.split("\n"), sorted(i for i, b in runs if b)
+    drop = set(bare)
+    if bare:
+        drop.update(j for j in range(min(i for i, _ in runs), max(i for i, _ in runs) + 1) if not lines[j].strip())
+    for i, b in runs:
+        if not b:
+            lines[i] = re.sub(r"^\s*\d{1,4} ", "", lines[i])
+    return "\n".join(l for j, l in enumerate(lines) if j not in drop)
+
+
 def pages_text(raw):
     """PDF text with each page as a section. Both extractors end a page with a form feed."""
     pages = [tidy(pg) for pg in raw.split("\x0c")]
+    runs = [line_number_runs(pg) for pg in pages]
+    numbered, full = sum(1 for r in runs if r), sum(1 for pg in pages if pg.strip())
+    if numbered >= 3 and numbered >= 0.3 * full:        # a line-numbered document numbers most of its pages; one table
+        pages = [strip_line_numbers(pg, r) if r else pg for pg, r in zip(pages, runs)]      # of ranks or page of notes does not
     pages = strip_running(pages)
     return "\n\n".join(f"# Page {n}\n\n{pg}" for n, pg in enumerate(pages, 1) if pg)
 
