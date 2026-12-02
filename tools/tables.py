@@ -49,9 +49,19 @@ def kind(path):
     return EXT.get(os.path.splitext(path)[1].lower())
 
 
+_JSON = []
+
+
 def _need():
-    if sqlite3.sqlite_version_info < (3, 38, 0):
-        raise Refused(f"queries over data files need SQLite 3.38 or later for its JSON functions; this Python has {sqlite3.sqlite_version}")
+    """Queries use SQLite's JSON functions. Builds before 3.38 have them only when compiled in (most are); the
+    -> and ->> operators need 3.38."""
+    if not _JSON:
+        try:
+            _JSON.append(sqlite3.connect(":memory:").execute("SELECT json_extract('{\"a\": 1}', '$.a')").fetchone() == (1,))
+        except sqlite3.Error:
+            _JSON.append(False)
+    if not _JSON[0]:
+        raise Refused(f"queries over data files need SQLite's JSON functions, which this Python's SQLite {sqlite3.sqlite_version} was built without")
 
 
 def _limits():
