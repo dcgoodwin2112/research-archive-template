@@ -2361,7 +2361,9 @@ def test_computed_point_is_checked_by_a_second_query(e):
     code, out = review("--sql", wide, "--log", "notes/verification-1.md")
     p = first_json(out)
     assert code == 0 and p["status"] == "checked" and p["compute"]["check_sql"] == wide and "sql" not in p["compute"] and "returned" not in p and p["check"] == "notes/verification-1.md #2", out
-    assert "the checker's own query gave the same" in e.read("notes/verification-1.md")
+    log = e.read("notes/verification-1.md")
+    assert "the checker's own query gave the same" in log and "confirmed; after the return in #1 (point p001" in log, log[-400:]
+    assert '| "computed:' not in log                                   # a checker's account is not dressed as a quotation
     assert "sum(status" in e.run("q", "sql", "SELECT compute_sql FROM points")[1]
     assert "POINT PROBLEMS: 0" in e.run("points.py", "check")[1]
     assert "(computed from results.csv: share = 33.3)" in e.run("q", "brief", "hosts refused")[1]        # shown as a result, not a quotation

@@ -793,8 +793,12 @@ def log_row(path, p, result, saw=None):
     nums = [int(m.group(1)) for m in re.finditer(r"^\|\s*(\d+)\s*\|", text, re.M)]
     n = max(nums or [0]) + 1
     esc = lambda s: str(s).replace("|", "\\|").replace("\n", " ").replace("](", "] (")   # quoted text is not a link in the log
+    earlier = [int(m.group(1)) for m in re.finditer(r"^\|\s*(\d+)\s*\|.*returned for rewording.*\(point " + re.escape(p["id"]) + r",", text, re.M)]
+    if earlier and not result.startswith("returned"):
+        result += f"; after the return in #{earlier[-1]}"
+    seen = esc(saw) if saw else f"\"{esc(p['quote'])}\""          # the stored quote is verbatim; what a checker adds is their account
     with open(full, "a", encoding="utf-8") as f:
-        f.write(("" if text.endswith("\n") else "\n") + f"| {n} | {esc(p['point'])} | {p['source_id']} | \"{esc(saw or p['quote'])}\" | "
+        f.write(("" if text.endswith("\n") else "\n") + f"| {n} | {esc(p['point'])} | {p['source_id']} | {seen} | "
                 f"{esc(result)} (point {p['id']}, checked by {esc(p.get('checked_by', ''))}) |\n")
     return f"{rel} #{n}"
 

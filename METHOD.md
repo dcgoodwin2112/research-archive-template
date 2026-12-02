@@ -210,7 +210,7 @@ While a conflict is open, briefs mark its points `DISPUTED` and no fact may be p
 
 ## Verification logs (`notes/verification-<round>.md`)
 
-One table; the first column is the row number that `check` cites. `tools/points.py review --log` appends rows in this format, in the order points are reviewed; the fourth column is the point's quote unless the checker gives what they read with `--saw "..."`. Rows for claims that are not points are written by hand.
+One table; the first column is the row number that `check` cites. `tools/points.py review --log` appends rows in this format, in the order points are reviewed; the fourth column is the point's quote, in quotation marks, unless the checker gives what they read with `--saw "..."`, which is written as given. A row for a point that was returned earlier names that row. Rows for claims that are not points are written by hand.
 
 ```markdown
 | # | Claim | Source id | What the saved copy says | Result |
