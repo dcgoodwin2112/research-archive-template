@@ -5,7 +5,7 @@ local web server on 127.0.0.1; nothing leaves the machine and the archive itself
 Usage: tools/test.sh   (python3 -I tools/test_archive.py [name-substring])
 Prints one line per failure and "TESTS: passed/total". Add a test_* function when you change a tool.
 """
-import functools, http.server, json, os, shutil, subprocess, sys, tempfile, threading
+import functools, http.server, json, os, shutil, subprocess, sys, tempfile, threading, time
 
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, TOOLS)
@@ -383,6 +383,13 @@ def test_notes_are_searchable_and_csv_tables_load(e):
     _, out = e.run("q", "search", "kumquat")
     assert '"kind": "note"' in out and "Round 1 > Findings" in out, out
     assert '"n": 1' in e.run("q", "sql", "SELECT count(*) AS n FROM scan WHERE status = 403")[1]
+    e.write("data/tags.csv", "source_id,tag\none,alpha\n")                    # a table kept beside the database itself
+    e.write("archive.json", json.dumps(dict(cfg, tables=cfg["tables"] + [{"name": "tags", "glob": "data/tags.csv"}])))
+    assert "rebuilding" in e.run("q", "sql", "SELECT count(*) AS n FROM tags")[1]
+    assert "rebuilding" not in e.run("q", "stats")[1]                          # the build's own write to data/ is not a change
+    time.sleep(1.1)
+    e.write("data/tags.csv", "source_id,tag\none,alpha\none,beta\n")
+    assert "rebuilding" in e.run("q", "stats")[1] and '"n": 2' in e.run("q", "sql", "SELECT count(*) AS n FROM tags")[1]
 
 
 # ------------------------------------------------------------------ facts
