@@ -2079,6 +2079,9 @@ def test_computed_point_is_checked_by_a_second_query(e):
     assert code == 0 and "33.3% of hosts refused the request." in out and "1 row of 1 value" in out and "named the columns share" in out and "sum(status" not in out, out
     assert first_json(e.run("q", "sql", "SELECT computed, compute_sql, input_paths FROM points")[1])["rows"] == [
         {"computed": 1, "compute_sql": "", "input_paths": "sources/own--scan/results.csv"}]          # hidden until checked
+    code2, out2 = e.run("points.py", "review", "p001", "--status", "returned", "--by", "reader-b", "--log", "notes/verification-1b.md",
+                        "--table", "c=catalog.json::dataset", "--sql", "SELECT count(*) AS sets FROM c", "--result", "another file of the source says 3")
+    assert code2 == 0 and "the checker's query gave sets = 3" in e.read("notes/verification-1b.md"), out2
     code, out = e.run("points.py", "review", "p001", "--status", "returned", "--by", "reader-b", "--log", "notes/verification-1.md",
                       "--sql", "SELECT count(*) AS n FROM t WHERE status = 403", "--result", "one host of three; the share is fine")
     assert code == 0 and "the checker's query gave n = 1" in e.read("notes/verification-1.md"), out

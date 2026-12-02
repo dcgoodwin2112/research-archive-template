@@ -659,7 +659,14 @@ def cmd_review(a):
             sys.exit("--status returned needs --log and --result \"what the copy supports\"; the point stays unchecked "
                      "until its extractor rewords it (points.py reword) and it is checked again")
         if p.get("compute") and a.sql and not a.saw:        # the checker's differing query and result go in the log
-            cols, theirs = run_or_exit(p["compute"]["inputs"], a.sql)
+            inputs = p["compute"]["inputs"]
+            if a.file or a.table or a.at:                   # the checker may bring another of the source's files as evidence
+                r = next((x for x in L.read_jsonl(L.RECORDS) if x["id"] == p["source_id"]), None)
+                try:
+                    inputs = T.inputs_for(r, L.Saved(), a.file, a.table, a.at)
+                except T.Refused as x:
+                    sys.exit(str(x))
+            cols, theirs = run_or_exit(inputs, a.sql)
             a.saw = f"computed: {p['quote']}; the checker's query gave {T.render(cols, theirs)}: {a.sql.strip()}"
         ref = p["returned"] = log_row(a.log, dict(p, checked_by=a.by), "returned for rewording: " + a.result, a.saw)
         save(points)
@@ -693,6 +700,7 @@ def cmd_review(a):
         if [(i["table"], i["path"], i.get("at")) for i in inputs] != [(i["table"], i["path"], i.get("at")) for i in c["inputs"]]:
             c["check_inputs"] = inputs
         a.saw = a.saw or f"computed: {p['quote']}; the checker's own query gave the same: {a.sql.strip()}"
+        yours = T.render(cols, theirs)
     elif a.sql:
         sys.exit("--sql is for checking a computed point")
     p.update(status=a.status, checked_by=a.by)
@@ -703,6 +711,8 @@ def cmd_review(a):
         p["check"] = log_row(a.log, p, a.result or ("confirmed" if a.status == "checked" else "not supported"), a.saw)
     save(points)
     shown = dict(p, compute={k: v for k, v in c.items() if k != "sql"}) if c else p    # a checker with more points to do does not see the author's query
+    if c and a.status == "checked":
+        shown = dict(shown, your_result=yours)
     print(json.dumps(shown, ensure_ascii=False, indent=1))
 
 
@@ -733,8 +743,11 @@ def main():
                                  "the stored quote; put page references and remarks in --result")
     s.add_argument("--check", help='reference to a log row written by hand, as "notes/x.md #3" (not needed with --log)')
     s.add_argument("--sql", help="for a computed point: your own SELECT, written from the statement alone; it must give the same rows")
-    s.add_argument("--file", help="with --sql: run it over another of the source's data files than the point's"); s.add_argument("--at")
-    s.add_argument("--table", action="append", metavar="name=PART[::json.path]")
+    s.add_argument("--file", help="with --sql: run it over another of the source's data files than the point's (table t)")
+    s.add_argument("--at", help="with --file: dot path to the rows inside a JSON file")
+    s.add_argument("--table", action="append", metavar="name=PART[::json.path]",
+                   help="with --sql: name the tables yourself, to bring in another of the source's files; repeat. Without --file or "
+                        "--table the query runs over the point's own tables")
     s = sub.add_parser("reword"); s.add_argument("id"); s.add_argument("--point", required=True)
     s = sub.add_parser("withdraw"); s.add_argument("id")
     s = sub.add_parser("recheck"); s.add_argument("sources", nargs="*")

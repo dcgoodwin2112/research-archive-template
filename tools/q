@@ -176,18 +176,19 @@ def blind(pid):
         "",
         "To check it: do not open data/points.jsonl or the verification logs. Look at the data and write your own SELECT that",
         "returns each figure the statement takes from the data, rounded as the statement gives it. Your result must have the",
-        "same number of rows and hold every figure the point records; further columns are fine."
+        "same number of rows and hold every figure the point records; further columns are fine, up to 8 in all."
         + (" A date the statement gives\nfor when the data was fetched is checked against the fetched date beside the file above, not by a query."
            if any(fetched.get(i["path"]) for i in c["inputs"]) else ""),
         "Then judge the statement: does it say more than the data gives, leave out a limit a reader needs, or word a figure",
         "misleadingly?",
-        f"Log to the verification file you were given for this round; without one, use {log}.",
+        f"LOG-FILE is the verification file you were given for this round; without one, use {log}. To test the statement against",
+        "another of the source's files, name the tables yourself: --table a=<file> --table b=<file> (in tools/q data and in review).",
         f"  tools/q data {p['source_id']} {files}",
         f"  tools/q data {p['source_id']} {files} --sql \"SELECT ...\"",
-        f"  python3 -I tools/points.py review {pid} --status checked --by YOUR-NAME --sql \"SELECT ...\" --log {log}",
+        f"  python3 -I tools/points.py review {pid} --status checked --by YOUR-NAME --sql \"SELECT ...\" --log LOG-FILE",
         "The review is refused unless your result holds the point's figures. If your figures differ, or the statement misleads, return the point",
         "(the query you give with a return is logged with its result, whatever it gives):",
-        f"  python3 -I tools/points.py review {pid} --status returned --by YOUR-NAME --sql \"SELECT ...\" --log {log} --result \"one sentence: what the data gives, or what misleads\"",
+        f"  python3 -I tools/points.py review {pid} --status returned --by YOUR-NAME --sql \"SELECT ...\" --log LOG-FILE --result \"one sentence: what the data gives, or what misleads\"",
     ]))
 
 
