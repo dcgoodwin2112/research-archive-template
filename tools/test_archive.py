@@ -708,6 +708,8 @@ def test_point_needs_exact_quote_from_saved_copy(e):
     code, out = point(e, sid="example-x-page")
     assert code != 0 and "link only" in out, out
     assert "POINT PROBLEMS: 0 (points 1, quotes found 1" in e.run("points.py", "check")[1]
+    code, out = e.run("q", "points", "--blind", "p001")                         # a checker's briefing for a quoted point
+    assert code == 0 and 'Quotation it rests on: "The  marmalade' in out and "tools/q text one --grep" in out and "--status returned" in out, out
 
 
 def test_point_check_must_be_independent(e):
@@ -1933,7 +1935,7 @@ def test_data_files_load_as_tables_with_careful_typing(e):
     code, out = sql(e, "SELECT sum(visits) AS v FROM t", "--file", "results")
     assert first_json(out)["result"] == "v = 346.5" and "text written like numbers" in first_json(out)["warnings"][0], out
     code, out = sql(e, "SELECT sum(cast(replace(visits, ',', '') AS REAL)) AS v FROM t", "--file", "results")
-    assert first_json(out)["result"] == "v = 1545.5", out
+    assert first_json(out)["result"] == "v = 1545.5" and "warnings" not in first_json(out), out          # cast: nothing to warn about
     q = "SELECT count(*) AS dists, sum(json_extract(d.value, '$.mediaType') IS NULL) AS bare FROM t, json_each(t.distribution) d"
     code, out = sql(e, q, "--file", "catalog", "--at", "dataset")
     assert code == 0 and first_json(out)["result"] == "dists = 3, bare = 2", out

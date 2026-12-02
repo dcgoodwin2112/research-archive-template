@@ -13,8 +13,8 @@
   tools/q points [words] [--source ID] [--status extracted|checked|rejected] [--stale]   key points with their quotations;
                                  --stale: the quote is gone from the newest copy of the page, or a computed point's
                                  query gives another result on it (now_result)
-  tools/q points --blind <id>    a computed point as its checker should see it: the statement and the files,
-                                 without the query or the result
+  tools/q points --blind <id>    a point as its checker should see it, with the commands for the check; for a computed
+                                 point, the statement and the files without the query or the result
   tools/q changes [--since YYYY-MM-DD]   what was added, checked, answered or went stale since a date (default: 7 days ago)
   tools/q timeline [--theme NAME] [--from YYYY] [--to YYYY] [--sources]
                                  dated key points in order; --sources adds each source's publication date
@@ -152,9 +152,26 @@ def data(a):
 def blind(pid):
     """What a checker of a computed point may see before writing their own query."""
     p = next((x for x in L.read_jsonl(L.POINTS) if x["id"] == pid), None)
-    if not p or not p.get("compute"):
-        sys.exit(f"no point {pid!r}" if not p else f"{pid} is not computed from data; check its quotation with tools/q text {p['source_id']}")
-    c, log = p["compute"], f"notes/verification-{L.TODAY[:7]}.md"
+    if not p:
+        sys.exit(f"no point {pid!r}")
+    log = f"notes/verification-{L.TODAY[:7]}.md"
+    if not p.get("compute"):                # a quoted point: the checker reads the words in their place
+        words = " ".join(re.findall(r"\w+", p["quote"])[:6])     # plain words: punctuation in a quote may sit differently in the text
+        return print("\n".join([
+            f"Point {pid} ({p['status']}), source {p['source_id']}, extracted by {p.get('extracted_by', 'unnamed')}.",
+            f"Statement: {p['point']}" + (f" (dated {p['date']})" if p.get("date") else ""),
+            f"Quotation it rests on: \"{p['quote']}\"" + (f" ({p['where']})" if p.get("where") else ""),
+            "",
+            "To check it: read the quotation where it stands in the saved copy, with the text around it, and judge whether the",
+            "statement says what the source says there: no more, no less, nothing the surrounding text takes back.",
+            f"  tools/q text {p['source_id']} --grep \"{words}\" --context 2",
+            f"  python3 -I tools/points.py review {pid} --status checked --by YOUR-NAME --log LOG-FILE",
+            "If the copy supports something, but not the statement as worded, return it; if it does not support it at all, reject it:",
+            f"  python3 -I tools/points.py review {pid} --status returned --by YOUR-NAME --log LOG-FILE --result \"one sentence: what the copy supports\"",
+            f"  python3 -I tools/points.py review {pid} --status rejected --by YOUR-NAME --log LOG-FILE",
+            f"LOG-FILE is the verification file you were given for this round; without one, use {log}.",
+        ]))
+    c = p["compute"]
     rec = next((r for r in L.read_jsonl(L.RECORDS) if r["id"] == p["source_id"]), {})
     fetched = {x["path"]: x.get("fetched") for x in rec.get("captures", [])}
     import tables as T
@@ -180,7 +197,8 @@ def blind(pid):
         + (" A date the statement gives\nfor when the data was fetched is checked against the fetched date beside the file above, not by a query."
            if any(fetched.get(i["path"]) for i in c["inputs"]) else ""),
         "Then judge the statement: does it say more than the data gives, leave out a limit a reader needs, or word a figure",
-        "misleadingly?",
+        "misleadingly? What a column or a total means must come from the dataset's own documentation, not from its name:",
+        "if the statement explains the data in a way you cannot find support for, return the point.",
         f"LOG-FILE is the verification file you were given for this round; without one, use {log}. To test the statement against",
         "another of the source's files, name the tables yourself: --table a=<file> --table b=<file> (in tools/q data and in review).",
         f"  tools/q data {p['source_id']} {files}",
@@ -815,7 +833,7 @@ def main():
     s = sub.add_parser("conflicts"); s.add_argument("--status", choices=("open", "resolved", "not-a-conflict"))
     s = sub.add_parser("points"); s.add_argument("words", nargs="?"); s.add_argument("--source")
     s.add_argument("--status", choices=("extracted", "checked", "rejected")); s.add_argument("--stale", action="store_true")
-    s.add_argument("--blind", metavar="ID", help="a computed point as its checker should see it")
+    s.add_argument("--blind", metavar="ID", help="a point as its checker should see it, with the commands for the check")
     s = sub.add_parser("brief"); s.add_argument("words", nargs="?"); s.add_argument("--theme")
     s.add_argument("--budget", type=int, default=1500, help="approximate tokens")
     s.add_argument("--checked", action="store_true", help="leave out unchecked points")

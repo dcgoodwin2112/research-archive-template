@@ -8,7 +8,9 @@ Formats: CSV, TSV, JSON (an array of objects, or one object as one row; `at` is 
   and 12% stay text; cast them in the query). An empty cell is NULL. A row longer than the header is refused.
 - JSON: values keep their JSON types (a string of digits stays text); true and false are 1 and 0; null is NULL;
   an object or array inside a row is stored as JSON text for json_extract and json_each.
-- Column names: characters other than letters, digits and _ become _; a repeated name gets _2, _3.
+- Column names: characters other than letters, digits and _ become _ ("Award Amount" is Award_Amount, "@type" is
+  _type); a repeated name gets _2, _3. `tools/q data` prints the names to use.
+- NULL covers an empty CSV cell, a JSON null and a key an object does not have; `tools/q data` counts them as empty.
 A file is data, never code: it is parsed and loaded as values. Limits per file: archive.json "data_max_mb"
 (default 50) and "data_max_rows" (default 1,000,000).
 
@@ -313,10 +315,11 @@ def run(inputs, sql, limits=True, notes=None, most=ROWS):
     if notes is not None:
         for table, col in sorted(state["cols"]):
             name, t = state["types"].get(table, {}).get(col, (col, None))
-            if t and t["number_like_text"] and (t["number"] or 2 * t["number_like_text"] >= t["text"]):
+            if (t and t["number_like_text"] and (t["number"] or 2 * t["number_like_text"] >= t["text"])
+                    and not re.search(r"(?is)\b(cast|replace)\s*\((?:[^()]|\([^()]*\))*\b" + re.escape(name) + r"\b", sql)):   # already handled
                 notes.append(f"column {name}: {t['number_like_text']} of its values are text written like numbers (such as 1,200 or 12% or 075) "
-                             f"and {t['number']} are numbers. Sums and comparisons misread such text: cast it, for example "
-                             f"cast(replace({name}, ',', '') AS REAL), or filter it out")
+                             f"and {t['number']} are numbers. Sums and comparisons misread such text: strip the symbols and cast it, for "
+                             f"example cast(replace(replace({name}, ',', ''), '$', '') AS REAL), or filter it out")
     if limits and too_big(cols, rows, sql):
         raise Refused(too_big(cols, rows, sql))
     return cols, rows[:most] if not limits else rows

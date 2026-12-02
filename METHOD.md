@@ -103,7 +103,7 @@ A figure worked out from a saved data file is a point whose evidence is a query 
 | `columns`, `result` | What it returned; `quote` holds the same as text, such as `share = 44.7` |
 | `check_sql` | The checker's own query, added by `review --status checked --sql` |
 
-- **Loading (`tools/tables.py`):** CSV, TSV, JSON (an array of objects, or one object as one row) and JSONL. A CSV cell is a number only when written as a plain number with no leading zero; `075`, `1,200` and `12%` stay text and an empty cell is NULL. JSON values keep their types; nested values are JSON text for `json_extract` and `json_each`. Tables are cached in `data/cache/tables/` by file hash.
+- **Loading (`tools/tables.py`):** CSV, TSV, JSON (an array of objects, or one object as one row) and JSONL. A CSV cell is a number only when written as a plain number with no leading zero; `075`, `1,200` and `12%` stay text and an empty cell is NULL. JSON values keep their types; nested values are JSON text for `json_extract` and `json_each`. Column names have every character other than letters, digits and `_` replaced by `_` (`tools/q data` prints them); an empty cell, a JSON null and a missing key are all NULL. Tables are cached in `data/cache/tables/` by file hash.
 - **Queries:** read-only, over the source's own files, with arithmetic, text, aggregate, window and JSON functions. No clock, no random numbers; stopped after 5 seconds. A result has at most 20 rows, 8 columns and 600 characters, at least one row and no NULL; more than one row needs `ORDER BY`.
 - **Statement:** every number in it must be in the result, the query or the point's date, compared as values.
 - **Check (fails):** `tools/check.sh` re-runs the query, and the checker's, on the files as they are; a result that differs from the record fails. A computed point marked `checked` without a second query fails.
@@ -218,7 +218,7 @@ One table; the first column is the row number that `check` cites. `tools/points.
 | 1 | The claim as the note states it | source-id | The words or figure found in the copy | confirmed |
 ```
 
-Results: `confirmed`, `corrected` (say how), `not supported`. For a computed point the fourth column holds the result and the checker's query.
+Results: `confirmed`, `corrected` (say how), `not supported`, and `returned for rewording: <why>` (written by `review --status returned`; the recheck after the rewording is a later row for the same point). For a computed point the fourth column holds the result and the checker's query.
 
 ## Text extraction and search
 
