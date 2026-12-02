@@ -589,6 +589,19 @@ def test_html_text_survives_nested_and_broken_markup(e):
     assert "Real article text." in X.html_text(unclosed.encode())
 
 
+def test_html_heading_that_is_never_closed_does_not_swallow_the_page(e):
+    para = "<p>The agency published the rule after a long consultation with the public.</p>"
+    page = ("<html><body><main><h4 class='heading'><a href='/x'>A teaser</a><h4 class='heading'><a href='/y'>Another teaser</a>"
+            "<h1 class='heading'>The real headline<div class='body'>" + para * 12 + "</div></main></body></html>").encode()
+    text = X.html_text(page, "page.html")
+    assert text.count("The agency published the rule") == 12 and "# The real headline" in text and "#### A teaser" in text, text[:300]
+    wrapped = b"<html><body><main><h1><div><span>Wrapped</span> title</div></h1>" + para.encode() * 12 + b"</main></body></html>"
+    assert "# Wrapped title" in X.html_text(wrapped, "page.html")                  # a heading may hold a block; it ends at its end tag
+    runaway = b"<html><body><main><h2>" + b"Sentence after sentence with no end tag at all. " * 40 + b"</main></body></html>"
+    out = X.html_text(runaway, "page.html")
+    assert out.count("Sentence after sentence") == 40 and "## Sentence" not in out, out[:200]     # too long to be a heading: plain text
+
+
 def test_html_text_furniture_classes_tables_and_heading_links(e):
     page = ("<html class='vector-toc-available'><body class='sidebar-open'><div class='usa-banner'>Official site banner</div>"
             "<div id='breadcrumb'>Home &gt; Rules</div><div class='vector-toc mw-portlet'>Contents list</div>"

@@ -27,7 +27,7 @@ from html.parser import HTMLParser
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lib as L
 
-VERSION = 18
+VERSION = 19
 CACHE = L.P("data", "cache", "text")
 TEXT_EXT = {".html": "html", ".htm": "html", ".xml": "html", ".pdf": "pdf", ".txt": "text", ".md": "text", ".rst": "text",
             ".json": "text", ".csv": "text", ".patch": "text", ".diff": "text",
@@ -116,9 +116,25 @@ class _Text(HTMLParser):
         elif tag == "tr":
             self.cell, self.row = 0, True
         if tag in _H:
+            self.end_heading()                          # a heading that was never closed ends where the next one starts
             self.h, self.hbuf = _H[tag], []
         elif tag in _BLOCK:
+            if self.h and "".join(self.hbuf).strip():   # a paragraph or block after the heading's words: the heading was not closed
+                self.end_heading()
             self.put(" " if self.cell and tag != "tr" else "\n")
+
+    def end_heading(self):
+        """Write out the heading being collected, if any. Called at its end tag, and where a page that never closes it
+        moves on: without that, everything after an unclosed <h1> would be held as heading text and lost."""
+        if self.h:
+            text = re.sub(r"\s+", " ", "".join(self.hbuf)).strip()
+            level, self.h, self.hbuf = self.h, 0, []
+            if text:
+                self.put("\n\n" + "#" * level + " " + text + "\n\n" if len(text) <= 300 else "\n\n" + text + "\n\n")
+
+    def close(self):
+        self.end_heading()
+        super().close()
 
     def handle_startendtag(self, tag, attrs):           # <svg ... /> and the like open nothing
         if tag in _BLOCK:
@@ -130,10 +146,7 @@ class _Text(HTMLParser):
         if tag == "pre":
             self.pre = max(0, self.pre - 1)
         if tag in _H and self.h:
-            text = re.sub(r"\s+", " ", "".join(self.hbuf)).strip()
-            if text:
-                self.put("\n\n" + "#" * self.h + " " + text + "\n\n")
-            self.h = 0
+            self.end_heading()
         elif tag in _CELL:
             self.cell = max(0, self.cell - 1)
             self.put(" | ")
@@ -150,10 +163,11 @@ class _Text(HTMLParser):
     def handle_data(self, data):
         if self.in_title:
             self.title += data
-        elif self.h:
+        elif self.h and sum(map(len, self.hbuf)) <= 600:
             if not self.skip:
                 self.hbuf.append(data)
         else:
+            self.end_heading()                          # longer than any heading: it was never closed; the rest is text
             if self.row:
                 data = re.sub(r"\s+", " ", data)
                 if not self.cell and not data.strip():
