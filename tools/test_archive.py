@@ -1777,6 +1777,20 @@ def test_synonym_groups_and_coverage_first_ordering(e):
     assert "- also f" in small and "tools/q facts <id>" in small, small
 
 
+def test_synonyms_admit_results_but_do_not_set_their_order(e):
+    e.add_verified()
+    e.write("notes/v.md", "| # | Claim |\n|---|---|\n| 1 | x |\n")
+    for text in ("Home page checks: the home page of each host, the home page of each site and the home page of each website on the federal list, one of which has a marmalade.txt.",
+                 "The federal home page run fetched each host home page, each site home page and each website home page; a marmalade.txt came back from one host.",
+                 "Two federal hosts serve a real marmalade.txt file; other marmalade.txt answers were error pages."):
+        assert e.run("facts.py", "add", "--section", "S", "--fact", text, "--as-of", "2026", "--source", "one", "--check", "notes/v.md #1")[0] == 0
+    e.write("archive.json", json.dumps(dict(CONFIG, synonyms=[["site", "host", "website", "home page"]])))
+    res = first_json(e.run("q", "search", "marmalade.txt on federal hosts", "--kind", "fact")[1])
+    assert res["match"].startswith("all-words") and res["hits"][0]["heading"] == "f003", res        # the fact about the rare word, not the ones that repeat a synonym
+    brief = e.run("q", "brief", "marmalade.txt on federal hosts")[1]
+    assert [l for l in brief.split("\n") if l.startswith("- f")][0].startswith("- f003"), brief
+
+
 def test_grep_word_matching_section_filter_config_files_and_identifiers(e):
     import points as PT
     assert PT.figures("390 000 visites et 74\u00a0000 appels (FCSM 25-03)") == {"390000", "74000"}

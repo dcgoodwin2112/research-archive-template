@@ -137,14 +137,14 @@ def content_terms(words):
     return [t.strip("?.,;:!") for t in words.split() if t.lower().strip("?.,;:!") not in STOP and t.strip("?.,;:!")] or words.split()
 
 
-def fts_query(words, any_word=False, phrase=False, title=False, exclude=None):
+def fts_query(words, any_word=False, phrase=False, title=False, exclude=None, expand=True):
     quote = lambda t: '"' + t.replace('"', "") + '"'
     if phrase:
         q = quote(words)
     elif re.search(r'["*()]|\b(AND|OR|NOT|NEAR)\b', words):
         q = words                          # the caller wrote FTS5 syntax
     else:                                  # a question typed in plain words: its function words carry no meaning
-        syn = synonyms()
+        syn = synonyms() if expand else {}
 
         def alt(t):                        # the word, or the group of words the archive treats as the same thing
             group = syn.get(_stem(t))
@@ -155,6 +155,20 @@ def fts_query(words, any_word=False, phrase=False, title=False, exclude=None):
     if exclude:
         q = "(" + q + ") NOT (" + " OR ".join(quote(t) for t in exclude.split()) + ")"
     return q
+
+
+def own_words(db, words, where="", args=()):
+    """{doc id: score} for the question's own words, any of them, without the archive's synonyms. Synonyms decide what
+    is found; they must not decide the order, or an item that repeats a common alternative ("home page", "host")
+    outranks the one that holds the rare word asked for ("llms.txt"). Empty when no synonym applies."""
+    if re.search(r'["*()]|\b(AND|OR|NOT|NEAR)\b', words) or fts_query(words, True) == fts_query(words, True, expand=False):
+        return {}
+    try:
+        return {r[0]: r[1] for r in db.execute(
+            "SELECT d.id, bm25(docs_fts, 5.0, 2.0, 1.0, 0.5) FROM docs_fts JOIN docs d ON d.id = docs_fts.rowid "
+            "LEFT JOIN sources s ON s.id = d.source_id WHERE docs_fts MATCH ?" + where, [fts_query(words, True, expand=False)] + list(args))}
+    except sqlite3.OperationalError:
+        return {}
 
 
 def search(db, a):
@@ -170,11 +184,12 @@ def search(db, a):
         where.append("EXISTS (SELECT 1 FROM source_themes x WHERE x.source_id = s.id AND x.theme LIKE ?)"); args.append(f"%{a.theme}%")
     if a.flag:
         where.append("EXISTS (SELECT 1 FROM source_flags x WHERE x.source_id = s.id AND x.flag = ?)"); args.append(a.flag)
-    sql = ("SELECT d.kind, d.source_id, s.title, s.date, s.sort_date, s.type, s.verification, d.origin, d.path, d.heading, s.url, "
+    sql = ("SELECT d.id AS doc_id, d.kind, d.source_id, s.title, s.date, s.sort_date, s.type, s.verification, d.origin, d.path, d.heading, s.url, "
            "snippet(docs_fts, 2, '[', ']', ' … ', 28) AS snippet, bm25(docs_fts, 5.0, 2.0, 1.0, 0.5) AS score "
            "FROM docs_fts JOIN docs d ON d.id = docs_fts.rowid LEFT JOIN sources s ON s.id = d.source_id "
            "WHERE docs_fts MATCH ?" + "".join(" AND " + w for w in where) + " ORDER BY score LIMIT ?")
     pool = a.limit * (40 if a.sort == "date" else 8)
+    own = {} if (a.phrase or a.title) else own_words(db, a.words, "".join(" AND " + w for w in where), args)
     got, strict = [], None
     for mode in ("all-words", "any-word"):
         q = fts_query(a.words, mode == "any-word", a.phrase, a.title, a.exclude)
@@ -182,6 +197,8 @@ def search(db, a):
             rows = db.execute(sql, [q] + args + [pool]).fetchall()
         except sqlite3.OperationalError as x:
             sys.exit(f"search syntax: {x}")
+        if own:                            # order by the question's own words; what only a synonym found comes after
+            rows = sorted(rows, key=lambda r: own.get(r["doc_id"], 0.0))
         got = got + [r for r in rows if (r["kind"], r["source_id"], r["path"], r["heading"]) not in
                      {(g["kind"], g["source_id"], g["path"], g["heading"]) for g in got}]
         if a.phrase or q == a.words or len(a.words.split()) < 2:
@@ -199,7 +216,7 @@ def search(db, a):
         if key in seen:
             seen[key]["more_chunks"] += 1
             continue
-        h = {k: r[k] for k in r.keys() if k != "score" and r[k] not in (None, "")}
+        h = {k: r[k] for k in r.keys() if k not in ("score", "doc_id") and r[k] not in (None, "")}
         h["more_chunks"] = 0
         seen[key] = h
         hits.append(h)
@@ -421,6 +438,13 @@ def ranked(db, kind, words, theme, limit=60):
             sys.exit(f"search syntax: {x}")
         if ids or len(words.split()) < 2:
             break
+    if ids and not any_word:               # as in search: the question's own words set the order, synonyms only admit
+        best = {}
+        for i, s in db.execute(f"SELECT {col}, bm25(docs_fts, 5.0, 2.0, 1.0, 0.5) FROM docs_fts JOIN docs d ON d.id = docs_fts.rowid "
+                               "WHERE docs_fts MATCH ? AND d.kind = ?", (fts_query(words, True, expand=False), kind)) if fts_query(words, True) != fts_query(words, True, expand=False) else ():
+            best[i] = min(s, best.get(i, 0.0))
+        if best:
+            ids.sort(key=lambda i: best.get(i, 0.0))
     ids = list(dict.fromkeys(ids))
     terms = content_terms(words)
     if any_word and ids and 1 < len(terms) <= 12:       # no item holds every word: put those holding the most words first

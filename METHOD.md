@@ -114,7 +114,7 @@ The check proves a paragraph names its evidence, not that the paragraph says wha
 | `extra_fields` | Record keys beyond the standard ones that `check_records.py` accepts; the tools keep them when rewriting a record |
 | `index` set to `"custom"` | `build_index.py` writes only `index/open.md` and `index/timeline.md`; the archive builds `INDEX.md`, its theme pages and `data/sources.csv` itself |
 | `facts_sheet` | Path of the generated facts sheet (default `reports/facts-sheet.md`) |
-| `synonyms` | Lists of words or phrases the archive's sources use for the same thing, such as `["site", "host", "website"]`. A search or brief for one also matches the others. Add a group when a brief misses a fact you know is there |
+| `synonyms` | Lists of words or phrases the archive's sources use for the same thing, such as `["site", "host", "website"]`. A search or brief for one also matches the others; results are still ordered by the words the question itself used. Add a group when a brief misses a fact you know is there |
 | `site_skip`, `lint_skip`, `docs_skip`, `tables` | Pages left out of the site; files left out of the report check; files left out of the link check; CSVs loaded as tables |
 
 - `templates/facts-sheet.md` may place a section's table under its own prose with a `{{facts:Section name}}` line; sections without one go where `{{facts}}` is.
