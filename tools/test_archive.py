@@ -2488,8 +2488,10 @@ def test_statement_numbers_read_evidence_plainly_and_filters_in_any_form(e):
     two = q("day BETWEEN '2026-11-01' AND '2026-11-19'")          # two dates in one month: each keeps its day
     assert PT.unsupported_numbers("Between 1 November 2026 and 19 November 2026, 5 requests failed.", two) == []
     assert PT.unsupported_numbers("Between 1 November 2026 and 18 November 2026, 5 requests failed.", two) == ["18"]
-    later = q("x > 0", inputs=[{"path": "sources/alpha--scan/page.2026-12-02.json"}])
-    assert PT.unsupported_numbers("In 2026, 5 hosts refused.", later) == ["2026"]         # a recaptured copy's date is not the data's year
+    for copy in ("page.2026-12-02.json", "page.2026-12-02-2.json"):                      # a later copy's date is not the data's year
+        later = q("x > 0", inputs=[{"path": "sources/alpha--scan/" + copy}])
+        assert PT.unsupported_numbers("In 2026, 5 hosts refused.", later) == ["2026"], copy
+    assert PT.unsupported_numbers("In 2026, 5 hosts refused.", q("x > 0", inputs=[{"path": "sources/own--scan/visits-2026-11-19.csv"}])) == []
     named = q("x > 0", inputs=[{"path": "sources/own--pop/NST-EST2024-POP.xlsx"}])
     assert PT.unsupported_numbers("The 2024 file has 5 rows.", named) == []               # the year in the file's name
     assert PT.unsupported_numbers("The 2023 file has 5 rows.", named) == ["2023"]
@@ -2503,12 +2505,20 @@ def test_results_recorded_before_the_precision_changed_still_reproduce(e):
     assert e.run("points.py", "review", "p001", "--status", "checked", "--by", "reader-b", "--sql", "SELECT avg(status * 1.0) / 7 AS again FROM t")[0] == 0
     pts = e.read("data/points.jsonl")
     e.write("data/points.jsonl", pts.replace("38.2380952380952", "38.2380952"))         # as v0.3.0 stored it
-    code, out = e.run("points.py", "check")                 # no silent allowance: the check names the one command that settles it
-    assert code == 1 and "nine significant digits" in out and "points.py recompute p001" in out, out
-    code, out = e.run("points.py", "recompute", "p001")
-    p = first_json(out)
-    assert code == 0 and p["quote"] == "per_day = 38.2380952380952" and p["status"] == "checked" and p["compute"]["check_sql"], out
-    assert "POINT PROBLEMS: 0" in e.run("points.py", "check")[1]
+    code, out = e.run("points.py", "check")                 # the same file and the same query: the same figure
+    assert code == 0 and "POINT PROBLEMS: 0" in out, out
+    assert "nothing changed" in e.run("points.py", "recompute", "p001")[1]
+    old = e.read("data/points.jsonl")
+    e.write("sources/own--scan/results.csv", SCAN_CSV + "d.example,200,,1\n")          # the file changes: no allowance
+    assert "no longer reproduces" in e.run("points.py", "check")[1]
+    e.write("sources/own--scan/results.csv", SCAN_CSV)
+    assert old == e.read("data/points.jsonl")
+    e.write("sources/own--scan/tiny.csv", "v\n0.5\n")
+    e.run("captures.py", "update")
+    assert compute(e, "A value for the test.", "SELECT max(v) AS m FROM t", file="tiny")[0] == 0
+    e.write("sources/own--scan/tiny.csv", "v\n0.5000000002\n")                         # nine digits alike, another file: a change
+    out = e.run("points.py", "check")[1]
+    assert "the result no longer reproduces from sources/own--scan/tiny.csv" in out and "m = 0.5000000002" in out, out
     e.write("data/points.jsonl", pts.replace("38.2380952380952", "38.2380953"))         # a different figure is a different matter
     assert "no longer reproduces" in e.run("points.py", "check")[1]
     import points as PT
