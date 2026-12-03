@@ -209,7 +209,7 @@ Who must do what by when, and what the evidence shows each party has done. Gener
 - Parties in `archive.json`: `"parties": [{"code": "EPA", "name": "Environmental Protection Agency"}, {"code": "GSA"}], "party_groups": {"both": ["EPA", "GSA"]}`. Once the list exists, every party of every record must be on it: add the names already in use when you add the list.
 - A topic page or report that cites `[r001]` may give the figures and dates in the record's text, its due date, the points that state it and the points behind its marks.
 - Overdue is worked out on the day it is read: the record is open, the last day `due` covers has passed, and the party's mark is neither `met` nor `claimed`. A late `claimed` is not shown as overdue; replace it with `met` or `not-met` when evidence arrives.
-- A plan, a budget request or a proposal is not a commitment. Record one only when the quoted words promise the thing, and word `text` no more strongly than the quotation.
+- Record a commitment only when the party's own words say it will or intends to do the thing. A budget request, a proposal or an option under study is not one. Word `text` no more strongly than the quotation ("says it intends to").
 - A requirement that was replaced is closed with the reason and the new one recorded apart; the points of both can be linked as a conflict (see "A rule that changed between versions").
 
 ## Conflicts (`data/conflicts.jsonl`)
