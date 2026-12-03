@@ -463,6 +463,29 @@ def data_files(rec, saved):
     return out
 
 
+def copies(rec):
+    """A single-file source's saved copies that load as tables and are on disk, oldest first: [{"path", "fetched"}].
+    Empty for a source that holds a folder of files, whose files are not copies of one another."""
+    local = [i["path"] for i in rec.get("local", [])]
+    if len(local) != 1 or local[0].endswith("/"):
+        return []
+    caps = [c for c in rec.get("captures", []) if kind(c["path"]) and os.path.isfile(L.P(c["path"]))]
+    return [c for _, c in sorted(enumerate(caps), key=lambda t: (t[1].get("fetched", ""), t[0]))]
+
+
+def diff_sql(keys, cols):
+    """Queries that compare table a (the earlier copy) with table b (the later one) by key columns: rows only in b,
+    only in a, and in both with a compared column different. Shaped to stay within the step limit on tens of
+    thousands of rows: set difference and an inner join, never a full join or a correlated subquery."""
+    q = lambda c: '"' + c.replace('"', '""') + '"'
+    ks = ", ".join(q(k) for k in keys)
+    on = " AND ".join(f"a.{q(k)} = b.{q(k)}" for k in keys)
+    differ = " OR ".join(f"a.{q(c)} IS NOT b.{q(c)}" for c in cols) or "0"
+    return {"added": f"SELECT count(*) AS added FROM (SELECT {ks} FROM b EXCEPT SELECT {ks} FROM a)",
+            "removed": f"SELECT count(*) AS removed FROM (SELECT {ks} FROM a EXCEPT SELECT {ks} FROM b)",
+            "changed": f"SELECT count(*) AS changed FROM a JOIN b ON {on} WHERE {differ}"}
+
+
 def pick(files, want):
     """The one file `want` names: an exact relative path, or text found in exactly one path."""
     if want in files:

@@ -25,6 +25,7 @@ tools/q search "words" --verified
 - `tools/q questions [words] [--status open]` and `tools/q conflicts [--status open]`: what is not known, and where sources disagree.
 - `tools/q facts [words] [--fast] [--stale]`: facts with their source ids; `--stale` lists facts whose recheck date has passed or that rest on a stale point.
 - `tools/q data <id> [--sql "SELECT ..."]`: a source's saved data files (CSV, TSV, JSON, JSONL, XLSX) as tables, with columns, value types and sample rows; `--sql` runs one read-only query over them.
+- `tools/q diff <id> --key COL`: what changed between the two newest saved copies of a source's data file: rows added, removed and changed.
 - `tools/q sql "SELECT ..."`: read-only SQL. `tools/q schema` prints tables, values in use and example queries.
 - `tools/q saved [name]`: saved queries in `queries/`.
 - Search filters: `--kind record|source-copy|point|fact|question|topic|note|report|guide`, `--origin`, `--theme`, `--type`, `--flag`, `--since YYYY-MM`, `--limit N`, `--sort date`, `--title`, `--phrase`, `--exclude "words"`.
@@ -108,6 +109,19 @@ python3 -I tools/points.py compute <id> --point "One statement." --sql "SELECT .
 - Every number in the statement must be in the result, in a filter of the query (`status = 403`) or be `--date`: round in the query, select each count you state, and name every column (`AS share`). Say what a figure is a share or count of, as the data defines it, and read the warnings about text written like numbers. Rules and limits: `METHOD.md`, "Computed points".
 - The checker runs `tools/q points --blind <point-id>` (it works for quoted points too), writes their own query and confirms with `python3 -I tools/points.py review <point-id> --status checked --by <name> --sql "SELECT ..." --log notes/verification-<round>.md`. Give a checking agent the point ids, that command and the log file's name, nothing else.
 - A measurement repeated into a new dataset (a rescan, the next year's file): `python3 -I tools/points.py compute <new-source-id> --like <point-id> --point "..." --by <name>`. Leave `--point` out first to see what the query gives there.
+
+### What changed in a data file
+
+A data file that is published again and again (a catalogue, a monthly table) is one source: add its address once, and `python3 -I tools/recapture.py <id>` keeps a dated copy each time it has changed. For a set, add them with one `--batch <name>` and run `python3 -I tools/recapture.py --batch <name>` (`--dry-run` first: it prints the number of requests).
+
+```bash
+tools/q diff <id> --at dataset                              # without --key: the columns that could identify a row
+tools/q diff <id> --at dataset --key identifier --show title
+```
+
+- It compares the two newest copies (`--from` and `--to` name others, or two files of a source that holds several) and prints counts and samples of rows added, removed and changed, the columns that changed, and values beside the rows such as a catalogue's `conformsTo`. It writes nothing.
+- To state a change, record it: the output ends with a `points.py compute` line for each count, over both copies as tables `a` and `b`. The statement may give the days the two copies were fetched. It is checked like any computed point.
+- A changed row is one whose text differs in a compared column; `--compare COL,COL` limits which columns count. Rows whose nested values differ only in order are counted apart, and a warning says so.
 
 ## Record what is missing or disputed
 

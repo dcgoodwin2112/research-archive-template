@@ -292,7 +292,7 @@ def cmd_recompute(a):
         sys.exit(f"{a.id}: nothing changed; the query still gives {p['quote']} on the same file")
     new = {"inputs": inputs, "sql": c["sql"], "columns": cols, "result": rows} | ({"like": c["like"]} if c.get("like") else {})
     statement = (a.point or p["point"]).strip()
-    extra = unsupported_numbers(statement, new, p.get("date", ""))
+    extra = unsupported_numbers(statement, new, p.get("date", ""), fetched_dates(new, r))
     if extra:
         sys.exit(f"the query now gives {T.render(cols, rows)}, and {', '.join(extra)} in the statement is no longer in it: "
                  "give the corrected statement with --point \"...\"")
@@ -544,26 +544,28 @@ def _plain(x):
         return set()
 
 
-def _written_out(text, dates):
+def _written_out(text, dates, days_only=()):
     """text without the written forms of ISO dates (YYYY-MM or YYYY-MM-DD): 19 November 2026, Nov. 19, 2026,
-    November 2026. Every day form goes first, so that one date's month and year do not take another's."""
+    November 2026. Every day form goes first, so that one date's month and year do not take another's.
+    days_only dates lose their day forms alone: the day a copy was fetched says nothing about its month's data."""
     forms = []
-    for date in dates:
+    for n, date in enumerate([*dates, *days_only]):
         m = re.fullmatch(r"(\d{4})-(\d\d)(?:-(\d\d))?", date or "")
         if m and 1 <= int(m.group(2)) <= 12:
             full = MONTHS[int(m.group(2)) - 1]
             month = full if len(full) <= 4 else rf"(?:{full}|{full[:3]}\.?|{full[:4]}\.?)"        # November, Nov, Nov., Sept.
-            forms.append((m.group(1), month, m.group(3)))
-    for y, month, d in forms:
+            forms.append((m.group(1), month, m.group(3), n < len(dates)))
+    for y, month, d, _ in forms:
         if d:
             day = rf"0?{int(d)}(?:st|nd|rd|th)?"
             text = re.sub(rf"\b{day} {month} {y}\b|\b{month} {day},? {y}\b", " ", text, flags=re.I)
-    for y, month, d in forms:
-        text = re.sub(rf"\b{month} {y}\b", " ", text, flags=re.I)
+    for y, month, d, whole in forms:
+        if whole:
+            text = re.sub(rf"\b{month} {y}\b", " ", text, flags=re.I)
     return text
 
 
-def _stated(statement, date="", dates=()):
+def _stated(statement, date="", dates=(), fetched=()):
     """[(as written, readings)] for every number a statement gives. Left out: ordinals (1st), words that mix letters
     and digits (an award id, p1023), a reference such as Section 508, and a date written out when it is the point's
     own or one the evidence holds (dates)."""
@@ -572,7 +574,7 @@ def _stated(statement, date="", dates=()):
     for d in ISO_DATE.findall(text):
         out.append((d, {d}))
     text = ISO_DATE.sub(" ", text)
-    text = _written_out(text, [date, *sorted(dates)])
+    text = _written_out(text, [date, *sorted(dates)], sorted(fetched))
     text = CR.REF.sub(" ", text)
     text = re.sub(r"\b\d+(?:st|nd|rd|th)\b", " ", text)
     for k in re.finditer(r"(?<![\w.])(\d[\d.,]*)(?:[kKmMbB]n?)\b", text):        # 45k, 3M: the number still needs evidence
@@ -643,10 +645,19 @@ def _evidence(c, date=""):
     return have, dates
 
 
-def unsupported_numbers(statement, c, date=""):
-    """Numbers the statement gives that are in neither the result, the query's filters nor the point's date."""
+def fetched_dates(c, rec):
+    """The days the copies a computed point reads were fetched, from the record. A copy a person attached by hand
+    carries the day it was attached, not fetched, and lends none."""
+    paths = {i.get("path") for i in c.get("inputs", [])}
+    return {x["fetched"] for x in (rec or {}).get("captures", []) if x.get("path") in paths and ISO_DATE.fullmatch(x.get("fetched", "")) and not x.get("how")}
+
+
+def unsupported_numbers(statement, c, date="", fetched=()):
+    """Numbers the statement gives that are in neither the result, the query's filters nor the point's date.
+    fetched: the days the input copies were fetched, which a statement may give as whole dates (never as a bare year)."""
     have, dates = _evidence(c, date)
-    return sorted({written for written, readings in _stated(statement, date, dates) if not readings & have})
+    have |= set(fetched)
+    return sorted({written for written, readings in _stated(statement, date, dates, fetched) if not readings & have})
 
 
 def covers(theirs, mine):
@@ -734,7 +745,7 @@ def cmd_compute(a):
         if not a.point:                     # a look before writing the statement: nothing is recorded
             return print(f"{a.like} says: {model['point']}\nIts query gives here: {T.render(cols, rows)}\n"
                          f"Nothing recorded. Add --point \"...\" with the statement for {a.source_id}.")
-    extra = unsupported_numbers(a.point, c, a.date)
+    extra = unsupported_numbers(a.point, c, a.date, fetched_dates(c, r))
     if extra:
         sys.exit(f"{', '.join(extra)} in the statement is not in the result ({T.render(cols, rows)}), the query or --date. A computed "
                  "point may only state numbers its evidence gives: round or scale in the query (round(x, 1), x / 1000000.0), "
@@ -788,7 +799,7 @@ def computed_problems(p, r, saved):
     if rows != c["result"] or cols != c["columns"] or T.render(cols, rows) != p["quote"]:
         return [f"{pid}: the result no longer reproduces from {c['inputs'][0]['path']}: recorded {p['quote']!r}, now "
                 f"{T.render(cols, rows)!r} (the file changed, or the record was edited by hand)"], True
-    extra = unsupported_numbers(p["point"], c, p.get("date", ""))
+    extra = unsupported_numbers(p["point"], c, p.get("date", ""), fetched_dates(c, r))
     if extra:
         bad.append(f"{pid}: {', '.join(extra)} in its statement is not in the result, the query's filters or the point's date")
     if p["status"] == "checked":
@@ -824,7 +835,8 @@ def cmd_reword(a):
     if facts:
         sys.exit(f"{a.id} is behind {', '.join(facts)}; correct the fact record first, or add a new point")
     if p.get("compute"):
-        extra = unsupported_numbers(a.point, p["compute"], p.get("date", ""))
+        rec = next((r for r in L.read_jsonl(L.RECORDS) if r["id"] == p["source_id"]), None)
+        extra = unsupported_numbers(a.point, p["compute"], p.get("date", ""), fetched_dates(p["compute"], rec))
         if extra:
             sys.exit(f"{', '.join(extra)} in the statement is not in the result ({p['quote']}), the query or the point's date")
         p["compute"].pop("check_sql", None), p["compute"].pop("check_inputs", None)     # the new wording needs its own second query

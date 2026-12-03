@@ -2599,6 +2599,92 @@ def test_rewriting_a_data_file_keeps_its_link_and_its_mode(e):
     assert os.path.islink(e.path("data/linked.jsonl")) and e.read("elsewhere/points.jsonl").count("\n") == 2
     assert os.stat(e.path("elsewhere/points.jsonl")).st_mode & 0o777 == 0o600
 
+def catalogue(rows, schema="v1.1"):
+    return json.dumps({"conformsTo": schema, "dataset": rows})
+
+
+def test_what_changed_between_two_copies_of_a_data_file(e):
+    rows = [{"identifier": f"d{n}", "title": f"Set {n}", "distribution": [{"u": 1, "m": "csv"}, {"u": 2}]} for n in range(1, 6)]
+    e.page("data.json", catalogue(rows))
+    e.add("data.json", "cat")
+    e.run("review.py", "cat", "--verification", "verified", "--summary", "A catalogue of five datasets.")
+    diff = lambda *args: e.run("q", "diff", "cat", "--at", "dataset", *args)
+    code, out = diff("--key", "identifier")
+    assert code != 0 and "has 1 saved copy" in out and "recapture.py cat" in out, out
+    later = [dict(r) for r in rows[1:]] + [{"identifier": "d6", "title": "Set 6", "distribution": []}]
+    later[0]["title"] = "Set 2, revised"                                        # d2 retitled
+    later[1]["distribution"] = [{"u": 2}, {"m": "csv", "u": 1}]                 # d3: the same parts in another order
+    e.page("data.json", catalogue(later, "3.0"))
+    res = recaptured(e.run("recapture.py", "cat")[1])
+    assert res["result"] == "changed", res
+    code, out = diff()
+    assert code == 0 and first_json(out)["key_candidates"] == ["identifier", "title"] and "--key" in first_json(out)["next"], out
+    d = first_json(diff("--key", "identifier", "--show", "title")[1])
+    assert (d["added"], d["removed"], d["changed"]) == (1, 1, 2) and d["from"]["rows"] == 5 and d["to"]["rows"] == 5, d
+    assert d["added_sample"] == [{"identifier": "d6", "title": "Set 6"}] and d["removed_sample"] == [{"identifier": "d1", "title": "Set 1"}], d
+    assert d["changed_by_column"] == {"title": 1, "distribution": 1} and d["changed_in_order_only"] == 1 and "--compare" in d["warning_order"], d
+    assert d["beside_the_rows"] == {"conformsTo": {"from": "v1.1", "to": "3.0"}} and d["to"]["file"] == res["new_copy"], d
+    d = first_json(diff("--key", "identifier", "--compare", "title")[1])
+    assert d["changed"] == 1 and "warning_order" not in d and d["compared"] == ["title"], d
+    assert "not a column of both copies" in diff("--key", "nope")[1]
+    line = d["record"]["removed"]                                               # the printed command records the figure
+    sql_text = line[line.index('--sql "') + 7:-1]
+    old, new = os.path.basename(d["from"]["file"]), os.path.basename(d["to"]["file"])
+    assert f'--table "a={old}::dataset" --table "b={new}::dataset"' in line and "EXCEPT" in sql_text, line
+    tables = ("--table", f"a={old}::dataset", "--table", f"b={new}::dataset")
+    code, out = e.run("points.py", "compute", "cat", *tables, "--point", "1 dataset left the catalogue between the two copies.",
+                      "--sql", sql_text, "--by", "reader-a")
+    assert code == 0 and first_json(out)["quote"] == "removed = 1", out
+    code, out = e.run("points.py", "review", "p001", "--status", "checked", "--by", "reader-b", *tables,
+                      "--sql", "SELECT count(*) AS gone FROM a WHERE identifier NOT IN (SELECT identifier FROM b)")
+    assert code == 0 and first_json(out)["status"] == "checked", out
+    import datetime
+    day = datetime.date.today()
+    written = f"{day.day} {day.strftime('%B %Y')}"
+    added = lambda text: e.run("points.py", "compute", "cat", *tables, "--point", text, "--by", "reader-a",
+                               "--sql", "SELECT count(*) AS added FROM (SELECT identifier FROM b EXCEPT SELECT identifier FROM a)")
+    code, out = added(f"In {day.year}, 1 dataset joined the catalogue.")            # the day a copy was fetched is not its year's data
+    assert code != 0 and f"{day.year} in the statement" in out, out
+    code, out = added(f"Between the copies fetched on {day.isoformat()} and on {written}, 1 dataset joined the catalogue.")
+    assert code == 0 and first_json(out)["id"] == "p002", out
+    assert "accept\nthe fetched date" in e.run("q", "points", "--blind", "p002")[1]
+    time.sleep(1.1)
+    e.page("data.json", catalogue(later[1:], "3.0"))                            # a third copy: the comparison of the first two stands
+    assert recaptured(e.run("recapture.py", "cat")[1])["result"] == "changed"
+    code, out = e.run("points.py", "check")
+    assert code == 0 and "POINT PROBLEMS: 0" in out and "STALE POINTS: 0" in out, out
+    d = first_json(diff("--key", "identifier")[1])                              # the default is now the two newest copies
+    assert (d["added"], d["removed"], d["from"]["file"]) == (0, 1, res["new_copy"]), d
+    d = first_json(diff("--key", "identifier", "--from", old, "--to", os.path.basename(d["to"]["file"]))[1])
+    assert (d["added"], d["removed"]) == (1, 2), d
+
+
+def test_a_diff_needs_a_key_that_names_one_row(e):
+    data_setup(e, {"one.csv": "id,name\n1,a\n2,b\n2,c\n,d\n", "two.csv": "id,name\n1,a\n2,b\n3,c\n"})
+    code, out = e.run("q", "diff", "own-scan", "--key", "id")
+    assert code != 0 and "--from and --to" in out, out                          # a folder of files: the two must be named
+    d = first_json(e.run("q", "diff", "own-scan", "--key", "id", "--from", "one.csv", "--to", "two.csv")[1])
+    assert d["key_problems"] == {"from": {"rows_without_a_key": 1, "keys_on_more_than_one_row": 1, "such_as": [2]}}, d
+    assert (d["added"], d["removed"], d["changed"]) == (1, 1, None) and "AS added_keys" in d["record"]["added"] and "changed" not in d["record"], d
+    d = first_json(e.run("q", "diff", "own-scan", "--key", "name", "--from", "one.csv", "--to", "two.csv")[1])
+    assert (d["added"], d["removed"], d["changed"]) == (0, 1, 1) and d["changed_by_column"] == {"id": 1}, d
+
+def test_recapture_of_a_batch_and_json_in_another_key_order(e):
+    e.page("a.json", json.dumps({"k": 1, "rows": [{"id": 1, "name": "a"}]}))
+    e.page("b.json", json.dumps({"k": 2}))
+    assert e.add("a.json", "cat-a", "--batch", "catalogs")[0] == 0 and e.add("b.json", "cat-b", "--batch", "catalogs")[0] == 0
+    e.add("page.html", "other")
+    code, out = e.run("recapture.py", "--batch", "catalogs", "--dry-run")
+    res = first_json(out)
+    assert code == 0 and res["would_request"] == 2 and res["sources"] == ["cat-a", "cat-b"], out
+    assert e.run("recapture.py", "--batch", "nothing")[0] != 0 and e.run("recapture.py", "--batch")[0] != 0
+    e.page("a.json", json.dumps({"rows": [{"name": "a", "id": 1}], "k": 1}, indent=2))     # the same content, keys in another order
+    e.page("b.json", json.dumps({"k": 3}))
+    out = [json.loads(l) for l in e.run("recapture.py", "--batch", "catalogs")[1].split("\n") if l.startswith("{")]
+    got = {o["id"]: o["result"] for o in out}
+    assert got == {"cat-a": "unchanged", "cat-b": "changed"} and "text" in next(o for o in out if o["id"] == "cat-a")["compared"], out
+    assert "tools/q diff cat-b" in e.run("q", "changes")[1]
+
 
 def main():
     only = sys.argv[1] if len(sys.argv) > 1 else ""
