@@ -136,7 +136,7 @@ The check proves a paragraph names its evidence, not that the paragraph says wha
 | `extra_fields` | Record keys beyond the standard ones that `check_records.py` accepts; the tools keep them when rewriting a record |
 | `index` set to `"custom"` | `build_index.py` writes only `index/open.md`, `index/requirements.md` and `index/timeline.md`; the archive builds `INDEX.md`, its theme pages and `data/sources.csv` itself |
 | `facts_sheet` | Path of the generated facts sheet (default `reports/facts-sheet.md`) |
-| `parties`, `party_groups` | The parties a requirement may apply to (`[{"code": "A", "name": "Agency A"}]`) and named sets of them (`{"all": ["A", "B"]}`) that `tracker.py add --applies-to` expands. Without `parties`, any name is accepted |
+| `parties`, `party_groups` | The parties a requirement may apply to (`[{"code": "A", "name": "Agency A"}]`) and named sets of them (`{"all": ["A", "B"]}`) that `tracker.py add --applies-to` expands. Without `parties`, any name without a comma is accepted. A group may not share a name with a party |
 | `synonyms` | Lists of words or phrases the archive's sources use for the same thing, such as `["site", "host", "website"]`. A search or brief for one also matches the others; results are still ordered by the words the question itself used. Add a group when a brief misses a fact you know is there |
 | `site_skip`, `lint_skip`, `docs_skip`, `tables` | Pages left out of the site; files left out of the report check; files left out of the link check; CSVs loaded as tables |
 | `data_max_mb`, `data_max_rows` | Largest data file `tools/tables.py` loads for `tools/q data` and computed points (defaults 50 and 1,000,000) |
@@ -193,7 +193,7 @@ Who must do what by when, and what the evidence shows each party has done. Gener
 | `applies_to`, `set_by` | Party codes, from `archive.json` `parties` when the archive lists them; who set it (optional for a requirement) |
 | `due`, `due_basis`, `due_note` | `YYYY`, `YYYY-MM` or `YYYY-MM-DD`; `stated` in the source or `computed` from it, with the working |
 | `marks` | One per party at most: `party`, `state`, `point_id` (or `searched` for `not-found`), `as_of`, `note` |
-| `history` | Marks that were replaced, with the day |
+| `history` | Marks that were replaced or removed, with the day |
 | `status`, `closed_reason` | `open` or `closed` (superseded, withdrawn, finished) |
 
 | State | Means | Rests on |
@@ -205,6 +205,9 @@ Who must do what by when, and what the evidence shows each party has done. Gener
 | no evidence | No mark. Worked out, not stored | |
 
 - A mark whose point is not yet checked is a lead and is shown with `?`.
+- `due_basis` is `stated` unless `--due-basis computed` is given.
+- Parties in `archive.json`: `"parties": [{"code": "EPA", "name": "Environmental Protection Agency"}, {"code": "GSA"}], "party_groups": {"both": ["EPA", "GSA"]}`. Once the list exists, every party of every record must be on it: add the names already in use when you add the list.
+- A topic page or report that cites `[r001]` may give the figures and dates in the record's text, its due date, the points that state it and the points behind its marks.
 - Overdue is worked out on the day it is read: the record is open, the last day `due` covers has passed, and the party's mark is neither `met` nor `claimed`. A late `claimed` is not shown as overdue; replace it with `met` or `not-met` when evidence arrives.
 - A plan, a budget request or a proposal is not a commitment. Record one only when the quoted words promise the thing, and word `text` no more strongly than the quotation.
 - A requirement that was replaced is closed with the reason and the new one recorded apart; the points of both can be linked as a conflict (see "A rule that changed between versions").

@@ -30,6 +30,7 @@ import fnmatch, glob, os, re, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lib as L
+import tracker as TR
 import points as PT
 
 CITE = re.compile(r"\[((?:[fpqcr]\d{3,})(?:\s*,\s*[fpqcr]\d{3,})*)\](?!\()")
@@ -108,7 +109,7 @@ def corpora():
         by[q["id"]] = " ".join([q["question"], q.get("why", ""), q.get("would_settle", ""), q.get("answer", "")])
     for c in L.read_jsonl(L.CONFLICTS):                     # citing a conflict covers the points it links
         by[c["id"]] = " ".join([c["about"], c.get("resolution", "")] + [by.get(p, "") for p in c.get("point_ids", [])])
-    for r in L.read_jsonl(L.REQUIREMENTS):                  # citing a requirement covers the points behind it and its marks
+    for r in TR.load():                  # citing a requirement covers the points behind it and its marks
         marks = [f"{m['party']} {m['state']} {m.get('as_of', '')} {m.get('searched', '')} {m.get('note', '')} "
                  + by.get(m.get("point_id"), "") for m in r.get("marks", [])]
         by[r["id"]] = " ".join([r["text"], r.get("due", ""), r.get("due_note", ""), " ".join(r["applies_to"])]

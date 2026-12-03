@@ -1342,7 +1342,8 @@ def test_requirement_lifecycle_and_rules(e):
     assert c["id"] == "r002" and c["set_by"] == "A" and c["now"] == {"A": "no evidence"}, c
     code, out = e.run("tracker.py", "mark", "r001", "D", "--state", "met", "--point", "p001")
     assert code != 0 and "does not apply to 'D'" in out, out
-    assert "needs a key point" in e.run("tracker.py", "mark", "r001", "A", "--state", "claimed")[1]
+    assert "claimed needs --point" in e.run("tracker.py", "mark", "r001", "A", "--state", "claimed")[1]
+    assert e.run("tracker.py", "mark", "r001", "A", "--state", "met", "--point", "p001", "--as-of", "2026-13-45")[0] != 0
     assert "says where it looked" in e.run("tracker.py", "mark", "r001", "A", "--state", "not-found")[1]
     assert e.run("tracker.py", "mark", "r001", "A", "--state", "not-found", "--searched", "x", "--point", "p001")[0] != 0
     m = first_json(e.run("tracker.py", "mark", "r001", "A", "--state", "met", "--point", "p001", "--as-of", "2020-01-15")[1])
@@ -1360,11 +1361,48 @@ def test_requirement_lifecycle_and_rules(e):
     assert "due" not in first_json(e.run("tracker.py", "set-due", "r002", "none")[1])
     d = first_json(e.run("tracker.py", "close", "r002", "--reason", "Withdrawn.")[1])
     assert d["status"] == "closed" and d["closed"], d
+    assert "is closed (Withdrawn.)" in e.run("tracker.py", "mark", "r002", "A", "--state", "met", "--point", "p001")[1]
+    assert e.run("tracker.py", "close", "r002", "--reason", "Again.")[0] != 0
+    assert first_json(req(e, text="We will publish.", kind="commitment", to="A")[1])["id"] == "r003"     # closed: may be recorded anew
+    e.run("tracker.py", "close", "r003", "--reason", "Trial.")
+    code, out = e.run("tracker.py", "set-due", "r001", "2999-12-31", "--due-basis", "computed")
+    assert code != 0 and "--due-note" in out, out
     assert first_json(e.run("tracker.py", "reopen", "r002")[1]).get("closed_reason") is None
-    assert "REQUIREMENT PROBLEMS: 0 (requirements 2, open 2)" in e.run("tracker.py", "check")[1]
+    assert "REQUIREMENT PROBLEMS: 0 (requirements 3, open 2)" in e.run("tracker.py", "check")[1]
     e.run("points.py", "review", "p001", "--status", "rejected", "--by", "reader-b")     # the evidence goes: the check says so
     code, out = e.run("tracker.py", "check")
     assert code == 1 and "r001: rests on rejected point p001" in out and "mark for A: rests on rejected point p001" in out, out
+    assert e.run("tracker.py", "unmark", "r001", "A")[0] == 0                   # a record with a problem can still be put right
+    assert first_json(e.run("tracker.py", "close", "r001", "--reason", "Its point was rejected.")[1])["status"] == "closed"
+
+
+def test_a_requirement_line_that_cannot_be_read_stops_nothing(e):
+    e.add_verified()
+    point(e)
+    req(e, "--due", "2999-02")
+    good = e.read("data/requirements.jsonl")
+    bad = [{"id": "r002", "kind": "requirement", "text": ["a"], "status": "open", "applies_to": ["A"], "point_ids": ["p001"], "added": "2026-01-01"},
+           {"id": "r003", "kind": "requirement", "text": "T.", "status": "open", "applies_to": "A", "point_ids": ["p001"], "added": "2026-01-01"},
+           {"id": "r004", "kind": "requirement", "text": "T.", "status": "open", "applies_to": ["A"], "point_ids": ["p001"], "added": "2026-01-01",
+            "due": 2027, "marks": None},
+           {"id": "r005", "kind": "requirement", "text": "T.", "status": "open", "applies_to": ["A"], "point_ids": ["p001"], "added": "2026-01-01",
+            "marks": [{"state": "met"}]},
+           {"kind": "requirement"}, [1], json.loads(good)]
+    e.write("data/requirements.jsonl", good + "".join(json.dumps(b) + "\n" for b in bad))
+    code, out = e.run("tracker.py", "check")
+    assert code == 1 and "REQUIREMENT PROBLEMS: 7 (requirements 8, open 6)" in out and "r002: line 2: text must be text" in out \
+        and "?: line 7: not a JSON object" in out and "r001: id must be unique" in out, out
+    rows = first_json(e.run("q", "requirements")[1])["rows"]                    # the readable record still serves every tool
+    assert [r["id"] for r in rows] == ["r001"] and rows[0]["days_left"] > 0, rows
+    assert e.run("build_index.py")[0] == 0 and e.run("check_reports.py")[0] == 0 and e.run("topics.py", "check")[0] == 0
+    assert "cannot be read" in e.run("tracker.py", "close", "r003", "--reason", "x")[1]
+    assert first_json(req(e, text="Another.")[1])["id"] == "r006"
+    two = dict(json.loads(good), marks=[{"party": "A", "state": "met", "point_id": "p001", "as_of": "2026-01-01"},
+                                        {"party": "A", "state": "not-met", "point_id": "p001", "as_of": "2026-01-02"}])
+    e.write("data/requirements.jsonl", json.dumps(two) + "\n")                  # two marks for one party: every view takes the first
+    e.run("build_index.py")
+    assert first_json(e.run("q", "grid")[1])["rows"][0]["A"] == "met? [p001]" and "| r001 | met? [p001] |" in e.read("index/requirements.md")
+    assert "one mark for each party" in e.run("tracker.py", "check")[1]
 
 
 def test_requirement_parties_come_from_the_archive_list(e):
@@ -1376,11 +1414,17 @@ def test_requirement_parties_come_from_the_archive_list(e):
     assert code == 0 and first_json(out)["applies_to"] == ["A", "B", "C"], out   # a group expands; nobody twice
     code, out = req(e, text="Other.", to="A,Z")
     assert code != 0 and "unknown party 'Z'" in out and "groups: big" in out, out
+    assert first_json(e.run("q", "search", "Agency", "--kind", "requirement")[1])["hits"][0]["heading"] == "r001"     # found by a party's name
     e.run("tracker.py", "mark", "r001", "A", "--state", "met", "--point", "p001")
     e.run("build_index.py")
     page = e.read("index/requirements.md")
     assert "| r001 | met? [p001] | no evidence | no evidence |" in page and "A: Agency A." in page, page
-    assert "1 open: [index/requirements.md]" in e.read("INDEX.md")
+    assert "1 open: [index/requirements.md]" in e.read("INDEX.md") and "\n.\n" not in page
+    e.write("archive.json", json.dumps(dict(CONFIG, parties=["A", "big"], party_groups={"big": ["A"]})))
+    assert "both a party and a group" in req(e, text="Third.", to="A")[1]
+    e.write("archive.json", json.dumps(CONFIG))
+    code, out = req(e, text="Fourth.", to="id")
+    assert code != 0 and "is not one of id, due, requirement" in out, out
 
 
 def test_requirements_are_queryable_and_indexed(e):
@@ -1395,8 +1439,9 @@ def test_requirements_are_queryable_and_indexed(e):
     rows = first_json(e.run("q", "requirements")[1])["rows"]
     assert [r["id"] for r in rows] == ["r001", "r002", "r003"], rows            # soonest due first, undated last
     assert rows[0]["parties"] == {"A": "met [p001]", "B": "not-met [p001], overdue", "C": "no evidence, overdue"}, rows[0]
-    assert rows[0]["overdue"] == ["B", "C"] and "days_left" not in rows[0] and "days_left" not in rows[1] and rows[0]["point_ids"] == ["p001"]
-    assert [r["id"] for r in first_json(e.run("q", "requirements", "--overdue")[1])["rows"]] == ["r001"]
+    assert rows[0]["overdue"] == ["B", "C"] and "days_left" not in rows[0] and rows[1]["days_left"] > 300000 and "days_left" not in rows[2] and rows[0]["point_ids"] == ["p001"]
+    late = first_json(e.run("q", "requirements", "--overdue")[1])["rows"]
+    assert [r["id"] for r in late] == ["r001"] and list(late[0]["parties"]) == ["B", "C"], late
     assert first_json(e.run("q", "requirements", "--overdue", "--party", "A")[1])["rows"] == []
     assert [r["id"] for r in first_json(e.run("q", "requirements", "--party", "D")[1])["rows"]] == ["r002"]
     assert [r["id"] for r in first_json(e.run("q", "requirements", "--due-before", "2021-01-01")[1])["rows"]] == ["r001"]

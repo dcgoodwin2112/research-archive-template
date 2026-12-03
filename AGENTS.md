@@ -150,8 +150,9 @@ tools/q grid --md
 ```
 
 - `--point` is the key point that states the duty; record it from the source first. `--kind commitment` is one party's own promise: quote words that promise ("will", "commits to"), not a plan, a request or a proposal.
-- `--applies-to` takes party codes and group names from `archive.json` (`parties`, `party_groups`). A date you worked out from the text ("within 90 days of issue") is `--due-basis computed --due-note "the working"` and prints with `~`.
+- `--applies-to` takes party codes and group names from `archive.json` (`parties`, `party_groups`), separated by commas. A date you worked out from the text ("within 90 days of issue") is `--due-basis computed --due-note "the working"` and prints with `~`.
 - States: `met` (you hold or measured the thing itself), `claimed` (the party says so), `not-met` (evidence that it has not), `not-found` (you looked; say where). The first three need a key point about that party; until it is checked the cell shows `?` and is a lead. Never mark from memory, and never mark `met` on the party's word.
+- A closed record takes no marks (`reopen` first) and leaves `tools/q grid` (`--all` shows it).
 - "Overdue" and "no evidence" are worked out when read, never stored: `tools/q requirements --overdue`, `tools/q changes`.
 - Cite a record in a topic page or report as `[r001]`. Other commands (`unmark`, `set-due`, `close`): `tools/tracker.py --help`.
 

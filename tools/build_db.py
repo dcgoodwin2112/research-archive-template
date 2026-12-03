@@ -282,21 +282,23 @@ def main():
         db.execute("INSERT INTO conflicts VALUES (?,?,?,?,?,?)",
                    (x["id"], x["about"], x["status"], x.get("resolution", ""), x.get("added"), x.get("closed", "")))
         db.executemany("INSERT INTO conflict_points VALUES (?,?)", [(x["id"], i) for i in x["point_ids"]])
-    requirements = L.read_jsonl(L.REQUIREMENTS)
+    requirements, party_names = TR.load(), TR.labels()
     for x in requirements:
         db.execute("INSERT INTO requirements VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
                    (x["id"], x["kind"], x["text"], x["status"], x.get("theme", ""), x.get("set_by", ""), x.get("due", ""),
                     TR.due_end(x["due"]) if x.get("due") else "", x.get("due_basis", ""), x.get("due_note", ""),
                     x.get("added"), x.get("closed", ""), x.get("closed_reason", "")))
         db.executemany("INSERT INTO requirement_points VALUES (?,?)", [(x["id"], i) for i in x["point_ids"]])
-        marks = {m["party"]: m for m in x.get("marks", [])}
+        marks = {}
+        for m in x.get("marks", []):        # one mark for each party; a second is a problem tracker.py check reports
+            marks.setdefault(m["party"], m)
         for n, p in enumerate(x["applies_to"]):
             m = marks.get(p, {})
             db.execute("INSERT INTO requirement_parties VALUES (?,?,?,?,?,?,?,?,?)",
                        (x["id"], p, n, m.get("state", ""), m.get("point_id", ""), m.get("as_of", ""), m.get("searched", ""),
                         m.get("note", ""), m.get("added", "")))
         add_doc("requirement", None, "data/requirements.jsonl", x["id"], "own", 0, x["status"] + " " + x["kind"],
-                "\n\n".join(t for t in (x["text"], "Applies to: " + ", ".join(x["applies_to"]),
+                "\n\n".join(t for t in (x["text"], "Applies to: " + ", ".join(p + (f" ({party_names[p]})" if party_names.get(p, p) != p else "") for p in x["applies_to"]),
                                         "Due " + TR.due_text(x) if x.get("due") else "", x.get("due_note"),
                                         x.get("closed_reason")) if t))
     if os.path.isfile(L.SHEET_TEMPLATE):

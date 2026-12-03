@@ -395,7 +395,7 @@ def out(obj, md=False, cols=None, width=None):
                 v = v if isinstance(v, str) else "" if v is None else json.dumps(v, ensure_ascii=False) if isinstance(v, (list, dict)) else str(v)
                 v = v.replace("|", "\\|").replace("\n", " ")
                 return v[:width - 1] + "…" if width and len(v) > width else v
-            print("| " + " | ".join(cols) + " |")
+            print("| " + " | ".join(c.replace("|", "\\|") for c in cols) + " |")
             print("|" + "---|" * len(cols))
             cut = False
             for r in rows:
@@ -698,11 +698,8 @@ def req_rows(db, where=(), args=(), today=None):
             if late and x["state"] not in ("met", "claimed"):
                 c["overdue"] = True
             d["cells"][x["party"]] = c
-        if r["status"] == "open" and L.DATE.match(r["due_end"] or "") and not late:
-            try:
-                d["days_left"] = (datetime.date.fromisoformat(r["due_end"]) - datetime.date.fromisoformat(today)).days
-            except ValueError:              # 2027-02-31: the end of a month written as day 31
-                pass
+        if r["status"] == "open" and r["due_end"] and not late:
+            d["days_left"] = (datetime.date.fromisoformat(r["due_end"]) - datetime.date.fromisoformat(today)).days
         res.append(d)
     return res
 
@@ -735,6 +732,8 @@ def requirements(db, a):
         late = [p for p, c in cells.items() if c.get("overdue")]
         if a.overdue and not late:
             continue
+        if a.overdue:                       # the parties that are late; the rest are in tools/q grid
+            cells = {p: cells[p] for p in late}
         d["parties"] = {p: cell_text(c) for p, c in cells.items()}
         for p, c in cells.items():          # where someone looked and found nothing is part of the answer
             if c.get("searched"):
@@ -825,7 +824,7 @@ def changes(db, a):
     for d in req_rows(db, ["status = 'open'", "due <> ''", "due_end <= ?"], [soon]):
         open_ = [p for p, c in d["cells"].items() if c["state"] not in ("met", "claimed")]
         if open_:
-            when = f"in {d['days_left']} days" if "days_left" in d else "overdue"
+            when = f"in {d['days_left']} day{'' if d['days_left'] == 1 else 's'}" if "days_left" in d else "overdue"
             owed.append(f"- {d['id']} due {due_text(d)} ({when}): {d['text']} Not met or claimed: {', '.join(open_)}")
     if owed:
         sec.append(f"\n## Requirements due within 30 days or overdue ({len(owed)})\n" + "\n".join(owed))
@@ -1198,7 +1197,7 @@ def main():
             for r in res["rows"]:
                 r["due"] = due_text(r)
                 r["parties"] = "; ".join(f"{p}: {c}" for p, c in r["parties"].items())
-        out(res, a.md, cols=("id", "kind", "due", "text", "parties") if a.md else None)
+        out(res, a.md, cols=("id", "kind", "status", "due", "text", "parties") if a.md else None)
     elif a.cmd == "grid":
         res = grid(db, a)
         out(res if not a.md else {"rows": res["rows"]}, a.md)

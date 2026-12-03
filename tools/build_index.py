@@ -54,7 +54,7 @@ def build():
            f"**unreviewed:** {sum(r['verification'] == 'unreviewed' for r in recs)}",
            f"- **Open:** {sum(q['status'] == 'open' for q in L.read_jsonl(L.QUESTIONS))} questions, "
            f"{sum(c['status'] == 'open' for c in L.read_jsonl(L.CONFLICTS))} conflicts: [index/open.md](index/open.md)",
-           f"- **Requirements and commitments:** {sum(r['status'] == 'open' for r in L.read_jsonl(L.REQUIREMENTS))} open: "
+           f"- **Requirements and commitments:** {sum(r['status'] == 'open' for r in TR.load())} open: "
            "[index/requirements.md](index/requirements.md); what is due: `tools/q requirements --overdue`",
            "- **Timeline:** [index/timeline.md](index/timeline.md); recent changes: `tools/q changes`",
            "- **Search:** `tools/q brief \"question\"`; a number to quote: [reports/facts-sheet.md](reports/facts-sheet.md)\n",
@@ -135,7 +135,7 @@ def build():
 
 def requirements_page(cfg, pts):
     """index/requirements.md. Stored states only: what is overdue depends on the day it is read (tools/q grid)."""
-    rs = L.read_jsonl(L.REQUIREMENTS)
+    rs = TR.load()
     names = TR.labels()
     page = [HEAD, "# Requirements and commitments\n",
             "Who must do what by when, and what the evidence shows each party has done. Back to [INDEX.md](../INDEX.md). "
@@ -163,10 +163,12 @@ def requirements_page(cfg, pts):
         if not mine:
             continue
         page.append(f"\n## By party: {esc(theme) or 'no theme'}\n")
+        page.append("Requirements that apply to more than one party; `-` means it does not apply.\n")
         page.append("| Id | " + " | ".join(esc(p) for p in parties) + " |\n|---|" + "---|" * len(parties))
         page += [f"| {r['id']} | " + " | ".join(esc(cells(r).get(p, "-")) for p in parties) + " |" for r in mine]
-        if any(p in names for p in parties):
-            page.append("\n" + "; ".join(f"{p}: {esc(names[p])}" for p in parties if p in names and names[p] != p) + ".")
+        key = [f"{p}: {esc(names[p])}" for p in parties if names.get(p, p) != p]
+        if key:
+            page.append("\n" + "; ".join(key) + ".")
     closed = [r for r in rs if r["status"] != "open"]
     if closed:
         page.append("\n## Closed\n")

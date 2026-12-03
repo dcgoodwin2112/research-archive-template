@@ -93,7 +93,7 @@ def evidence():
     points = {p["id"]: p for p in L.read_jsonl(L.POINTS)}
     qs = {q["id"]: q for q in L.read_jsonl(L.QUESTIONS)}
     cs = {c["id"]: c for c in L.read_jsonl(L.CONFLICTS)}
-    rs = {r["id"]: r for r in L.read_jsonl(L.REQUIREMENTS)}
+    rs = {r["id"]: r for r in TR.load()}
     return facts, points, qs, cs, rs
 
 
@@ -134,6 +134,8 @@ def check_page(path, ev):
             loose = [x for x in rs[i]["point_ids"] if points.get(x, {}).get("status") != "checked"]
             if loose:
                 warn.append(f"{rel}: {i} rests on {', '.join(loose)}, not checked yet")
+            if rs[i]["status"] != "open":
+                warn.append(f"{rel}: {i} is closed ({rs[i].get('closed_reason', '')})")
     return bad, warn, list(dict.fromkeys(ids))
 
 

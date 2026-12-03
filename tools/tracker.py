@@ -21,7 +21,7 @@ Rules (the commands refuse, check reports):
   there is no mark), and are never stored.
 - A due date worked out from the text ("within 90 days") is recorded as computed, with the working in --due-note.
 """
-import argparse, json, os, re, sys
+import argparse, calendar, copy, datetime, json, os, re, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lib as L
@@ -52,11 +52,56 @@ def save(rs):
     L.write_jsonl(L.REQUIREMENTS, [clean(r) for r in rs])
 
 
+STR = ("id", "kind", "text", "status", "theme", "set_by", "due", "due_basis", "due_note", "added", "closed", "closed_reason")
+RESERVED = ("id", "due", "requirement")     # column names of tools/q grid
+
+
+def shape(r):
+    """Why a line cannot be read as a requirement at all ("" when it can). The other tools skip such a line; check reports it."""
+    if not isinstance(r, dict):
+        return "not a JSON object"
+    for k in STR:
+        if k in r and not isinstance(r[k], str):
+            return f"{k} must be text"
+    for k in ("id", "kind", "text", "status", "added"):
+        if not r.get(k):
+            return f"missing {k}"
+    for k in ("applies_to", "point_ids"):
+        if not isinstance(r.get(k), list) or not r[k] or not all(isinstance(x, str) and x for x in r[k]):
+            return f"{k} must be a list of names"
+    for k in ("marks", "history"):
+        if k in r and not (isinstance(r[k], list) and all(
+                isinstance(m, dict) and all(isinstance(v, str) for v in m.values()) and m.get("party") and m.get("state") for m in r[k])):
+            return f"{k} must be a list of marks, each with a party and a state, all text"
+    return ""
+
+
+def load():
+    """The requirements the other tools can use: lines that read as one, each id once. tracker.py check reports the rest."""
+    out, seen = [], set()
+    for r in L.read_jsonl(L.REQUIREMENTS):
+        if not shape(r) and r["id"] not in seen:
+            seen.add(r["id"])
+            out.append(r)
+    return out
+
+
+def real(date):
+    try:
+        return bool(datetime.date.fromisoformat(date))
+    except (TypeError, ValueError):
+        return False
+
+
 def vocabulary():
     """(party codes or None when the archive lists none, groups) from archive.json "parties" and "party_groups"."""
     cfg = L.config()
     parties = [p["code"] if isinstance(p, dict) else p for p in cfg.get("parties", [])]
-    return (set(parties) if parties else None), cfg.get("party_groups", {})
+    groups = cfg.get("party_groups", {})
+    clash = sorted(set(parties) & set(groups))
+    if clash:
+        sys.exit(f"archive.json: {', '.join(clash)} is both a party and a group in party_groups; rename one")
+    return (set(parties) if parties else None), groups
 
 
 def labels():
@@ -79,7 +124,9 @@ def expand(names):
 
 def due_end(due):
     """The last day a due date covers, as YYYY-MM-DD text that compares with a date: 2027 is the end of 2027."""
-    return due + ("-12-31" if len(due) == 4 else "-31" if len(due) == 7 else "")
+    if len(due) == 7:
+        return f"{due}-{calendar.monthrange(int(due[:4]), int(due[5:]))[1]:02d}"
+    return due + ("-12-31" if len(due) == 4 else "")
 
 
 def due_text(r):
@@ -119,11 +166,10 @@ def problems(rs):
     points = {p["id"]: p for p in L.read_jsonl(L.POINTS)}
     known, _ = vocabulary()
     bad, seen = [], set()
-    for r in rs:
-        rid = r.get("id", "?")
-        miss = [k for k in ("id", "kind", "text", "status", "applies_to", "point_ids", "added") if not r.get(k)]
-        if miss:
-            bad.append(f"{rid}: missing {', '.join(miss)}")
+    for n, r in enumerate(rs, 1):
+        rid = r.get("id", "?") if isinstance(r, dict) and isinstance(r.get("id", "?"), str) else "?"
+        if shape(r):
+            bad.append(f"{rid}: line {n}: {shape(r)}")
             continue
         if not re.fullmatch(r"r\d{3,}", rid) or rid in seen:
             bad.append(f"{rid}: id must be unique and look like r001")
@@ -139,6 +185,9 @@ def problems(rs):
             bad.append(f"{rid}: unknown theme {r['theme']!r}")
         if len(set(r["applies_to"])) != len(r["applies_to"]):
             bad.append(f"{rid}: a party is listed twice")
+        for p in r["applies_to"]:
+            if "," in p or p in RESERVED:
+                bad.append(f"{rid}: party {p!r}: a party name has no comma and is not one of {', '.join(RESERVED)}")
         for p in r["applies_to"] + ([r["set_by"]] if r.get("set_by") else []):
             if known is not None and p not in known:
                 bad.append(f"{rid}: unknown party {p!r}")
@@ -150,7 +199,7 @@ def problems(rs):
             elif points[p].get("status") == "rejected":
                 bad.append(f"{rid}: rests on rejected point {p}")
         if r.get("due"):
-            if not DUE.match(r["due"]):
+            if not DUE.match(r["due"]) or (len(r["due"]) == 10 and not real(r["due"])):
                 bad.append(f"{rid}: due {r['due']!r} is not YYYY, YYYY-MM or YYYY-MM-DD")
             if r.get("due_basis") not in BASIS:
                 bad.append(f"{rid}: due_basis must be stated or computed")
@@ -170,11 +219,13 @@ def problems(rs):
             elif m["state"] == "not-found":
                 if not m.get("searched") or m.get("point_id"):
                     bad.append(f"{rid}: mark for {who}: not-found says where it looked (searched) and has no point")
-            elif m.get("point_id") not in points:
-                bad.append(f"{rid}: mark for {who}: needs a key point (unknown point {m.get('point_id')})")
+            elif not m.get("point_id"):
+                bad.append(f"{rid}: mark for {who}: {m['state']} needs --point, the key point that shows it")
+            elif m["point_id"] not in points:
+                bad.append(f"{rid}: mark for {who}: unknown point {m['point_id']}")
             elif points[m["point_id"]].get("status") == "rejected":
                 bad.append(f"{rid}: mark for {who}: rests on rejected point {m['point_id']}")
-            if not L.DATE.match(m.get("as_of", "")):
+            if not real(m.get("as_of", "")):
                 bad.append(f"{rid}: mark for {who}: as_of must be YYYY-MM-DD")
     return bad
 
@@ -214,24 +265,30 @@ def main():
     sub.add_parser("check")
     a = ap.parse_args()
     rs = L.read_jsonl(L.REQUIREMENTS)
+    before = set(problems(copy.deepcopy(rs)))
     if a.cmd == "check":
         bad = problems(rs)
         for b in bad:
             print(b)
-        print(f"REQUIREMENT PROBLEMS: {len(bad)} (requirements {len(rs)}, open {sum(r.get('status') == 'open' for r in rs)})")
+        print(f"REQUIREMENT PROBLEMS: {len(bad)} (requirements {len(rs)}, open {sum(isinstance(r, dict) and r.get('status') == 'open' for r in rs)})")
         sys.exit(1 if bad else 0)
     if a.cmd == "add":
-        n = max([int(r["id"][1:]) for r in rs if re.fullmatch(r"r\d+", r.get("id", ""))] or [0]) + 1
+        n = max([int(r["id"][1:]) for r in rs if isinstance(r, dict) and re.fullmatch(r"r\d+", str(r.get("id", "")))] or [0]) + 1
         parties = expand([x.strip() for v in a.applies_to for x in v.split(",") if x.strip()])
         r = {"id": f"r{n:03d}", "kind": a.kind, "text": a.text.strip(), "status": "open", "theme": a.theme,
              "set_by": a.set_by or (parties[0] if a.kind == "commitment" and len(parties) == 1 else None),
              "applies_to": parties, "point_ids": a.point, "due": a.due,
              "due_basis": a.due_basis or ("stated" if a.due else None), "due_note": a.due_note, "added": L.TODAY}
-        if any(x["text"].strip().lower() == r["text"].lower() and x["kind"] == r["kind"] for x in rs):
-            sys.exit("this requirement is already recorded")
+        same = [x["id"] for x in load() if x["text"].strip().lower() == r["text"].lower() and x["kind"] == r["kind"] and x["status"] == "open"]
+        if same:
+            sys.exit(f"this {a.kind} is already recorded as {same[0]}")
         rs.append(r)
     else:
-        r = find(rs, a.id)
+        r = find([x for x in rs if isinstance(x, dict)], a.id)
+        if shape(r):
+            sys.exit(f"{a.id} cannot be read ({shape(r)}): correct the line in data/requirements.jsonl first")
+        if r["status"] == "closed" and a.cmd in ("mark", "close"):
+            sys.exit(f"{r['id']} is closed ({r.get('closed_reason', '')}); reopen it first: tools/tracker.py reopen {r['id']}")
         if a.cmd in ("mark", "unmark"):
             if a.party not in r["applies_to"]:
                 sys.exit(f"{r['id']} does not apply to {a.party!r}; it applies to {', '.join(r['applies_to'])}")
@@ -248,15 +305,19 @@ def main():
                     r.pop(k, None)
             else:
                 r.update(due=a.due, due_basis=a.due_basis or r.get("due_basis") or "stated")
-                if a.due_note or r["due_basis"] == "stated":
-                    r["due_note"] = a.due_note
+                if r["due_basis"] == "computed" and not a.due_note:
+                    sys.exit("a computed due date needs --due-note with the working for the new date")
+                r["due_note"] = a.due_note
         elif a.cmd == "close":
             r.update(status="closed", closed=L.TODAY, closed_reason=a.reason.strip())
         else:
             r.update(status="open")
             for k in ("closed", "closed_reason"):
                 r.pop(k, None)
-    bad = [b for b in problems(rs) if b.startswith(r["id"] + ":")]
+    tidy = clean(r)                         # options left out are absent, not empty
+    r.clear()
+    r.update(tidy)
+    bad = [b for b in problems(rs) if b.startswith(r["id"] + ":") and b not in before]     # only what this command brought in
     if bad:
         sys.exit("not saved: " + "; ".join(bad))
     save(rs)
