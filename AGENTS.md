@@ -112,7 +112,7 @@ python3 -I tools/points.py compute <id> --point "One statement." --sql "SELECT .
 
 ### What changed in a data file
 
-A data file that is published again and again (a catalogue, a monthly table) is one source: add its address once, and `python3 -I tools/recapture.py <id>` keeps a dated copy each time it has changed. For a set, add them with one `--batch <name>` and run `python3 -I tools/recapture.py --batch <name>` (`--dry-run` first: it prints the number of requests).
+A data file that is published again and again (a catalogue, a monthly table) is one source: add its address once, and `python3 -I tools/recapture.py <id>` keeps a dated copy each time it has changed. For a set, add them with one `--batch <name>` and run `python3 -I tools/recapture.py --batch <name>` (`--dry-run` first: it prints the number of requests). A copy you already hold, such as an earlier one from a web archive, joins the source with `python3 -I tools/recapture.py <id> --from-file <file> --fetched YYYY-MM-DD` (the day it was captured); say where it came from in the record.
 
 ```bash
 tools/q diff <id> --at dataset                              # without --key: the columns that could identify a row

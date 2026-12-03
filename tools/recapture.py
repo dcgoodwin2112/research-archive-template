@@ -3,6 +3,9 @@
 
 Usage: python3 -I tools/recapture.py <id> [<id> ...]
        python3 -I tools/recapture.py --batch <name> [--dry-run]     every source added with that --batch
+       python3 -I tools/recapture.py <id> --from-file PATH --fetched YYYY-MM-DD    no request: another copy of the same
+           file that a person saved (an earlier one from a web archive, say), kept beside the others with the day it
+           was captured. It is marked as placed by hand, and tools/q diff then compares it with the other copies.
 
 - --dry-run fetches nothing and prints how many requests the run would make: say the number before a run of many.
 
@@ -47,8 +50,50 @@ def text_of(path):
     return X.html_text(raw, path) if k == "html" else X.plain_text(raw, path)
 
 
+def by_hand(args):
+    """Keep a copy a person saved as one more copy of a single-file source."""
+    import re, shutil
+    opt = lambda name: args[args.index(name) + 1] if name in args and args.index(name) + 1 < len(args) else None
+    src, day = opt("--from-file"), opt("--fetched")
+    ids = [a for i, a in enumerate(args) if not a.startswith("-") and (i == 0 or args[i - 1] not in ("--from-file", "--fetched"))]
+    if len(ids) != 1 or not src or not day or not re.fullmatch(r"\d{4}-\d\d-\d\d", day):
+        sys.exit("usage: recapture.py <id> --from-file PATH --fetched YYYY-MM-DD (the day that copy was captured, not today)")
+    if not os.path.isfile(src):
+        sys.exit(f"no file {src}")
+    recs = L.read_jsonl(L.RECORDS)
+    r = next((x for x in recs if x["id"] == ids[0]), None)
+    local = [i["path"] for i in (r or {}).get("local", [])]
+    if not r or L.is_own(r) or len(local) != 1 or local[0].endswith("/") or not os.path.isfile(L.P(local[0])):
+        sys.exit(f"{ids[0]}: needs a record with exactly one saved file, present on disk")
+    old = L.P(local[0])
+    stem, ext = os.path.splitext(os.path.basename(old))
+    if os.path.splitext(src)[1].lower() not in ("", ext.lower()):
+        sys.exit(f"{src} is not a {ext} file like the saved copy; a copy of the same file keeps its format")
+    caps = r.setdefault("captures", [])
+    if not any(c["path"] == local[0] for c in caps):
+        caps.append({"path": local[0], "sha256": L.sha256(old), "fetched": datetime.date.fromtimestamp(os.path.getmtime(old)).isoformat()})
+    sha = L.sha256(src)
+    if any(c.get("sha256") == sha for c in caps):
+        sys.exit(f"{ids[0]} already holds this copy (the same bytes)")
+    name, n = f"{stem}.{day}", 2
+    while any(f.startswith(name + ".") for f in os.listdir(os.path.dirname(old))):
+        name, n = f"{stem}.{day}-{n}", n + 1
+    new = os.path.join(os.path.dirname(old), name + ext)
+    shutil.copyfile(src, new)
+    rel = os.path.relpath(new, L.ROOT)
+    caps.append({"path": rel, "fetched": day, "sha256": sha, "how": "saved by hand; not fetched by this tool"})
+    L.write_jsonl(L.RECORDS, [L.ordered(x) for x in recs])
+    captures.update()
+    stale = PT.recheck([r["id"]]).get(r["id"], {})
+    print(json.dumps({"id": r["id"], "result": "copy kept", "new_copy": rel, "captured": day, "points_gone": stale.get("gone", []),
+                      "note": "placed by hand: say in the record's summary or credibility note where the copy came from. "
+                              f"What differs: tools/q diff {r['id']}"}))
+
+
 def main():
     want, dry, batch = sys.argv[1:], False, None
+    if "--from-file" in want:
+        return by_hand(want)
     if "--dry-run" in want:
         want, dry = [w for w in want if w != "--dry-run"], True
     if "--batch" in want:

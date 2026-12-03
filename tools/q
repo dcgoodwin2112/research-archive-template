@@ -191,7 +191,8 @@ def diff(a):
             sys.exit("give both --from and --to (a part of each file's path), or neither for the two newest copies")
         elif len(cps) < 2:
             sys.exit(f"{a.id} has {len(cps)} saved cop{'y' if len(cps) == 1 else 'ies'} of one data file. A second comes from "
-                     f"python3 -I tools/recapture.py {a.id} when the file has changed; to compare two files of a source that "
+                     f"python3 -I tools/recapture.py {a.id} when the file has changed, or from a copy you hold: "
+                     f"recapture.py {a.id} --from-file PATH --fetched YYYY-MM-DD. To compare two files of a source that "
                      "holds several, name them with --from and --to")
         else:
             old, new = cps[-2]["path"], cps[-1]["path"]

@@ -2708,6 +2708,14 @@ def test_recapture_of_a_batch_and_json_in_another_key_order(e):
     got = {o["id"]: o["result"] for o in out}
     assert got == {"cat-a": "unchanged", "cat-b": "changed"} and "text" in next(o for o in out if o["id"] == "cat-a")["compared"], out
     assert "tools/q diff cat-b" in e.run("q", "changes")[1]
+    e.write("held/earlier.json", json.dumps({"k": 0, "rows": [{"id": 1, "name": "a"}, {"id": 9, "name": "z"}]}))    # a copy a person holds
+    code, out = e.run("recapture.py", "cat-a", "--from-file", e.path("held/earlier.json"), "--fetched", "2021-12-26")
+    res = first_json(out)
+    assert code == 0 and res["result"] == "copy kept" and res["new_copy"].endswith("page.2021-12-26.json"), out
+    d = first_json(e.run("q", "diff", "cat-a", "--at", "rows", "--key", "id")[1])
+    assert d["from"]["file"] == res["new_copy"] and d["from"]["fetched"] == "" and (d["added"], d["removed"]) == (0, 1), d    # the earlier day sorts first
+    assert "already holds this copy" in e.run("recapture.py", "cat-a", "--from-file", e.path("held/earlier.json"), "--fetched", "2021-12-26")[1]
+    assert e.run("recapture.py", "cat-a", "--from-file", e.path("held/earlier.json"))[0] != 0
     time.sleep(1.1)
     e.page("b.json", '{"k": 1, "k": 3}')                                        # a repeated key: stored, then compared as text, not as a reading of it
     assert recaptured(e.run("recapture.py", "cat-b")[1])["result"] == "changed"
