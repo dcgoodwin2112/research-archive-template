@@ -2492,6 +2492,12 @@ def test_statement_numbers_read_evidence_plainly_and_filters_in_any_form(e):
         later = q("x > 0", inputs=[{"path": "sources/alpha--scan/" + copy}])
         assert PT.unsupported_numbers("In 2026, 5 hosts refused.", later) == ["2026"], copy
     assert PT.unsupported_numbers("In 2026, 5 hosts refused.", q("x > 0", inputs=[{"path": "sources/own--scan/visits-2026-11-19.csv"}])) == []
+    two_copies = {"sql": "SELECT count(*) AS n FROM a", "inputs": [{"table": "a", "path": "s/page.json"}, {"table": "b", "path": "s/page.2026-12-03.json"}]}
+    held = {"captures": [{"path": "s/page.json", "fetched": "2026-11-19"}, {"path": "s/page.2026-12-03.json", "fetched": "2026-12-03"}]}
+    assert PT.fetched_dates(two_copies, held) == {"2026-11-19"}                           # a copy the query does not read lends no date
+    assert PT.fetched_dates(dict(two_copies, sql="SELECT count(*) AS n FROM a JOIN b ON a.k = b.k"), held) == {"2026-11-19", "2026-12-03"}
+    held["captures"][0]["how"] = "saved by hand; not fetched by this tool"
+    assert PT.fetched_dates(dict(two_copies, sql="SELECT 1 FROM a, b"), held) == {"2026-12-03"}
     named = q("x > 0", inputs=[{"path": "sources/own--pop/NST-EST2024-POP.xlsx"}])
     assert PT.unsupported_numbers("The 2024 file has 5 rows.", named) == []               # the year in the file's name
     assert PT.unsupported_numbers("The 2023 file has 5 rows.", named) == ["2023"]
@@ -2628,9 +2634,11 @@ def test_what_changed_between_two_copies_of_a_data_file(e):
     assert d["changed"] == 1 and "warning_order" not in d and d["compared"] == ["title"], d
     assert "not a column of both copies" in diff("--key", "nope")[1]
     line = d["record"]["removed"]                                               # the printed command records the figure
-    sql_text = line[line.index('--sql "') + 7:-1]
+    import shlex
+    words = shlex.split(line)                                                   # as a shell would read the printed line
+    sql_text = words[words.index("--sql") + 1]
     old, new = os.path.basename(d["from"]["file"]), os.path.basename(d["to"]["file"])
-    assert f'--table "a={old}::dataset" --table "b={new}::dataset"' in line and "EXCEPT" in sql_text, line
+    assert words[words.index("--table") + 1] == f"a={old}::dataset" and '"identifier"' in sql_text and "EXCEPT" in sql_text, line
     tables = ("--table", f"a={old}::dataset", "--table", f"b={new}::dataset")
     code, out = e.run("points.py", "compute", "cat", *tables, "--point", "1 dataset left the catalogue between the two copies.",
                       "--sql", sql_text, "--by", "reader-a")
@@ -2648,6 +2656,9 @@ def test_what_changed_between_two_copies_of_a_data_file(e):
     code, out = added(f"Between the copies fetched on {day.isoformat()} and on {written}, 1 dataset joined the catalogue.")
     assert code == 0 and first_json(out)["id"] == "p002", out
     assert "accept\nthe fetched date" in e.run("q", "points", "--blind", "p002")[1]
+    code, out = e.run("points.py", "compute", "cat", *tables, "--point", f"On {day.isoformat()} the catalogue listed 5 datasets.", "--by", "reader-a",
+                      "--sql", "SELECT count(*) AS n FROM a")                   # only the first copy is read, and both were fetched today
+    assert code == 0, out
     time.sleep(1.1)
     e.page("data.json", catalogue(later[1:], "3.0"))                            # a third copy: the comparison of the first two stands
     assert recaptured(e.run("recapture.py", "cat")[1])["result"] == "changed"
@@ -2666,6 +2677,19 @@ def test_a_diff_needs_a_key_that_names_one_row(e):
     d = first_json(e.run("q", "diff", "own-scan", "--key", "id", "--from", "one.csv", "--to", "two.csv")[1])
     assert d["key_problems"] == {"from": {"rows_without_a_key": 1, "keys_on_more_than_one_row": 1, "such_as": [2]}}, d
     assert (d["added"], d["removed"], d["changed"]) == (1, 1, None) and "AS added_keys" in d["record"]["added"] and "changed" not in d["record"], d
+    assert "1 key values added" in d["record"]["added"], d
+    assert "column name" in e.run("q", "diff", "own-scan", "--key", ",", "--from", "one.csv", "--to", "two.csv")[1]
+    e.write("sources/own--scan/n1.csv", "id,2023,group,j\n1,5,x,\"{\"\"a\"\": 1}\"\n2,6,y,z\n")
+    e.write("sources/own--scan/n2.csv", "id,2023,group,j\n1,7,x,\"{\"\"a\"\":1}\"\n2,6,y,z\n3,1,w,z\n")
+    e.run("captures.py", "update")
+    d = first_json(e.run("q", "diff", "own-scan", "--key", "id", "--from", "n1.csv", "--to", "n2.csv")[1])
+    assert d["changed"] == 1 and d["changed_sample"] == [{"row": 1, "columns": ["2023"]}] and "changed_in_order_only" not in d, d
+    import shlex
+    words = shlex.split(d["record"]["changed"])                                 # columns named 2023 and group survive the shell
+    code, out = e.run("points.py", *words[3:words.index("--by")], "--by", "reader-a", "--point", "1 row changed.", "--sql", words[-1])
+    assert code == 0 and first_json(out)["quote"] == "changed = 1", out
+    d = first_json(e.run("q", "diff", "own-scan", "--key", "id", "--from", "n1.csv", "--to", "n2.csv", "--compare", "j")[1])
+    assert d["changed"] == 1 and d["changed_sample"][0]["columns"] == "order or spacing only" and d["changed_in_order_only"] == 1, d
     d = first_json(e.run("q", "diff", "own-scan", "--key", "name", "--from", "one.csv", "--to", "two.csv")[1])
     assert (d["added"], d["removed"], d["changed"]) == (0, 1, 1) and d["changed_by_column"] == {"id": 1}, d
 
@@ -2684,6 +2708,12 @@ def test_recapture_of_a_batch_and_json_in_another_key_order(e):
     got = {o["id"]: o["result"] for o in out}
     assert got == {"cat-a": "unchanged", "cat-b": "changed"} and "text" in next(o for o in out if o["id"] == "cat-a")["compared"], out
     assert "tools/q diff cat-b" in e.run("q", "changes")[1]
+    time.sleep(1.1)
+    e.page("b.json", '{"k": 1, "k": 3}')                                        # a repeated key: stored, then compared as text, not as a reading of it
+    assert recaptured(e.run("recapture.py", "cat-b")[1])["result"] == "changed"
+    time.sleep(1.1)
+    e.page("b.json", '{"k": 3}')
+    assert recaptured(e.run("recapture.py", "cat-b")[1])["result"] == "changed"
 
 
 def main():

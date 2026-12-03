@@ -648,7 +648,8 @@ def _evidence(c, date=""):
 def fetched_dates(c, rec):
     """The days the copies a computed point reads were fetched, from the record. A copy a person attached by hand
     carries the day it was attached, not fetched, and lends none."""
-    paths = {i.get("path") for i in c.get("inputs", [])}
+    words = _sql_parts(c.get("sql", ""))[2]         # a table the query never names lends no date
+    paths = {i.get("path") for i in c.get("inputs", []) if re.search(rf"(?i)\b{re.escape(i.get('table', ''))}\b", words)}
     return {x["fetched"] for x in (rec or {}).get("captures", []) if x.get("path") in paths and ISO_DATE.fullmatch(x.get("fetched", "")) and not x.get("how")}
 
 

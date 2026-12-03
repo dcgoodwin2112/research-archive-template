@@ -184,7 +184,7 @@ def diff(a):
         sys.exit(f"no source {a.id!r}")
     try:
         files, cps = T.data_files(rec, L.Saved()), T.copies(rec)
-        fetched = {c["path"]: c.get("fetched", "") for c in rec.get("captures", [])}
+        fetched = {c["path"]: "" if c.get("how") else c.get("fetched", "") for c in rec.get("captures", [])}    # a copy placed by hand has no fetch date
         if a.old and a.new:
             old, new = T.pick(files, a.old), T.pick(files, a.new)
         elif a.old or a.new:
@@ -211,11 +211,17 @@ def diff(a):
                "columns_added": [c for c in ib["columns"] if c not in ia["columns"]],
                "columns_removed": [c for c in ia["columns"] if c not in ib["columns"]]}
         if not a.key:
-            whole = lambda t, c: run(f"SELECT count(*) = count(DISTINCT {q(c)}) AND count(*) = count({q(c)}) AS u FROM {t}")[0][0]
+            def whole(t, c):
+                try:
+                    return run(f"SELECT count(*) = count(DISTINCT {q(c)}) AND count(*) = count({q(c)}) AS u FROM {t}")[0][0]
+                except T.Refused:           # a value too long to read: not a key
+                    return False
             res["key_candidates"] = [c for c in shared if whole("a", c) and whole("b", c)]
             res["next"] = "name the column that identifies a row with --key COL (or COL,COL); the candidates hold a different value in every row of both copies"
             return print(json.dumps(res, ensure_ascii=False, indent=1))
         keys = [k.strip() for k in a.key.split(",") if k.strip()]
+        if not keys:
+            sys.exit("--key takes a column name, or several separated by commas")
         compare = [c.strip() for c in a.compare.split(",") if c.strip()] if a.compare else [c for c in shared if c not in keys]
         for c in keys + compare + ([a.show] if a.show else []):
             if c not in shared:
@@ -260,17 +266,22 @@ def diff(a):
             sel = ", ".join(f"a.{q(k)}" for k in keys) + (f", b.{q(a.show)}" if a.show else "") + "".join(f", a.{q(c)}, b.{q(c)}" for c in compare)
             per, order_only, sample, n0 = {c: 0 for c in compare}, 0, [], len(keys) + bool(a.show)
             for r in run(f"SELECT {sel} FROM a JOIN b ON {on} WHERE {differ} ORDER BY 1"):
-                real = [c for i, c in enumerate(compare) if norm(r[n0 + 2 * i]) != norm(r[n0 + 2 * i + 1])]
-                for i, c in enumerate(compare):
-                    per[c] += r[n0 + 2 * i] != r[n0 + 2 * i + 1]
-                order_only += not real
+                pairs = [(c, r[n0 + 2 * i], r[n0 + 2 * i + 1]) for i, c in enumerate(compare)]
+                raw = [c for c, x, y in pairs if x != y]
+                real = [c for c, x, y in pairs if norm(x) != norm(y)]
+                nested = bool(raw) and not real and all(isinstance(x, str) and isinstance(y, str) and x[:1] in "[{" and y[:1] in "[{"
+                                                         for c, x, y in pairs if c in raw)
+                for c in raw:
+                    per[c] += 1
+                order_only += nested
                 if len(sample) < 20:
-                    sample.append({"row": label(r[:n0]), "columns": real or "order only"})
+                    sample.append({"row": label(r[:n0]), "columns": real or ("order or spacing only" if nested else
+                                                                             raw or "a difference smaller than the digits shown")})
             res["changed_by_column"] = {c: n for c, n in sorted(per.items(), key=lambda t: -t[1]) if n}
             res["changed_sample"] = sample
             if order_only:
                 res["changed_in_order_only"] = order_only
-                res["warning_order"] = (f"{order_only} of the changed rows differ only in the order of the parts of a nested value. The count of "
+                res["warning_order"] = (f"{order_only} of the changed rows differ only in the order or spacing of the parts of a nested value. The count of "
                                         "changed rows compares text, so it includes them: limit what counts with --compare COL,COL")
         if a.at:                            # values beside the rows, such as a catalogue's conformsTo
             top = [dict(i, table=t) for i, t in zip(inputs, ("ma", "mb"))]
@@ -289,15 +300,18 @@ def diff(a):
             except T.Refused:
                 pass
         name = lambda p: T.short_name(p, files)
-        spec = lambda t, p: f'--table "{t}={name(p)}' + ("::" + a.at if a.at else "") + '"'
+        import shlex                        # single quotes: a query names columns in double quotes, which a shell would strip
+        spec = lambda t, p: "--table " + shlex.quote(f"{t}={name(p)}" + ("::" + a.at if a.at else ""))
         head = f" --header-row {a.header_row}" if a.header_row else ""
-        dates = f"between the copy fetched {fetched.get(old) or '(date)'} and the one fetched {fetched.get(new) or '(date)'}"
-        res["record"] = {name_: f'python3 -I tools/points.py compute {a.id} {spec("a", old)} {spec("b", new)}{head} --by YOUR-NAME '
-                                f'--point "One statement: what {res[name_]} rows {name_} means, {dates}." --sql "{sql}"'
+        when = lambda p: f"fetched {fetched[p]}" if fetched.get(p) else "placed by hand (say when it was fetched only if the record shows it)"
+        what = "key values" if bad else "rows"
+        res["record"] = {name_: f'python3 -I tools/points.py compute {a.id} {spec("a", old)} {spec("b", new)}{head} --by YOUR-NAME --point '
+                                + shlex.quote(f"One statement: what {res[name_]} {what} {name_} means, between the copy {when(old)} and the one {when(new)}.")
+                                + " --sql " + shlex.quote(sql)
                          for name_, sql in sqls.items() if res[name_]}
         print(json.dumps(res, ensure_ascii=False, indent=1))
     except T.Refused as x:
-        sys.exit(str(x))
+        sys.exit(str(x) + (" For a diff, leave that column out of the comparison with --compare COL,COL." if "longer than" in str(x) else ""))
 
 
 def blind(pid):

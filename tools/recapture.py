@@ -37,7 +37,11 @@ def text_of(path):
         raw = f.read()
     if path.lower().endswith(".json"):
         try:
-            return json.dumps(json.loads(X.decode(raw, path)), sort_keys=True, ensure_ascii=False)
+            def pairs(items):               # a repeated key has no one reading: compare such a file as plain text
+                if len({k for k, _ in items}) != len(items):
+                    raise ValueError("repeated key")
+                return dict(items)
+            return json.dumps(json.loads(X.decode(raw, path), object_pairs_hook=pairs), sort_keys=True, ensure_ascii=False)
         except (ValueError, RecursionError):
             pass
     return X.html_text(raw, path) if k == "html" else X.plain_text(raw, path)
