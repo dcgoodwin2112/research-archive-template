@@ -4,7 +4,7 @@
 Usage: python3 -I tools/init.py --name "Short archive name" --topic "One sentence on what it covers"
          --theme "First theme" [--theme "Second theme" ...] [--type government --type press ...] [--force]
 
-- Removes the example: its records, facts, key points, questions, conflicts, topic pages, reports, saved copies, notes, and its lines in .gitignore.
+- Removes the example: its records, facts, key points, questions, conflicts, requirements, topic pages, reports, saved copies, notes, and its lines in .gitignore.
 - Writes archive.json (themes, source types, flags, origins), GOAL.md and README.md from templates/, an empty
   facts-sheet template, and rebuilds the index and facts sheet.
 - Refuses when archive.json is not the example's, unless --force (which deletes the records and notes).
@@ -61,7 +61,7 @@ def main():
             d = L.P("sources", i["path"].split("/")[1])
             if os.path.isdir(d):
                 shutil.rmtree(d)
-    for path in (L.RECORDS, L.FACTS, L.POINTS, L.QUESTIONS, L.CONFLICTS, L.MANIFEST, L.P("queries", "eval.jsonl")):
+    for path in (L.RECORDS, L.FACTS, L.POINTS, L.QUESTIONS, L.CONFLICTS, L.REQUIREMENTS, L.MANIFEST, L.P("queries", "eval.jsonl")):
         os.makedirs(os.path.dirname(path), exist_ok=True)
         open(path, "w").close()
     for top in ("notes", "index", "topics"):

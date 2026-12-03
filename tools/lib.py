@@ -17,6 +17,7 @@ def P(*parts):
 CONFIG, RECORDS, FACTS, MANIFEST, DB = (P("archive.json"), P("data", "sources.jsonl"), P("data", "facts.jsonl"),
                                          P("data", "captures.jsonl"), P("data", "archive.db"))
 POINTS, QUESTIONS, CONFLICTS = P("data", "points.jsonl"), P("data", "questions.jsonl"), P("data", "conflicts.jsonl")
+REQUIREMENTS = P("data", "requirements.jsonl")
 SHEET_TEMPLATE = P("templates", "facts-sheet.md")
 
 

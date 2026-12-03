@@ -32,7 +32,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lib as L
 import points as PT
 
-CITE = re.compile(r"\[((?:[fpqc]\d{3,})(?:\s*,\s*[fpqc]\d{3,})*)\](?!\()")
+CITE = re.compile(r"\[((?:[fpqcr]\d{3,})(?:\s*,\s*[fpqcr]\d{3,})*)\](?!\()")
 NUM = re.compile(r"(?<![\w.,/])(\d[\d,]*(?:\.\d+)?)(%|st|nd|rd|th)?(?![\w/]|[.,]\d)")
 ISO = re.compile(r"(?<![\w-])\d{4}-\d\d-\d\d(?![\w-])")     # a date written 2026-11-30 is one figure, not three
 QUOTE = re.compile(r'"([^"]*)"|“([^”]*)”')      # every pair in the paragraph, short ones too, so the marks stay paired
@@ -108,6 +108,11 @@ def corpora():
         by[q["id"]] = " ".join([q["question"], q.get("why", ""), q.get("would_settle", ""), q.get("answer", "")])
     for c in L.read_jsonl(L.CONFLICTS):                     # citing a conflict covers the points it links
         by[c["id"]] = " ".join([c["about"], c.get("resolution", "")] + [by.get(p, "") for p in c.get("point_ids", [])])
+    for r in L.read_jsonl(L.REQUIREMENTS):                  # citing a requirement covers the points behind it and its marks
+        marks = [f"{m['party']} {m['state']} {m.get('as_of', '')} {m.get('searched', '')} {m.get('note', '')} "
+                 + by.get(m.get("point_id"), "") for m in r.get("marks", [])]
+        by[r["id"]] = " ".join([r["text"], r.get("due", ""), r.get("due_note", ""), " ".join(r["applies_to"])]
+                               + [by.get(p, "") for p in r["point_ids"]] + marks)
     return by, facts_text
 
 

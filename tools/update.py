@@ -27,7 +27,7 @@ import argparse, filecmp, glob, os, shutil, subprocess, sys
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DOCS = ["AGENTS.md", "METHOD.md", "CLAUDE.md"]
 IGNORE = ["/dist/", "/data/archive.db", "/data/archive.db.tmp", "/data/cache/", "/private/", "__pycache__/", "*.pyc"]
-DATA = ["points.jsonl", "questions.jsonl", "conflicts.jsonl", "captures.jsonl", "facts.jsonl"]
+DATA = ["points.jsonl", "questions.jsonl", "conflicts.jsonl", "requirements.jsonl", "captures.jsonl", "facts.jsonl"]
 
 
 def template_text(path):

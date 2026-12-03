@@ -126,7 +126,7 @@ The check proves a paragraph names its evidence, not that the paragraph says wha
 
 ## Keeping up with an archive
 
-- `tools/q changes --since YYYY-MM-DD` prints what moved since a date: sources added, pages that changed, points added or gone stale, facts added, questions and conflicts opened and closed, and facts due a recheck. It reads the dates the records carry, so it works on any clone.
+- `tools/q changes --since YYYY-MM-DD` prints what moved since a date: sources added, pages that changed, points added or gone stale, facts added, questions and conflicts opened and closed, requirements added, marked and due within 30 days, and facts due a recheck. It reads the dates the records carry, so it works on any clone.
 - `tools/q timeline` and `index/timeline.md` list dated key points in order; `--sources` adds publication dates.
 
 ## Settings for an archive with its own tools (`archive.json`)
@@ -134,8 +134,9 @@ The check proves a paragraph names its evidence, not that the paragraph says wha
 | Key | Effect |
 |---|---|
 | `extra_fields` | Record keys beyond the standard ones that `check_records.py` accepts; the tools keep them when rewriting a record |
-| `index` set to `"custom"` | `build_index.py` writes only `index/open.md` and `index/timeline.md`; the archive builds `INDEX.md`, its theme pages and `data/sources.csv` itself |
+| `index` set to `"custom"` | `build_index.py` writes only `index/open.md`, `index/requirements.md` and `index/timeline.md`; the archive builds `INDEX.md`, its theme pages and `data/sources.csv` itself |
 | `facts_sheet` | Path of the generated facts sheet (default `reports/facts-sheet.md`) |
+| `parties`, `party_groups` | The parties a requirement may apply to (`[{"code": "A", "name": "Agency A"}]`) and named sets of them (`{"all": ["A", "B"]}`) that `tracker.py add --applies-to` expands. Without `parties`, any name is accepted |
 | `synonyms` | Lists of words or phrases the archive's sources use for the same thing, such as `["site", "host", "website"]`. A search or brief for one also matches the others; results are still ordered by the words the question itself used. Add a group when a brief misses a fact you know is there |
 | `site_skip`, `lint_skip`, `docs_skip`, `tables` | Pages left out of the site; files left out of the report check; files left out of the link check; CSVs loaded as tables |
 | `data_max_mb`, `data_max_rows` | Largest data file `tools/tables.py` loads for `tools/q data` and computed points (defaults 50 and 1,000,000) |
@@ -179,6 +180,34 @@ What the archive does not know. Generated view: `index/open.md`.
 | `theme`, `source_ids` | Optional theme; records that are leads, not answers |
 | `status` | `open`, `answered` or `dropped` |
 | `answer`, `fact_ids`, `point_ids` | The answer and what it rests on (a fact or a checked point is required); for a dropped question, the reason |
+
+## Requirements and commitments (`data/requirements.jsonl`)
+
+Who must do what by when, and what the evidence shows each party has done. Generated view: `index/requirements.md`; by party: `tools/q grid`.
+
+| Field | Content |
+|---|---|
+| `id` | `r001`, ... assigned by `tools/tracker.py add` |
+| `kind` | `requirement` (set on others) or `commitment` (one party's own promise: one party, which is also `set_by`) |
+| `text`, `point_ids` | The duty in one sentence; the key points that state it |
+| `applies_to`, `set_by` | Party codes, from `archive.json` `parties` when the archive lists them; who set it (optional for a requirement) |
+| `due`, `due_basis`, `due_note` | `YYYY`, `YYYY-MM` or `YYYY-MM-DD`; `stated` in the source or `computed` from it, with the working |
+| `marks` | One per party at most: `party`, `state`, `point_id` (or `searched` for `not-found`), `as_of`, `note` |
+| `history` | Marks that were replaced, with the day |
+| `status`, `closed_reason` | `open` or `closed` (superseded, withdrawn, finished) |
+
+| State | Means | Rests on |
+|---|---|---|
+| `met` | The thing itself is held or was measured: the published plan, the file at the required address | A key point from that thing or measurement |
+| `claimed` | The party says it has done it | A key point quoting the party |
+| `not-met` | Evidence that it has not: the old version is still served, the party says it will be late | A key point |
+| `not-found` | Someone looked on `as_of` and did not find it | `searched`: where they looked. Not evidence of absence |
+| no evidence | No mark. Worked out, not stored | |
+
+- A mark whose point is not yet checked is a lead and is shown with `?`.
+- Overdue is worked out on the day it is read: the record is open, the last day `due` covers has passed, and the party's mark is neither `met` nor `claimed`. A late `claimed` is not shown as overdue; replace it with `met` or `not-met` when evidence arrives.
+- A plan, a budget request or a proposal is not a commitment. Record one only when the quoted words promise the thing, and word `text` no more strongly than the quotation.
+- A requirement that was replaced is closed with the reason and the new one recorded apart; the points of both can be linked as a conflict (see "A rule that changed between versions").
 
 ## Conflicts (`data/conflicts.jsonl`)
 

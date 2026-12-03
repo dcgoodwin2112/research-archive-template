@@ -61,10 +61,10 @@ Without `--dry-run` it replaces the archive's `tools/`, shipped queries, skeleto
 | Layer | Files | Rule |
 |---|---|---|
 | Saved copies | `sources/<theme>--<id>/` | Fetched once, never edited, git-ignored, hashed in `data/captures.jsonl` |
-| Records | `data/sources.jsonl`, `data/points.jsonl`, `data/facts.jsonl`, `data/questions.jsonl`, `data/conflicts.jsonl` | The source of truth, one line each: what exists, what each source says (with an exact quotation), what may be quoted, what is not known, and where sources disagree |
+| Records | `data/sources.jsonl`, `data/points.jsonl`, `data/facts.jsonl`, `data/questions.jsonl`, `data/conflicts.jsonl`, `data/requirements.jsonl` | The source of truth, one line each: what exists, what each source says (with an exact quotation), what may be quoted, what is not known, where sources disagree, and who must do what by when |
 | Topic pages | `topics/` | Written syntheses; every paragraph cites the facts and key points it rests on |
 | Notes | `notes/` | Research notes and verification logs, one file per round |
-| Generated | `INDEX.md`, `index/` (themes, open questions and conflicts), `data/sources.csv`, `reports/facts-sheet.md`, `data/archive.db` | Rebuilt from the layers above; never edited |
+| Generated | `INDEX.md`, `index/` (themes, open questions and conflicts, requirements), `data/sources.csv`, `reports/facts-sheet.md`, `data/archive.db` | Rebuilt from the layers above; never edited |
 | Instructions | [AGENTS.md](AGENTS.md), `GOAL.md`, [METHOD.md](METHOD.md), `archive.json` | What agents may do, what the archive is for, how research rounds run, allowed values |
 
 ## Commands
@@ -80,12 +80,13 @@ Without `--dry-run` it replaces the archive's `tools/`, shipped queries, skeleto
 | `python3 -I tools/recapture.py <id>`, then `tools/q diff <id> --key COL` | What changed between two saved copies of a data file: rows added, removed and changed, each recordable as a checked figure |
 | `python3 -I tools/questions.py add --question "..." --would-settle "..."` | Records an open question; `answer` needs a fact or checked point |
 | `python3 -I tools/points.py conflict p003 p010 --about "..."` | Links points that disagree; `resolve` closes it |
+| `python3 -I tools/tracker.py add --kind requirement --text "..." --point p012 --applies-to A,B --due 2027-03-31`, then `mark r001 A --state met --point p040` | Records a requirement or commitment and what the evidence shows for each party; `tools/q grid --md` is the requirement-by-party table, `tools/q requirements --overdue` what is late |
 | `python3 -I tools/topics.py draft <slug> --title "..."` | Starts a topic page from the available evidence; `check` enforces citations, `show` prints the cited text |
 | `tools/q changes --since 2026-11-01` | Digest of what was added, changed, closed or went stale since a date |
 | `tools/q timeline` | Dated key points in order (also `index/timeline.md`) |
 | `tools/q brief "question" --budget 1500` | Context pack: facts, key points, source summaries, within a token budget |
 | `python3 -I tools/recapture.py <id>` | Fetches again, keeps a new copy if the text changed, and marks key points whose quotation is gone |
-| `tools/q search\|source\|text\|data\|points\|facts\|questions\|conflicts\|sql\|saved\|schema\|stats` | Queries the database (rebuilt automatically) |
+| `tools/q search\|source\|text\|data\|points\|facts\|questions\|conflicts\|requirements\|grid\|sql\|saved\|schema\|stats` | Queries the database (rebuilt automatically) |
 | `python3 -I tools/facts.py add --section ... --fact ... --as-of ... --source <id> --point <point-id>` | Appends a fact if it meets the rules and rebuilds the facts sheet (`build` rebuilds only) |
 | `python3 -I tools/link_check.py` | Checks source URLs; on request only |
 | `python3 -I tools/check_reports.py` | Fails when a number or quotation in a report or topic page is not in the facts it cites |
@@ -101,7 +102,7 @@ Without `--dry-run` it replaces the archive's `tools/`, shipped queries, skeleto
 {"mcpServers": {"research-archive": {"command": "python3", "args": ["-I", "/full/path/to/archive/tools/mcp_server.py"]}}}
 ```
 
-The server is read-only: ten tools that mirror `tools/q` (`brief`, `search`, `source`, `text`, `facts`, `points`, `questions`, `conflicts`, `changes`, `timeline`).
+The server is read-only: eleven tools that mirror `tools/q` (`brief`, `search`, `source`, `text`, `facts`, `points`, `questions`, `conflicts`, `requirements`, `changes`, `timeline`).
 
 ## Design decisions
 

@@ -3,7 +3,7 @@
 
 Usage: python3 -I tools/build_db.py [--quiet]
 Reads: archive.json, data/sources.jsonl, data/facts.jsonl, data/points.jsonl, data/questions.jsonl,
-data/conflicts.jsonl, data/captures.jsonl, saved copies under sources/ (as
+data/conflicts.jsonl, data/requirements.jsonl, data/captures.jsonl, saved copies under sources/ (as
 data; a source directory that is not downloaded is described from the manifest and has no text), notes/**/*.md,
 topics/*.md, reports/*.md, the root guides, and any CSV named in archive.json "tables".
 Schema and examples: tools/q schema
@@ -13,6 +13,7 @@ import csv, datetime, glob, json, os, re, sqlite3, subprocess, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lib as L
 import extract_text as X
+import tracker as TR
 
 QUIET = "--quiet" in sys.argv
 say = (lambda *a: None) if QUIET else (lambda *a: print(*a, file=sys.stderr))
@@ -36,7 +37,7 @@ CREATE TABLE captures (            -- one row per saved file
   text_chars INTEGER,              -- NULL: not a text format or not downloaded; 0: no text extracted
   later_copy INTEGER);             -- 1: a copy kept by tools/recapture.py because the page changed
 CREATE TABLE docs (                -- one row per searchable chunk; text is in docs_fts (same rowid)
-  id INTEGER PRIMARY KEY, kind TEXT,   -- record | source-copy | point | fact | question | topic | note | report | guide
+  id INTEGER PRIMARY KEY, kind TEXT,   -- record | source-copy | point | fact | question | requirement | topic | note | report | guide
   source_id TEXT, path TEXT, heading TEXT, origin TEXT, seq INTEGER, chars INTEGER);
 CREATE VIRTUAL TABLE docs_fts USING fts5(title, heading, text,
   context,                         -- for source text: publisher, date and summary, so a chunk carries what it is from
@@ -76,6 +77,20 @@ CREATE TABLE conflicts (           -- from data/conflicts.jsonl: points that can
   id TEXT PRIMARY KEY, about TEXT, status TEXT,       -- open | resolved | not-a-conflict
   resolution TEXT, added TEXT, closed TEXT);
 CREATE TABLE conflict_points (conflict_id TEXT, point_id TEXT);
+CREATE TABLE requirements (        -- from data/requirements.jsonl: who must do what by when (tools/tracker.py)
+  id TEXT PRIMARY KEY, kind TEXT,  -- requirement (set on others) | commitment (one party's own promise)
+  text TEXT, status TEXT,          -- open | closed
+  theme TEXT, set_by TEXT,
+  due TEXT,                        -- YYYY, YYYY-MM or YYYY-MM-DD; '' if undated
+  due_end TEXT,                    -- the last day that covers, as YYYY-MM-DD text: compare it with a date
+  due_basis TEXT, due_note TEXT,   -- stated | computed (worked out from the text; the working is in due_note)
+  added TEXT, closed TEXT, closed_reason TEXT);
+CREATE TABLE requirement_points (requirement_id TEXT, point_id TEXT);   -- the key points that state it
+CREATE TABLE requirement_parties ( -- one row for each party a requirement applies to
+  requirement_id TEXT, party TEXT, seq INTEGER,
+  state TEXT,                      -- met | claimed | not-met | not-found; '' when there is no evidence either way
+  point_id TEXT,                   -- the key point behind the state ('' for not-found); unchecked: the state is a lead
+  as_of TEXT, searched TEXT, note TEXT, marked TEXT);   -- overdue is not stored: due_end < today and state not met or claimed
 CREATE TABLE topics (path TEXT PRIMARY KEY, title TEXT, chars INTEGER);   -- topics/*.md: cited syntheses
 CREATE TABLE topic_cites (path TEXT, ref_id TEXT);                        -- the fact, point, question or conflict ids a page cites
 CREATE TABLE do_not_quote (id INTEGER PRIMARY KEY, text TEXT);   -- bullets under "Do not quote" on the facts sheet
@@ -219,7 +234,7 @@ def main():
         if kind == "topic":
             text = re.sub(r"<!--.*?-->", "", text, flags=re.S)
             db.execute("INSERT INTO topics VALUES (?,?,?)", (rel, title, len(text)))
-            ids = dict.fromkeys(i.strip() for m in re.finditer(r"\[((?:[fpqc]\d{3,})(?:\s*,\s*[fpqc]\d{3,})*)\](?!\()", text)
+            ids = dict.fromkeys(i.strip() for m in re.finditer(r"\[((?:[fpqcr]\d{3,})(?:\s*,\s*[fpqcr]\d{3,})*)\](?!\()", text)
                                 for i in m.group(1).split(","))
             db.executemany("INSERT INTO topic_cites VALUES (?,?)", [(rel, i) for i in ids])
         n = 0
@@ -267,6 +282,23 @@ def main():
         db.execute("INSERT INTO conflicts VALUES (?,?,?,?,?,?)",
                    (x["id"], x["about"], x["status"], x.get("resolution", ""), x.get("added"), x.get("closed", "")))
         db.executemany("INSERT INTO conflict_points VALUES (?,?)", [(x["id"], i) for i in x["point_ids"]])
+    requirements = L.read_jsonl(L.REQUIREMENTS)
+    for x in requirements:
+        db.execute("INSERT INTO requirements VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                   (x["id"], x["kind"], x["text"], x["status"], x.get("theme", ""), x.get("set_by", ""), x.get("due", ""),
+                    TR.due_end(x["due"]) if x.get("due") else "", x.get("due_basis", ""), x.get("due_note", ""),
+                    x.get("added"), x.get("closed", ""), x.get("closed_reason", "")))
+        db.executemany("INSERT INTO requirement_points VALUES (?,?)", [(x["id"], i) for i in x["point_ids"]])
+        marks = {m["party"]: m for m in x.get("marks", [])}
+        for n, p in enumerate(x["applies_to"]):
+            m = marks.get(p, {})
+            db.execute("INSERT INTO requirement_parties VALUES (?,?,?,?,?,?,?,?,?)",
+                       (x["id"], p, n, m.get("state", ""), m.get("point_id", ""), m.get("as_of", ""), m.get("searched", ""),
+                        m.get("note", ""), m.get("added", "")))
+        add_doc("requirement", None, "data/requirements.jsonl", x["id"], "own", 0, x["status"] + " " + x["kind"],
+                "\n\n".join(t for t in (x["text"], "Applies to: " + ", ".join(x["applies_to"]),
+                                        "Due " + TR.due_text(x) if x.get("due") else "", x.get("due_note"),
+                                        x.get("closed_reason")) if t))
     if os.path.isfile(L.SHEET_TEMPLATE):
         on = False
         with open(L.SHEET_TEMPLATE, encoding="utf-8") as fh:
@@ -301,6 +333,7 @@ def main():
         "points_checked": sum(x["status"] == "checked" for x in points),
         "points_stale": one("SELECT count(*) FROM points WHERE stale = 1"),
         "questions_open": sum(x["status"] == "open" for x in questions),
+        "requirements_open": sum(x["status"] == "open" for x in requirements),
         "conflicts_open": sum(x["status"] == "open" for x in conflicts), "tables": json.dumps(tables),
         "no_text_files": json.dumps(no_text), "little_text_files": json.dumps(little), "text_left_out_files": json.dumps(left),
     }

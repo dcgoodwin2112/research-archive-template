@@ -4,7 +4,7 @@ no JavaScript, no external files. Open dist/site/index.html, or publish the fold
 
 Usage: python3 -I tools/build_site.py [--out DIR]
 
-Pages: the index and its theme, open-question and timeline pages; reports (with the facts sheet); topic pages;
+Pages: the index and its theme, open-question, requirement and timeline pages; reports (with the facts sheet); topic pages;
 notes; GOAL.md; plus generated pages: facts.html and points.html (one anchor per fact and key point) and one
 page per source (its record, key points with quotations, and the facts and topic pages that use it).
 Citations such as [f003] or [p012, q001] become links, and a source id in code style links to its page.
@@ -20,7 +20,7 @@ import fnmatch, glob, html, os, re, shutil, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lib as L
 
-CITE = re.compile(r"\[((?:[fpqc]\d{3,})(?:\s*,\s*[fpqc]\d{3,})*)\](?!\()")
+CITE = re.compile(r"\[((?:[fpqcr]\d{3,})(?:\s*,\s*[fpqcr]\d{3,})*)\](?!\()")
 CSS = """
 :root{--bg:#fff;--fg:#1b1b1b;--muted:#5c5c5c;--line:#d9d9d9;--link:#0b4f9c;--soft:#f3f4f6}
 @media (prefers-color-scheme:dark){:root{--bg:#15171a;--fg:#e6e6e6;--muted:#a3a3a3;--line:#3a3d42;--link:#8ab8f0;--soft:#1f2226}}
@@ -50,7 +50,7 @@ class Site:
         return any(fnmatch.fnmatch(rel, g) for g in self.skip)
 
     def cite(self, i, up):
-        page = {"f": "facts.html#" + i, "p": "points.html#" + i}.get(i[0], "index/open.html")
+        page = {"f": "facts.html#" + i, "p": "points.html#" + i, "r": "index/requirements.html"}.get(i[0], "index/open.html")
         return f'<a href="{up}{page}">{i}</a>'
 
     def link(self, target, src_dir, up):
@@ -182,7 +182,7 @@ def md_html(text, site, src_dir="", up=""):
 
 def page(body, title, name, up):
     nav = [("index.html", "Home"), ("facts.html", "Facts"), ("points.html", "Key points"), ("index/open.html", "Open questions"),
-           ("index/timeline.html", "Timeline")] + ([("goal.html", "Goal")] if os.path.isfile(L.P("GOAL.md")) else [])
+           ("index/requirements.html", "Requirements"), ("index/timeline.html", "Timeline")] + ([("goal.html", "Goal")] if os.path.isfile(L.P("GOAL.md")) else [])
     e = html.escape
     return (f'<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
             f"<title>{e(title or name)} | {e(name)}</title><style>{CSS}</style></head><body>"

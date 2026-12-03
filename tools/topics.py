@@ -28,9 +28,10 @@ import argparse, glob, os, re, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lib as L
+import tracker as TR
 import points as PT
 
-CITE = re.compile(r"\[((?:[fpqc]\d{3,})(?:\s*,\s*[fpqc]\d{3,})*)\](?!\()")
+CITE = re.compile(r"\[((?:[fpqcr]\d{3,})(?:\s*,\s*[fpqcr]\d{3,})*)\](?!\()")
 DIR = L.P("topics")
 
 
@@ -92,11 +93,12 @@ def evidence():
     points = {p["id"]: p for p in L.read_jsonl(L.POINTS)}
     qs = {q["id"]: q for q in L.read_jsonl(L.QUESTIONS)}
     cs = {c["id"]: c for c in L.read_jsonl(L.CONFLICTS)}
-    return facts, points, qs, cs
+    rs = {r["id"]: r for r in L.read_jsonl(L.REQUIREMENTS)}
+    return facts, points, qs, cs, rs
 
 
 def check_page(path, ev):
-    facts, points, qs, cs = ev
+    facts, points, qs, cs, rs = ev
     disputed = PT.open_conflicts(list(cs.values()))
     rel = os.path.relpath(path, L.ROOT)
     with open(path, encoding="utf-8") as f:
@@ -108,7 +110,7 @@ def check_page(path, ev):
         if needs and not here:
             bad.append(f"{rel}: paragraph {n} has no citation: \"{body[:70]}\"")
     for i in dict.fromkeys(ids):
-        kind = {"f": facts, "p": points, "q": qs, "c": cs}[i[0]]
+        kind = {"f": facts, "p": points, "q": qs, "c": cs, "r": rs}[i[0]]
         if i not in kind:
             bad.append(f"{rel}: cites {i}, which does not exist")
         elif i[0] == "p":
@@ -128,6 +130,10 @@ def check_page(path, ev):
                 warn.append(f"{rel}: {i} rests on stale point {', '.join(gone)}")
             if f.get("recheck_by") and f["recheck_by"] <= L.TODAY:
                 warn.append(f"{rel}: {i} is past its recheck date ({f['recheck_by']})")
+        elif i[0] == "r":
+            loose = [x for x in rs[i]["point_ids"] if points.get(x, {}).get("status") != "checked"]
+            if loose:
+                warn.append(f"{rel}: {i} rests on {', '.join(loose)}, not checked yet")
     return bad, warn, list(dict.fromkeys(ids))
 
 
@@ -137,7 +143,7 @@ def cmd_draft(a):
     path = os.path.join(DIR, a.slug + ".md")
     if os.path.exists(path):
         sys.exit(f"{os.path.relpath(path, L.ROOT)} already exists")
-    facts, points, _, _ = evidence()
+    facts, points, _, _, _ = evidence()
     recs = {r["id"]: r for r in L.read_jsonl(L.RECORDS)}
     words = [w.lower() for w in (a.query or "").split() if len(w) > 2]
 
@@ -168,7 +174,7 @@ def cmd_show(a):
     if not os.path.isfile(path):
         sys.exit(f"no topic page {a.slug!r}; have: " + ", ".join(os.path.basename(p)[:-3] for p in pages()))
     ev = evidence()
-    facts, points, qs, cs = ev
+    facts, points, qs, cs, rs = ev
     _, warn, ids = check_page(path, ev)
     with open(path, encoding="utf-8") as f:
         print(f.read().rstrip())
@@ -183,6 +189,10 @@ def cmd_show(a):
             print(f"- {i} ({qs[i]['status']} question): {qs[i]['question']}")
         elif i in cs:
             print(f"- {i} ({cs[i]['status']} conflict): {cs[i]['about']}")
+        elif i in rs:
+            r = rs[i]
+            print(f"- {i} ({r['status']} {r['kind']}{', due ' + TR.due_text(r) if r.get('due') else ''}): {r['text']} "
+                  + "; ".join(f"{p}: {TR.cell(TR.state(r, p, points))}" for p in r["applies_to"]))
         else:
             print(f"- {i}: NOT FOUND")
     if warn:

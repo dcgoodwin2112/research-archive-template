@@ -5,7 +5,7 @@ Run by an MCP client:  python3 -I /path/to/archive/tools/mcp_server.py
 Client config example: {"mcpServers": {"research-archive": {"command": "python3",
                         "args": ["-I", "/path/to/archive/tools/mcp_server.py"]}}}
 
-- Tools mirror tools/q: brief, search, source, text, facts, points, questions, conflicts, changes, timeline.
+- Tools mirror tools/q: brief, search, source, text, facts, points, questions, conflicts, requirements, changes, timeline.
   Each call runs tools/q with a fixed argument list (no shell) and returns its output as text.
 - Nothing here writes a record, fetches a page or runs free SQL. Adding sources, points and facts stays with
   the command-line tools, where the rules and checks are.
@@ -69,6 +69,10 @@ TOOLS_DEF = [
          positional="words", flags={"status": "--status", "theme": "--theme"}),
     tool("conflicts", "Key points that disagree, with both quotations.",
          {"status": {"type": "string", "enum": ["open", "resolved", "not-a-conflict"]}}, flags={"status": "--status"}),
+    tool("requirements", "Requirements and commitments: who must do what by when, with what the evidence shows for each party "
+         "(met, claimed, not-met, not-found, no evidence; ? marks a lead). overdue: due date passed, neither met nor claimed.",
+         {"words": S, "party": S, "status": {"type": "string", "enum": ["open", "closed"]}, "theme": S, "overdue": B},
+         positional="words", flags={"party": "--party", "status": "--status", "theme": "--theme", "overdue": "--overdue"}),
     tool("changes", "What was added, changed, closed or went stale since a date (default: the last 7 days).",
          {"since": {"type": "string", "description": "YYYY-MM-DD"}}, flags={"since": "--since"}),
     tool("timeline", "Dated key points in order.",

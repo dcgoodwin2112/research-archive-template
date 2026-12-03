@@ -2,7 +2,7 @@
 """Query the archive database (data/archive.db, read-only). JSON by default; --md prints a table for people.
 
   tools/q search "words" [--theme NAME] [--type T] [--flag F] [--verified] [--since 2026-06]
-                 [--kind record|source-copy|point|fact|question|topic|note|report|guide] [--origin NAME] [--limit 10] [--sort date]
+                 [--kind record|source-copy|point|fact|question|requirement|topic|note|report|guide] [--origin NAME] [--limit 10] [--sort date]
                  [--title] [--phrase] [--exclude "words"] [--compact | --json]   (compact is the default above --limit 20)
   tools/q source <id>            full record, saved files, facts that cite it
   tools/q text <id> [--grep "words" [--phrase] [--context N]] [--file PART] [--section "Page 12"] [--max 20000] [--offset 0]
@@ -20,6 +20,12 @@
                                  dated key points in order; --sources adds each source's publication date
   tools/q questions [words] [--status open|answered|dropped] [--theme NAME]   what is not known, and what would settle it
   tools/q conflicts [--status open|resolved|not-a-conflict]   points that disagree, with both quotations
+  tools/q requirements [words] [--party CODE] [--overdue] [--due-before YYYY-MM-DD] [--status open|closed] [--theme NAME]
+                                 requirements and commitments (tools/tracker.py), soonest due first, with what the
+                                 evidence shows for each party; --overdue: due date passed and a party neither met nor claimed
+  tools/q grid [id ...] [--theme NAME] [--party CODE,CODE] [--all]
+                                 requirement by party: one row for each open requirement (--all: closed ones too), one
+                                 column for each party; "met? [p004]" is a lead (its point is unchecked), "-" does not apply
   tools/q facts [words] [--fast] [--stale]   words match fact, caveat, section and source id; --stale: recheck date
                                  reached, or promoted from a point that is now stale
   tools/q data <id> [--file PART] [--at json.path|sheet] [--header-row N] [--table name=PART[::json.path|sheet] ...] [--sql "SELECT ..."]
@@ -57,9 +63,9 @@ SELECT f.id, f.fact, group_concat(x.source_id, ', ') FROM facts f JOIN fact_sour
 
 def inputs():
     """Files and folders whose change means tools/build_db.py must run again (folders: a file added or removed)."""
-    out = [L.CONFIG, L.RECORDS, L.FACTS, L.POINTS, L.QUESTIONS, L.CONFLICTS, L.MANIFEST, L.SHEET_TEMPLATE, L.P("sources"),
+    out = [L.CONFIG, L.RECORDS, L.FACTS, L.POINTS, L.QUESTIONS, L.CONFLICTS, L.REQUIREMENTS, L.MANIFEST, L.SHEET_TEMPLATE, L.P("sources"),
            os.path.join(L.TOOLS, "build_db.py"), os.path.join(L.TOOLS, "extract_text.py"),
-           os.path.join(L.TOOLS, "tables.py")]
+           os.path.join(L.TOOLS, "tables.py"), os.path.join(L.TOOLS, "tracker.py")]
     out += [L.P(f) for f in ("GOAL.md", "README.md", "AGENTS.md", "METHOD.md")]
     for top in ("notes", "reports", "topics"):
         for d, _, ff in os.walk(L.P(top)):
@@ -508,7 +514,7 @@ def search(db, a):
                      {(g["kind"], g["source_id"], g["path"], g["heading"]) for g in got}]
         if a.phrase or q == a.words or len(a.words.split()) < 2:
             break
-        if len({r["heading"] if r["kind"] in ("fact", "point", "question") else (r["source_id"] or r["path"]) for r in got}) >= 3:
+        if len({r["heading"] if r["kind"] in ("fact", "point", "question", "requirement") else (r["source_id"] or r["path"]) for r in got}) >= 3:
             break                          # enough distinct hits hold every word; otherwise add any-word matches after them
         if mode == "all-words":
             strict = len(got)
@@ -517,7 +523,7 @@ def search(db, a):
         rows = sorted(rows, key=lambda r: r["sort_date"] or "", reverse=True)
     hits, seen = [], {}
     for r in rows:                         # best chunk per source, per fact or point, or per notes file
-        key = r["heading"] if r["kind"] in ("fact", "point", "question") else (r["source_id"] or r["path"])
+        key = r["heading"] if r["kind"] in ("fact", "point", "question", "requirement") else (r["source_id"] or r["path"])
         if key in seen:
             seen[key]["more_chunks"] += 1
             continue
@@ -670,6 +676,96 @@ def questions(db, a):
     return {"rows": res}
 
 
+def req_rows(db, where=(), args=(), today=None):
+    """Requirements with what the evidence shows for each party, soonest due first (undated last). A cell is
+    {"state", "point", "lead", "overdue", ...}: as tools/tracker.py state()."""
+    today = today or datetime.date.today().isoformat()
+    res = []
+    for r in db.execute("SELECT * FROM requirements" + (" WHERE " + " AND ".join(where) if where else "")
+                        + " ORDER BY due_end = '', due_end, id", list(args)):
+        d = {k: r[k] for k in r.keys() if r[k] not in ("", None) and k != "due_end"}
+        d["point_ids"] = [x[0] for x in db.execute("SELECT point_id FROM requirement_points WHERE requirement_id = ?", (r["id"],))]
+        late = r["status"] == "open" and r["due_end"] and r["due_end"] < today
+        d["cells"] = {}
+        for x in db.execute("SELECT m.*, p.status AS point_status FROM requirement_parties m LEFT JOIN points p ON p.id = m.point_id "
+                            "WHERE m.requirement_id = ? ORDER BY m.seq", (r["id"],)):
+            c = {"state": x["state"] or "no evidence"}
+            for k, col in (("point", "point_id"), ("as_of", "as_of"), ("searched", "searched"), ("note", "note")):
+                if x[col]:
+                    c[k] = x[col]
+            if x["point_id"] and x["point_status"] != "checked":
+                c["lead"] = True
+            if late and x["state"] not in ("met", "claimed"):
+                c["overdue"] = True
+            d["cells"][x["party"]] = c
+        if r["status"] == "open" and L.DATE.match(r["due_end"] or "") and not late:
+            try:
+                d["days_left"] = (datetime.date.fromisoformat(r["due_end"]) - datetime.date.fromisoformat(today)).days
+            except ValueError:              # 2027-02-31: the end of a month written as day 31
+                pass
+        res.append(d)
+    return res
+
+
+def cell_text(c):
+    return c["state"] + ("?" if c.get("lead") else "") + (f" [{c['point']}]" if c.get("point") else "") + (", overdue" if c.get("overdue") else "")
+
+
+def due_text(d):
+    return ("~" if d.get("due_basis") == "computed" else "") + d["due"] if d.get("due") else ""
+
+
+def requirements(db, a):
+    where, args = [], []
+    if a.status:
+        where.append("status = ?"); args.append(a.status)
+    if a.theme:
+        where.append("theme LIKE ?"); args.append(f"%{a.theme}%")
+    if a.party:
+        where.append("EXISTS (SELECT 1 FROM requirement_parties m WHERE m.requirement_id = requirements.id AND m.party = ?)"); args.append(a.party)
+    if a.due_before:
+        where.append("due <> '' AND due_end < ?"); args.append(a.due_before)
+    for w in (a.words or "").split():
+        where.append("(text LIKE ? OR due_note LIKE ? OR id = ?)"); args += [f"%{w}%"] * 2 + [w]
+    res = []
+    for d in req_rows(db, where, args):
+        cells = d.pop("cells")
+        if a.party:
+            cells = {a.party: cells[a.party]}
+        late = [p for p, c in cells.items() if c.get("overdue")]
+        if a.overdue and not late:
+            continue
+        d["parties"] = {p: cell_text(c) for p, c in cells.items()}
+        for p, c in cells.items():          # where someone looked and found nothing is part of the answer
+            if c.get("searched"):
+                d.setdefault("searched", {})[p] = f"{c['searched']} ({c.get('as_of', '')})"
+        if late:
+            d["overdue"] = late
+        res.append(d)
+    return {"rows": res}
+
+
+def grid(db, a):
+    where, args = [], []
+    if a.ids:
+        where.append("id IN (%s)" % ",".join("?" * len(a.ids))); args += a.ids
+    elif not a.all:
+        where.append("status = 'open'")
+    if a.theme:
+        where.append("theme LIKE ?"); args.append(f"%{a.theme}%")
+    rows = req_rows(db, where, args)
+    want = [p.strip() for p in (a.party or "").split(",") if p.strip()]
+    parties = want or list(dict.fromkeys(p for d in rows for p in d["cells"]))
+    res = []
+    for d in rows:
+        if want and not any(p in d["cells"] for p in want):
+            continue
+        row = {"id": d["id"], "due": due_text(d) or "undated", "requirement": d["text"] + ("" if d["status"] == "open" else " (closed)")}
+        row.update({p: cell_text(d["cells"][p]) if p in d["cells"] else "-" for p in parties})
+        res.append(row)
+    return {"rows": res, "parties": parties}
+
+
 def conflicts(db, a):
     res = []
     for r in db.execute("SELECT * FROM conflicts" + (" WHERE status = ?" if a.status else "") + " ORDER BY id",
@@ -716,6 +812,23 @@ def changes(db, a):
         lambda r: f"{r['id']}: {r['about']}")
     add("Conflicts closed", "SELECT id, status, about, resolution FROM conflicts WHERE closed >= ? AND status <> 'open' ORDER BY id",
         lambda r: f"{r['id']} {r['status']}: {r['about']} {r['resolution']}")
+    add("Requirements and commitments added", "SELECT id, kind, text, due FROM requirements WHERE added >= ? ORDER BY id",
+        lambda r: f"{r['id']} ({r['kind']}{', due ' + r['due'] if r['due'] else ''}): {r['text']}")
+    add("Requirements and commitments closed", "SELECT id, text, closed_reason FROM requirements WHERE closed >= ? AND status = 'closed' ORDER BY id",
+        lambda r: f"{r['id']}: {r['text']} {r['closed_reason']}")
+    add("Marks recorded", "SELECT m.requirement_id, m.party, m.state, m.point_id, m.searched, r.text FROM requirement_parties m "
+        "JOIN requirements r ON r.id = m.requirement_id WHERE m.marked >= ? ORDER BY m.requirement_id, m.seq",
+        lambda r: f"{r['requirement_id']} {r['party']}: {r['state']}" + (f" [{r['point_id']}]" if r["point_id"] else f" (searched: {r['searched']})")
+                  + f": {r['text']}")
+    soon = (datetime.date.today() + datetime.timedelta(days=30)).isoformat()
+    owed = []
+    for d in req_rows(db, ["status = 'open'", "due <> ''", "due_end <= ?"], [soon]):
+        open_ = [p for p, c in d["cells"].items() if c["state"] not in ("met", "claimed")]
+        if open_:
+            when = f"in {d['days_left']} days" if "days_left" in d else "overdue"
+            owed.append(f"- {d['id']} due {due_text(d)} ({when}): {d['text']} Not met or claimed: {', '.join(open_)}")
+    if owed:
+        sec.append(f"\n## Requirements due within 30 days or overdue ({len(owed)})\n" + "\n".join(owed))
     due = db.execute("SELECT id, recheck_by, fact FROM facts WHERE recheck_by <> '' AND recheck_by <= ? ORDER BY recheck_by",
                      (datetime.date.today().isoformat(),)).fetchall()
     if due:
@@ -915,6 +1028,22 @@ def brief(db, a):
         lines += [f"- {q}: {all_q[q]['question']} Would settle it: {all_q[q]['would_settle']}" for q in q_ids[:5]]
     if a.words and len(q_ids) < len(all_q):
         lines += ([] if q_ids else [""]) + [f"- ({len(all_q) - len(q_ids)} other open questions did not match; list all with `tools/q questions --status open`)"]
+    r_ids = ranked(db, "requirement", a.words, a.theme) if a.words else None
+    reqs = [d for d in req_rows(db, ["status = 'open'"] + (["theme LIKE ?"] if a.theme else []), [f"%{a.theme}%"] if a.theme else [])
+            if r_ids is None or d["id"] in r_ids]
+    if r_ids:
+        reqs.sort(key=lambda d: r_ids.index(d["id"]))
+    if reqs:
+        lines += ["", f"## Requirements and commitments ({min(len(reqs), 5)} shown of {len(reqs)} matching)",
+                  "Who must do what by when. A state with ? rests on an unchecked point. Full grid: `tools/q grid`."]
+        for d in reqs[:5]:
+            tally = {}
+            for c in d["cells"].values():
+                k = c["state"] + ("?" if c.get("lead") else "") + (", overdue" if c.get("overdue") else "")
+                tally[k] = tally.get(k, 0) + 1
+            lines.append(f"- {d['id']} ({d['kind']}{', due ' + due_text(d) if d.get('due') else ', undated'}): {d['text']} "
+                         + (cell_text(next(iter(d["cells"].values()))) + " (" + next(iter(d["cells"])) + ")" if len(d["cells"]) == 1
+                            else f"{len(d['cells'])} parties: " + "; ".join(f"{n} {k}" for k, n in tally.items())))
     dnq = [r[0] for r in db.execute("SELECT text FROM do_not_quote")]
     words = [w.lower() for w in (a.words or "").split() if len(w) > 3]
     dnq.sort(key=lambda d: not any(w in d.lower() for w in words))   # matching items first; never filtered out
@@ -976,7 +1105,7 @@ def main():
     s = sub.add_parser("search"); s.add_argument("words")
     for f in ("theme", "type", "flag", "origin"):
         s.add_argument("--" + f)
-    s.add_argument("--kind", choices=("record", "source-copy", "point", "fact", "question", "topic", "note", "report", "guide"))
+    s.add_argument("--kind", choices=("record", "source-copy", "point", "fact", "question", "requirement", "topic", "note", "report", "guide"))
     s.add_argument("--since", type=since, help="YYYY-MM or YYYY-MM-DD")
     s.add_argument("--verified", action="store_true"); s.add_argument("--limit", type=int, default=10)
     s.add_argument("--sort", choices=("rank", "date"), default="rank")
@@ -1001,6 +1130,11 @@ def main():
     s = sub.add_parser("questions"); s.add_argument("words", nargs="?"); s.add_argument("--theme")
     s.add_argument("--status", choices=("open", "answered", "dropped"))
     s = sub.add_parser("conflicts"); s.add_argument("--status", choices=("open", "resolved", "not-a-conflict"))
+    s = sub.add_parser("requirements"); s.add_argument("words", nargs="?"); s.add_argument("--theme"); s.add_argument("--party")
+    s.add_argument("--status", choices=("open", "closed")); s.add_argument("--overdue", action="store_true")
+    s.add_argument("--due-before", type=since, help="due before this date (YYYY-MM-DD)")
+    s = sub.add_parser("grid"); s.add_argument("ids", nargs="*"); s.add_argument("--theme"); s.add_argument("--party")
+    s.add_argument("--all", action="store_true", help="closed requirements too")
     s = sub.add_parser("points"); s.add_argument("words", nargs="?"); s.add_argument("--source")
     s.add_argument("--status", choices=("extracted", "checked", "rejected")); s.add_argument("--stale", action="store_true")
     s.add_argument("--blind", metavar="ID", help="a point as its checker should see it, with the commands for the check")
@@ -1058,6 +1192,18 @@ def main():
                         for r in rows) or "No dated key points. Add a date with: python3 -I tools/points.py set-date <point-id> YYYY-MM-DD")
     elif a.cmd == "questions":
         out(questions(db, a), a.md)
+    elif a.cmd == "requirements":
+        res = requirements(db, a)
+        if a.md:
+            for r in res["rows"]:
+                r["due"] = due_text(r)
+                r["parties"] = "; ".join(f"{p}: {c}" for p, c in r["parties"].items())
+        out(res, a.md, cols=("id", "kind", "due", "text", "parties") if a.md else None)
+    elif a.cmd == "grid":
+        res = grid(db, a)
+        out(res if not a.md else {"rows": res["rows"]}, a.md)
+        if a.md and not res["rows"]:
+            print("No requirements match. Record one with: python3 -I tools/tracker.py add ...")
     elif a.cmd == "conflicts":
         res = conflicts(db, a)
         if a.md:

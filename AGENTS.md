@@ -23,12 +23,13 @@ tools/q search "words" --verified
 - `tools/q changes [--since YYYY-MM-DD]`: what was added, checked, closed or went stale since a date (default: the last 7 days). Read it when you return to the archive, and use it for progress reports.
 - `tools/q timeline [--theme NAME] [--sources]`: dated key points in order.
 - `tools/q questions [words] [--status open]` and `tools/q conflicts [--status open]`: what is not known, and where sources disagree.
+- `tools/q requirements [words] [--party CODE] [--overdue]` and `tools/q grid [--theme NAME] --md`: who must do what by when, and what the evidence shows for each party.
 - `tools/q facts [words] [--fast] [--stale]`: facts with their source ids; `--stale` lists facts whose recheck date has passed or that rest on a stale point.
 - `tools/q data <id> [--sql "SELECT ..."]`: a source's saved data files (CSV, TSV, JSON, JSONL, XLSX) as tables, with columns, value types and sample rows; `--sql` runs one read-only query over them.
 - `tools/q diff <id> --key COL`: what changed between the two newest saved copies of a source's data file: rows added, removed and changed.
 - `tools/q sql "SELECT ..."`: read-only SQL. `tools/q schema` prints tables, values in use and example queries.
 - `tools/q saved [name]`: saved queries in `queries/`.
-- Search filters: `--kind record|source-copy|point|fact|question|topic|note|report|guide`, `--origin`, `--theme`, `--type`, `--flag`, `--since YYYY-MM`, `--limit N`, `--sort date`, `--title`, `--phrase`, `--exclude "words"`.
+- Search filters: `--kind record|source-copy|point|fact|question|requirement|topic|note|report|guide`, `--origin`, `--theme`, `--type`, `--flag`, `--since YYYY-MM`, `--limit N`, `--sort date`, `--title`, `--phrase`, `--exclude "words"`.
 - Search matches all words, with English stemming; question words such as "what" and "is" are ignored. Other languages match by exact word form, with accents ignored, so search for the form the source uses; a point or fact written in English is found by English words only, so include the original term in the point when it matters. Briefs draw on facts, points and record summaries, not on source text. When no item holds every word, a brief puts those holding the most words first; if it still misses something the archive holds, the sources use other words for it: add them to `archive.json` `synonyms`. A source-text hit names its section in `heading`. Read the summary before treating a hit as on topic.
 - When a search you expected to work returns the wrong thing, add the question and the expected id to `queries/eval.jsonl`; `python3 -I tools/eval_search.py` lists the misses.
 
@@ -45,6 +46,7 @@ A clone without `sources/` still works: records, notes and facts are searchable,
 | `data/sources.jsonl` (one source per line) | `INDEX.md`, `index/*`, `data/sources.csv` | `python3 -I tools/build_index.py` |
 | `data/points.jsonl`, `data/conflicts.jsonl` (through `tools/points.py`) | | |
 | `data/questions.jsonl` (through `tools/questions.py`) | `index/open.md`, `index/timeline.md` | `python3 -I tools/build_index.py` |
+| `data/requirements.jsonl` (through `tools/tracker.py`) | `index/requirements.md` | `python3 -I tools/build_index.py` |
 | `topics/*.md` (prose; every paragraph cites ids) | | checked by `python3 -I tools/topics.py check` |
 | `data/facts.jsonl` (through `tools/facts.py add`, or by hand), `templates/facts-sheet.md` | `reports/facts-sheet.md` | `python3 -I tools/facts.py build` |
 | the files above, `notes/`, `reports/` | `data/archive.db` | automatic, or `python3 -I tools/build_db.py` |
@@ -136,6 +138,23 @@ python3 -I tools/questions.py add --question "..." --would-settle "the evidence 
 - **A rule that changed between versions:** date each version's point, link them as a conflict, and resolve it naming the version in force and from when. Both points can then support facts. A consolidated text does not date its sentences: leave such a point undated and add a separate dated point quoting the text's "as amended" line.
 - At the start of a round, read `tools/q questions --status open`: these are the round's candidates.
 
+## Requirements and commitments
+
+When a source places a duty on named parties (a law, a memo, a standard), or a party promises something in its own words, record it once and mark what the evidence shows for each party:
+
+```bash
+python3 -I tools/tracker.py add --kind requirement --text "What must be done." --point p012 --applies-to A,B,C --due 2027-03-31 --theme "<theme name>"
+python3 -I tools/tracker.py mark r001 A --state met --point p040
+python3 -I tools/tracker.py mark r001 B --state not-found --searched "the agency's /data page and site search"
+tools/q grid --md
+```
+
+- `--point` is the key point that states the duty; record it from the source first. `--kind commitment` is one party's own promise: quote words that promise ("will", "commits to"), not a plan, a request or a proposal.
+- `--applies-to` takes party codes and group names from `archive.json` (`parties`, `party_groups`). A date you worked out from the text ("within 90 days of issue") is `--due-basis computed --due-note "the working"` and prints with `~`.
+- States: `met` (you hold or measured the thing itself), `claimed` (the party says so), `not-met` (evidence that it has not), `not-found` (you looked; say where). The first three need a key point about that party; until it is checked the cell shows `?` and is a lead. Never mark from memory, and never mark `met` on the party's word.
+- "Overdue" and "no evidence" are worked out when read, never stored: `tools/q requirements --overdue`, `tools/q changes`.
+- Cite a record in a topic page or report as `[r001]`. Other commands (`unmark`, `set-due`, `close`): `tools/tracker.py --help`.
+
 ## Write or revise a topic page
 
 A topic page (`topics/<slug>.md`) says what the sources add up to on one subject. Write one when a theme has enough checked points and facts to say something a reader would otherwise assemble from a brief.
@@ -145,7 +164,7 @@ python3 -I tools/topics.py draft <slug> --title "..." --theme "<theme name>"
 ```
 
 - The draft lists the available facts and checked points in a comment. Write prose from them and delete the comment.
-- End every paragraph and list item with the ids it rests on: `[f003]`, `[p012]`, `[f003, p012]`. Use `[q004]` or `[c002]` where the text is about a gap or a disagreement. A paragraph with no citation fails the check.
+- End every paragraph and list item with the ids it rests on: `[f003]`, `[p012]`, `[f003, p012]`. Use `[q004]` or `[c002]` where the text is about a gap or a disagreement, and `[r001]` for a requirement or commitment. A paragraph with no citation fails the check.
 - Write only what the cited items say. If you need a claim that no point supports, record the point from the source first (`tools/points.py add`), then cite it. Never cite a source directly and never write from memory.
 - `tools/topics.py check` warns when a page's evidence has shifted (a cited point is unchecked, stale or disputed; a cited fact is due a recheck): revise the paragraph or settle the evidence; do not just delete the citation. `tools/topics.py show <slug>` prints a page with the text of everything it cites.
 - Numbers and quotations in a paragraph must appear in the items it cites (`tools/check_reports.py`).

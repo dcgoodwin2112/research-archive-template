@@ -7,6 +7,7 @@ Example archive shipped with the template: the law and guidance behind plain wri
 - **Sources:** 5 (4 with a saved copy, 1 link only)
 - **Verified:** 4; **unreviewed:** 0
 - **Open:** 2 questions, 0 conflicts: [index/open.md](index/open.md)
+- **Requirements and commitments:** 1 open: [index/requirements.md](index/requirements.md); what is due: `tools/q requirements --overdue`
 - **Timeline:** [index/timeline.md](index/timeline.md); recent changes: `tools/q changes`
 - **Search:** `tools/q brief "question"`; a number to quote: [reports/facts-sheet.md](reports/facts-sheet.md)
 

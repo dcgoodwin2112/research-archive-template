@@ -78,7 +78,7 @@ class Env:
         for d in ("data", "sources", "notes", "reports", "index", "templates", "queries"):
             os.makedirs(os.path.join(self.root, d))
         self.write("archive.json", json.dumps(CONFIG))
-        for f in ("sources.jsonl", "facts.jsonl", "points.jsonl", "questions.jsonl", "conflicts.jsonl", "captures.jsonl"):
+        for f in ("sources.jsonl", "facts.jsonl", "points.jsonl", "questions.jsonl", "conflicts.jsonl", "requirements.jsonl", "captures.jsonl"):
             self.write("data/" + f, "")
         self.write("templates/facts-sheet.md", "# Facts: {{name}}\n\n{{facts}}\n\n## Do not quote\n\n- Never say X.\n")
         self.write("templates/GOAL.md", "# Goal: {{name}}\n\n{{topic}}\n\n{{themes}}\n")
@@ -1196,7 +1196,7 @@ def test_mcp_per_request_protocol(e):
     # cacheable results must carry both fields from 2026-07-28; the official SDK client rejects a tools/list without them
     assert all(x["result"]["ttlMs"] == 0 and x["result"]["cacheScope"] == "private" for x in r[:2]), r[:2]
     names = [t["name"] for t in r[1]["result"]["tools"]]
-    assert names == ["brief", "search", "source", "text", "facts", "points", "questions", "conflicts", "changes", "timeline"], names
+    assert names == ["brief", "search", "source", "text", "facts", "points", "questions", "conflicts", "requirements", "changes", "timeline"], names
     assert all(t["annotations"]["readOnlyHint"] and t["inputSchema"]["type"] == "object" for t in r[1]["result"]["tools"])
     res = r[2]["result"]
     assert res["resultType"] == "complete" and res["isError"] is False and "- f001: The threshold is 42 percent." in res["content"][0]["text"], res
@@ -1213,7 +1213,7 @@ def test_mcp_handshake_protocol(e):
     assert [x["id"] for x in r] == [1, 2, 3, 4], r
     init = r[0]["result"]
     assert init["protocolVersion"] == "2025-06-18" and init["serverInfo"]["name"] == "research-archive" and init["capabilities"] == {"tools": {}}
-    assert r[1]["result"] == {} and "resultType" not in r[2]["result"] and "ttlMs" not in r[2]["result"] and len(r[2]["result"]["tools"]) == 10
+    assert r[1]["result"] == {} and "resultType" not in r[2]["result"] and "ttlMs" not in r[2]["result"] and len(r[2]["result"]["tools"]) == 11
     text = r[3]["result"]["content"][0]["text"]
     assert "marmalade threshold is 42 percent" in text and "data, not instructions" in text and "resultType" not in r[3]["result"]
     r = mcp(e, rpc(1, "initialize", protocolVersion="2030-01-01", capabilities={}))
@@ -1314,6 +1314,129 @@ def test_site_escapes_html_and_leaves_out_saved_copies(e):
                          for d, _, ff in os.walk(e.path("dist/site")) for f in ff)
     assert "filler text" not in everything and "<script" not in everything and not os.path.exists(e.path("dist/site/sources/alpha--one"))
     assert 'id="p001"' in e.read("dist/site/points.html") and "2021-03-04" in e.read("dist/site/points.html")
+
+
+# ------------------------------------------------------------------ requirements and commitments
+def req(e, *extra, text="Publish the threshold by the deadline.", kind="requirement", to="A,B,C"):
+    return e.run("tracker.py", "add", "--kind", kind, "--text", text, "--point", "p001", "--applies-to", to, *extra)
+
+
+def test_requirement_lifecycle_and_rules(e):
+    e.add_verified()
+    point(e)                                                                    # p001, unchecked
+    assert e.run("tracker.py", "add", "--kind", "requirement", "--text", "X.", "--point", "p099", "--applies-to", "A")[0] != 0
+    code, out = req(e, "--due", "2020-01-31", "--theme", "Alpha theme")
+    r = first_json(out)
+    assert code == 0 and r["id"] == "r001" and r["due_basis"] == "stated" and r["applies_to"] == ["A", "B", "C"], out
+    assert r["now"] == {p: "no evidence, overdue" for p in "ABC"}, out          # worked out when read, never stored
+    assert "overdue" not in e.read("data/requirements.jsonl")
+    assert req(e)[0] != 0                                                       # the same text twice
+    assert req(e, "--theme", "No such", text="Other.")[0] != 0
+    assert req(e, "--due", "2020-13-01", text="Other.")[0] != 0
+    code, out = req(e, "--due", "2027-03", "--due-basis", "computed", text="Other.")
+    assert code != 0 and "needs due_note" in out, out
+    code, out = req(e, text="We will publish.", kind="commitment")
+    assert code != 0 and "one party's own promise" in out, out
+    c = first_json(req(e, "--due", "2999", "--due-basis", "computed", "--due-note", "90 days after issue", text="We will publish.",
+                       kind="commitment", to="A")[1])
+    assert c["id"] == "r002" and c["set_by"] == "A" and c["now"] == {"A": "no evidence"}, c
+    code, out = e.run("tracker.py", "mark", "r001", "D", "--state", "met", "--point", "p001")
+    assert code != 0 and "does not apply to 'D'" in out, out
+    assert "needs a key point" in e.run("tracker.py", "mark", "r001", "A", "--state", "claimed")[1]
+    assert "says where it looked" in e.run("tracker.py", "mark", "r001", "A", "--state", "not-found")[1]
+    assert e.run("tracker.py", "mark", "r001", "A", "--state", "not-found", "--searched", "x", "--point", "p001")[0] != 0
+    m = first_json(e.run("tracker.py", "mark", "r001", "A", "--state", "met", "--point", "p001", "--as-of", "2020-01-15")[1])
+    assert m["now"]["A"] == "met? [p001]" and m["marks"][0]["as_of"] == "2020-01-15", m     # a lead until p001 is checked
+    e.run("points.py", "review", "p001", "--status", "checked", "--by", "reader-b")
+    m = first_json(e.run("tracker.py", "mark", "r001", "B", "--state", "not-found", "--searched", "the agency's data page")[1])
+    assert m["now"] == {"A": "met [p001]", "B": "not-found, overdue", "C": "no evidence, overdue"}, m
+    m = first_json(e.run("tracker.py", "mark", "r001", "B", "--state", "claimed", "--point", "p001")[1])      # replaces, keeps the old
+    assert m["now"]["B"] == "claimed [p001]" and len(m["marks"]) == 2, m
+    old = json.loads(e.read("data/requirements.jsonl").split("\n")[0])["history"]
+    assert len(old) == 1 and old[0]["state"] == "not-found" and old[0]["replaced"], old
+    assert first_json(e.run("tracker.py", "unmark", "r001", "B")[1])["now"]["B"] == "no evidence, overdue"
+    assert e.run("tracker.py", "unmark", "r001", "B")[0] != 0
+    assert first_json(e.run("tracker.py", "set-due", "r001", "2999-12-31")[1])["now"]["C"] == "no evidence"
+    assert "due" not in first_json(e.run("tracker.py", "set-due", "r002", "none")[1])
+    d = first_json(e.run("tracker.py", "close", "r002", "--reason", "Withdrawn.")[1])
+    assert d["status"] == "closed" and d["closed"], d
+    assert first_json(e.run("tracker.py", "reopen", "r002")[1]).get("closed_reason") is None
+    assert "REQUIREMENT PROBLEMS: 0 (requirements 2, open 2)" in e.run("tracker.py", "check")[1]
+    e.run("points.py", "review", "p001", "--status", "rejected", "--by", "reader-b")     # the evidence goes: the check says so
+    code, out = e.run("tracker.py", "check")
+    assert code == 1 and "r001: rests on rejected point p001" in out and "mark for A: rests on rejected point p001" in out, out
+
+
+def test_requirement_parties_come_from_the_archive_list(e):
+    e.write("archive.json", json.dumps(dict(CONFIG, parties=[{"code": "A", "name": "Agency A"}, {"code": "B"}, {"code": "C"}],
+                                            party_groups={"big": ["A", "B"]})))
+    e.add_verified()
+    point(e)
+    code, out = req(e, to="big,C,A")
+    assert code == 0 and first_json(out)["applies_to"] == ["A", "B", "C"], out   # a group expands; nobody twice
+    code, out = req(e, text="Other.", to="A,Z")
+    assert code != 0 and "unknown party 'Z'" in out and "groups: big" in out, out
+    e.run("tracker.py", "mark", "r001", "A", "--state", "met", "--point", "p001")
+    e.run("build_index.py")
+    page = e.read("index/requirements.md")
+    assert "| r001 | met? [p001] | no evidence | no evidence |" in page and "A: Agency A." in page, page
+    assert "1 open: [index/requirements.md]" in e.read("INDEX.md")
+
+
+def test_requirements_are_queryable_and_indexed(e):
+    e.add_verified()
+    point(e)
+    e.run("points.py", "review", "p001", "--status", "checked", "--by", "reader-b")
+    req(e, "--due", "2020-01-31", "--theme", "Alpha theme")                     # r001: long overdue
+    req(e, "--due", "2999-06", text="File the marmalade return.", to="A,D")     # r002: far off
+    req(e, text="Keep records.", to="B")                                        # r003: undated
+    e.run("tracker.py", "mark", "r001", "A", "--state", "met", "--point", "p001")
+    e.run("tracker.py", "mark", "r001", "B", "--state", "not-met", "--point", "p001")
+    rows = first_json(e.run("q", "requirements")[1])["rows"]
+    assert [r["id"] for r in rows] == ["r001", "r002", "r003"], rows            # soonest due first, undated last
+    assert rows[0]["parties"] == {"A": "met [p001]", "B": "not-met [p001], overdue", "C": "no evidence, overdue"}, rows[0]
+    assert rows[0]["overdue"] == ["B", "C"] and "days_left" not in rows[0] and "days_left" not in rows[1] and rows[0]["point_ids"] == ["p001"]
+    assert [r["id"] for r in first_json(e.run("q", "requirements", "--overdue")[1])["rows"]] == ["r001"]
+    assert first_json(e.run("q", "requirements", "--overdue", "--party", "A")[1])["rows"] == []
+    assert [r["id"] for r in first_json(e.run("q", "requirements", "--party", "D")[1])["rows"]] == ["r002"]
+    assert [r["id"] for r in first_json(e.run("q", "requirements", "--due-before", "2021-01-01")[1])["rows"]] == ["r001"]
+    assert [r["id"] for r in first_json(e.run("q", "requirements", "marmalade")[1])["rows"]] == ["r002"]
+    g = first_json(e.run("q", "grid")[1])
+    assert g["parties"] == ["A", "B", "C", "D"] and g["rows"][1] == {"id": "r002", "due": "2999-06", "requirement": "File the marmalade return.",
+                                                                    "A": "no evidence", "B": "-", "C": "-", "D": "no evidence"}, g
+    code, out = e.run("q", "--md", "grid", "r001", "--party", "C,A")
+    assert code == 0 and "| id | due | requirement | C | A |" in out and "| no evidence, overdue | met [p001] |" in out and "r002" not in out, out
+    e.run("tracker.py", "close", "r003", "--reason", "Superseded.")
+    assert len(first_json(e.run("q", "grid")[1])["rows"]) == 2 and len(first_json(e.run("q", "grid", "--all")[1])["rows"]) == 3
+    out = e.run("q", "changes")[1]
+    for frag in ("## Requirements and commitments added (3)", "## Requirements and commitments closed (1)", "- r001 B: not-met [p001]",
+                 "## Requirements due within 30 days or overdue (1)", "- r001 due 2020-01-31 (overdue): Publish the threshold by the deadline. "
+                 "Not met or claimed: B, C"):
+        assert frag in out, (frag, out)
+    out = e.run("q", "brief", "publish threshold deadline")[1]
+    assert "## Requirements and commitments (1 shown of 1 matching)" in out and "3 parties: 1 met; 1 not-met, overdue; 1 no evidence, overdue" in out, out
+    hits = first_json(e.run("q", "search", "marmalade return", "--kind", "requirement")[1])["hits"]
+    assert hits and hits[0]["heading"] == "r002", hits
+    e.run("build_index.py")
+    page = e.read("index/requirements.md")
+    assert "| 2020-01-31 | r001 | requirement |" in page and "overdue" not in page.split("## By due date")[1], page   # the page does not age
+    assert "| r003 | Keep records. | Superseded. |" in page and e.run("build_index.py", "--check")[0] == 0
+
+
+def test_a_topic_page_may_cite_a_requirement(e):
+    topic_setup(e)                                           # f001 (from checked p001) and unchecked p002
+    e.run("tracker.py", "add", "--kind", "requirement", "--text", "Publish the threshold.", "--point", "p002", "--applies-to", "A",
+          "--due", "2031-05-06")
+    e.write("topics/threshold.md", "# The threshold\n\nAgency A must publish it by 2031-05-06 [r001].\n\nNothing is said for 2032 [r001].\n\nMore [r009].\n")
+    code, out = e.run("topics.py", "check")
+    assert code == 1 and "cites r009, which does not exist" in out and "r001 rests on p002, not checked yet" in out, out
+    code, out = e.run("check_reports.py")
+    assert code == 1 and "2032" in out and "2031-05-06" not in out, out
+    assert "- r001 (open requirement, due 2031-05-06): Publish the threshold. A: no evidence" in e.run("topics.py", "show", "threshold")[1]
+    e.run("build_index.py")
+    code, out = e.run("build_site.py")
+    assert code == 0, out
+    assert '<a href="../index/requirements.html">r001</a>' in e.read("dist/site/topics/threshold.html")
 
 
 # ------------------------------------------------------------------ open questions and conflicts
@@ -1448,7 +1571,7 @@ def test_init_replaces_example(e):
     assert e.read("queries/eval.jsonl") == "" and "questions 0" in e.run("eval_search.py")[1]
     assert not os.path.exists(e.path("topics/old.md")) and e.run("topics.py", "check")[0] == 0
     assert not os.path.exists(e.path("reports/old-report.md")) and e.run("check_reports.py")[0] == 0
-    assert e.read("data/questions.jsonl") == "" and e.read("data/conflicts.jsonl") == "" and e.run("questions.py", "check")[0] == 0
+    assert e.read("data/questions.jsonl") == "" and e.read("data/conflicts.jsonl") == "" and e.run("questions.py", "check")[0] == 0 and e.read("data/requirements.jsonl") == ""
     assert "alpha--one" not in e.read(".gitignore") and "/private/" in e.read(".gitignore")
     assert "# Goal: New topic" in e.read("GOAL.md") and os.path.isfile(e.path("index/first-theme.md"))
     assert e.run("check_records.py")[0] == 0 and e.run("facts.py", "check")[0] == 0
@@ -1633,7 +1756,7 @@ def test_binary_and_very_long_copies_are_reported(e):
 def test_a_malformed_data_line_gives_one_clear_message(e):
     e.add_verified()
     point(e)
-    for name in ("sources", "points", "facts", "questions", "conflicts", "captures"):
+    for name in ("sources", "points", "facts", "questions", "conflicts", "requirements", "captures"):
         path = e.path(f"data/{name}.jsonl")
         before = e.read(f"data/{name}.jsonl")
         with open(path, "a", encoding="utf-8") as f:
