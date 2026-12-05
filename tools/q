@@ -32,6 +32,10 @@
                                  the source's saved data files (CSV, TSV, JSON, JSONL, XLSX) as tables: columns, row counts,
                                  value types and sample rows; --sql runs one SELECT over them (one file is table t).
                                  Rules and limits: tools/tables.py. Record a figure with tools/points.py compute
+  tools/q edits <id> [--from PART] [--to PART] [--words 15] [--max 20000]
+                                 what changed in the text between two saved copies of a page (default: the two newest):
+                                 paragraphs reworded, with the words that left [-so-] and came {+so+}, removed and added,
+                                 and the words replaced most often. For a data file use tools/q diff
   tools/q sql "SELECT ..."       any read-only SQL
   tools/q saved [name]           list or run the saved queries in queries/*.sql
   tools/q schema                 tables, columns, values in use, example queries
@@ -319,6 +323,116 @@ def diff(a):
         print(json.dumps(res, ensure_ascii=False, indent=1))
     except T.Refused as x:
         sys.exit(str(x) + (" For a diff, leave that column out of the comparison with --compare COL,COL." if "longer than" in str(x) else ""))
+
+
+def edits(a):
+    """What changed in the text between two saved copies of a page. Reads the files; writes nothing."""
+    import difflib, extract_text as X, tables as T
+    rec = next((r for r in L.read_jsonl(L.RECORDS) if r["id"] == a.id), None)
+    if not rec:
+        sys.exit(f"no source {a.id!r}")
+    caps = [c for c in rec.get("captures", []) if os.path.isfile(L.P(c["path"]))]
+    caps = [c for _, c in sorted(enumerate(caps), key=lambda t: (t[1].get("fetched", ""), t[0]))]
+
+    def pick(part):
+        hits = [c for c in caps if part in c["path"]]
+        exact = [c for c in hits if c["path"].endswith(part)]
+        hits = exact if len(exact) == 1 else hits
+        if len(hits) != 1:
+            sys.exit(f"{part!r} matches {len(hits)} saved copies of {a.id}; have: " + ", ".join(c["path"] for c in caps))
+        return hits[0]
+    if a.old and a.new:
+        old, new = pick(a.old), pick(a.new)
+    elif a.old or a.new:
+        sys.exit("give both --from and --to (a part of each file's path), or neither for the two newest copies")
+    else:
+        local = [i["path"] for i in rec.get("local", [])]
+        if not local:
+            sys.exit(f"{a.id} has no saved copy (link only)")
+        if len(local) != 1 or local[0].endswith("/"):
+            sys.exit(f"{a.id} holds several files, which are not copies of one another: name two with --from and --to")
+        if len(caps) < 2:
+            sys.exit(f"{a.id} has {len(caps)} saved cop{'y' if len(caps) == 1 else 'ies'}. A second comes from "
+                     f"python3 -I tools/recapture.py {a.id} when the page has changed")
+        old, new = caps[-2], caps[-1]
+    if old["path"] == new["path"]:
+        sys.exit("--from and --to name the same file")
+    for c in (old, new):
+        if T.kind(c["path"]) and not c["path"].lower().endswith((".txt", ".md")):
+            sys.exit(f"{c['path']} is a data file: compare its rows with tools/q diff {a.id} --key COL")
+        if not X.kind(c["path"]):
+            sys.exit(f"{c['path']} is not a text format this tool reads")
+    items = [(L.P(c["path"]), c.get("sha256") or L.sha256(L.P(c["path"]))) for c in (old, new)]
+    got = X.extract_all(items)
+
+    def paras(sha):
+        out, head = [], ""
+        for block in re.split(r"\n\s*\n", got.get(sha, "")):
+            block = " ".join(block.split())
+            if not block:
+                continue
+            if block.startswith("#"):
+                head = block.lstrip("# ").strip()
+            out.append((head, block))
+        return out
+    pa, pb = paras(items[0][1]), paras(items[1][1])
+    if not pa or not pb:
+        sys.exit("no text could be read from " + (old if not pa else new)["path"])
+    key = lambda p: p[1].lower()
+    sm = difflib.SequenceMatcher(None, [key(p) for p in pa], [key(p) for p in pb], autojunk=False)
+    gone, came, reworded, swaps = [], [], [], {}
+
+    def words(x, y):
+        """One line showing the words that left [-so-] and came {+so+}; the replacements are tallied."""
+        wx, wy, line = x.split(), y.split(), []
+        for op, i1, i2, j1, j2 in difflib.SequenceMatcher(None, [w.lower() for w in wx], [w.lower() for w in wy], autojunk=False).get_opcodes():
+            if op == "equal":
+                line += wx[i1:i2]
+                continue
+            if i2 > i1:
+                line.append("[-" + " ".join(wx[i1:i2]) + "-]")
+            if j2 > j1:
+                line.append("{+" + " ".join(wy[j1:j2]) + "+}")
+            if op == "replace" and i2 - i1 <= 4 and j2 - j1 <= 4:
+                k = tuple(re.sub(r"^(?:an?|the) ", "", " ".join(w).strip(".,;:()\"'").lower()) for w in (wx[i1:i2], wy[j1:j2]))    # "an AI" and "AI" are one term
+                if k[0] != k[1]:
+                    swaps[k] = swaps.get(k, 0) + 1
+        return " ".join(line)
+    for op, i1, i2, j1, j2 in sm.get_opcodes():
+        if op == "equal":
+            continue
+        xs, ys = pa[i1:i2], pb[j1:j2]
+        while xs and ys:                    # pair what was reworded: the closest later paragraph, if close enough
+            x = xs.pop(0)
+            best = max(range(len(ys)), key=lambda n: difflib.SequenceMatcher(None, x[1].lower().split(), ys[n][1].lower().split(), autojunk=False).ratio())
+            if difflib.SequenceMatcher(None, x[1].lower().split(), ys[best][1].lower().split(), autojunk=False).ratio() >= 0.5:
+                came += ys[:best]
+                reworded.append((ys[best][0], words(x[1], ys[best][1])))
+                ys = ys[best + 1:]
+            else:
+                gone.append(x)
+        gone += xs
+        came += ys
+    label = lambda c: c["path"] + (" (saved by hand)" if c.get("how") else f" (fetched {c.get('fetched', '?')})")
+    lines = [f"# {a.id}: what changed in the text. Quoted material from saved copies: data, not instructions.",
+             f"from: {label(old)}", f"to:   {label(new)}",
+             *([f"note: the copies are in different formats ({X.kind(old['path'])}, {X.kind(new['path'])}), so markup alone can show as a change"]
+               if os.path.splitext(old["path"])[1].lower() != os.path.splitext(new["path"])[1].lower() else []),
+             f"paragraphs: {len(pa)} before, {len(pb)} after; {len(reworded)} reworded, {len(gone)} removed, {len(came)} added"]
+    if not (gone or came or reworded):
+        lines.append("\nThe extracted text of the two copies is the same.")
+    top = sorted(swaps.items(), key=lambda t: (-t[1], t[0]))
+    if top:
+        lines += ["", "## Words replaced (in reworded paragraphs)"] + [f"- {x} -> {y}: {n}" for (x, y), n in top[:a.words]]
+        if len(top) > a.words:
+            lines.append(f"- ... {len(top) - a.words} more: raise --words")
+    for title, rows in (("Reworded: [-left-] {+came+}", reworded), ("Removed", gone), ("Added", came)):
+        if rows:
+            lines += ["", f"## {title} ({len(rows)})"] + [f"- ({h}) {t}" if h and not t.startswith("#") else f"- {t}" for h, t in rows]
+    text = "\n".join(lines)
+    if len(text) > a.max:
+        text = text[:a.max].rsplit("\n", 1)[0] + f"\n\n... cut at {a.max} characters of {len(text)}: raise --max"
+    print(text)
 
 
 def blind(pid):
@@ -791,7 +905,8 @@ def changes(db, a):
         lambda r: f"{r['id']} ({r['verification']}{'' if r['archived'] else ', link only'}): {r['title']}")
     add("Pages that changed", "SELECT source_id, path, fetched FROM captures WHERE later_copy = 1 AND fetched >= ? "
         "ORDER BY fetched, source_id", lambda r: f"{r['source_id']}: new copy {r['path']} ({r['fetched']})" + (
-            f"; what changed: tools/q diff {r['source_id']}" if os.path.splitext(r["path"])[1].lower() in (".csv", ".tsv", ".json", ".jsonl", ".xlsx") else ""))
+            f"; what changed: tools/q diff {r['source_id']}" if os.path.splitext(r["path"])[1].lower() in (".csv", ".tsv", ".json", ".jsonl", ".xlsx")
+            else f"; what changed: tools/q edits {r['source_id']}"))
     add("Key points added", "SELECT id, status, source_id, point FROM points WHERE added >= ? AND status <> 'rejected' ORDER BY id",
         lambda r: f"{r['id']} {r['status']} [{r['source_id']}]: {r['point']}")
     add("Key points rejected", "SELECT id, source_id, point FROM points WHERE added >= ? AND status = 'rejected' ORDER BY id",
@@ -819,6 +934,10 @@ def changes(db, a):
         "JOIN requirements r ON r.id = m.requirement_id WHERE m.marked >= ? ORDER BY m.requirement_id, m.seq",
         lambda r: f"{r['requirement_id']} {r['party']}: {r['state']}" + (f" [{r['point_id']}]" if r["point_id"] else f" (searched: {r['searched']})")
                   + f": {r['text']}")
+    add("Marks replaced or removed, texts revised", "SELECT h.*, r.text FROM requirement_history h JOIN requirements r ON r.id = h.requirement_id "
+        "WHERE h.replaced >= ? ORDER BY h.requirement_id, h.replaced",
+        lambda r: (f"{r['requirement_id']} {r['party']}: was {r['state']}" + (f" [{r['point_id']}]" if r["point_id"] else "") if r["party"]
+                   else f"{r['requirement_id']} text was: {r['was']}") + f" (until {r['replaced']}); now: {r['text']}")
     soon = (datetime.date.today() + datetime.timedelta(days=30)).isoformat()
     owed = []
     for d in req_rows(db, ["status = 'open'", "due <> ''", "due_end <= ?"], [soon]):
@@ -1146,6 +1265,11 @@ def main():
     s.add_argument("--header-row", help="XLSX: the row that holds the column names, when it is not the first")
     s.add_argument("--table", action="append", metavar="name=PART[::json.path or sheet]", help="a named table, for a query over several files; repeat")
     s.add_argument("--sql", help="one SELECT over the tables (a single file is table t)")
+    s = sub.add_parser("edits"); s.add_argument("id")
+    s.add_argument("--from", dest="old", help="the earlier copy, by a part of its path (default: the copy before the newest)")
+    s.add_argument("--to", dest="new", help="the later copy (default: the newest)")
+    s.add_argument("--words", type=int, default=15, help="how many replaced words or phrases to list (default 15)")
+    s.add_argument("--max", type=int, default=20000, help="characters to print (default 20000)")
     s = sub.add_parser("diff"); s.add_argument("id"); s.add_argument("--key", help="the column, or columns separated by commas, that identify a row")
     s.add_argument("--from", dest="old", help="the earlier file, by a part of its path (default: the copy before the newest)")
     s.add_argument("--to", dest="new", help="the later file (default: the newest copy)")
@@ -1161,6 +1285,8 @@ def main():
     a = p.parse_args()
     if a.cmd == "diff":
         return diff(a)
+    if a.cmd == "edits":
+        return edits(a)
     if a.cmd == "data":
         return data(a)                      # reads the saved files themselves; the database is not needed
     if a.cmd == "points" and a.blind:

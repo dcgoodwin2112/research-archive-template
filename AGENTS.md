@@ -26,6 +26,7 @@ tools/q search "words" --verified
 - `tools/q requirements [words] [--party CODE] [--overdue]` and `tools/q grid [--theme NAME] --md`: who must do what by when, and what the evidence shows for each party.
 - `tools/q facts [words] [--fast] [--stale]`: facts with their source ids; `--stale` lists facts whose recheck date has passed or that rest on a stale point.
 - `tools/q data <id> [--sql "SELECT ..."]`: a source's saved data files (CSV, TSV, JSON, JSONL, XLSX) as tables, with columns, value types and sample rows; `--sql` runs one read-only query over them.
+- `tools/q edits <id>`: what changed in the text between the two newest saved copies of a page: paragraphs reworded, removed and added, and the words replaced most often.
 - `tools/q diff <id> --key COL`: what changed between the two newest saved copies of a source's data file: rows added, removed and changed.
 - `tools/q sql "SELECT ..."`: read-only SQL. `tools/q schema` prints tables, values in use and example queries.
 - `tools/q saved [name]`: saved queries in `queries/`.
@@ -92,7 +93,7 @@ To promote a checked point to a fact: `python3 -I tools/facts.py add --section "
 
 - **Own data:** results the archive produces itself (a scan, a count) go in `sources/own--<name>/` with a `README.md` giving method, date and limits, then `python3 -I tools/add_source.py --own sources/own--<name>/ --title "..." --theme "..." --type <type>`.
 - **Refused pages:** when a site refuses the request (HTTP 4xx or 5xx, a block or challenge page, a login wall), the record is link only. A timeout or failed connection writes no record: if the address is right, record it with `--no-fetch "reason"` instead of asking again. Redirects are followed, up to five. Tell the person; they can save the page from their own browser and hand you the file. Store it with `python3 -I tools/review.py <id> --attach <file>`, or for a new source `python3 -I tools/add_source.py <url> --from-file <file> --theme ... --type ...`. Never fetch it another way yourself.
-- **A changed page:** `python3 -I tools/recapture.py <id>` fetches it again and reports whether its text changed. Settle each point it lists under `points_gone` or `results_changed` (`tools/q points --stale` shows them) with `points.py requote`, `recompute`, `keep` or `review --status rejected` (`METHOD.md`, "Stale points"), then recheck any fact listed by `tools/q facts --stale`.
+- **A changed page:** `python3 -I tools/recapture.py <id>` fetches it again and reports whether its text changed; `tools/q edits <id>` then shows what changed, paragraph by paragraph. A term replaced throughout (the "Words replaced" list) is worth a synonym in `archive.json` and a note. Settle each point it lists under `points_gone` or `results_changed` (`tools/q points --stale` shows them) with `points.py requote`, `recompute`, `keep` or `review --status rejected` (`METHOD.md`, "Stale points"), then recheck any fact listed by `tools/q facts --stale`.
 - **A source added by mistake** (a wrong address, the wrong page): `python3 -I tools/review.py <id> --remove`. It refuses while a point, fact or question refers to the source, and leaves the saved files where they are (`--delete-files` removes them). Keep a source that was right but is no longer wanted: its record stops it being added again.
 - `python3 -I tools/link_check.py` runs only when a person asks.
 - Run `python3 -I tools/captures.py update` only after placing files under `sources/` by hand.
@@ -154,7 +155,7 @@ tools/q grid --md
 - States: `met` (you hold or measured the thing itself), `claimed` (the party says so), `not-met` (evidence that it has not), `not-found` (you looked; say where). The first three need a key point about that party; until it is checked the cell shows `?` and is a lead. Never mark from memory, and never mark `met` on the party's word.
 - A closed record takes no marks (`reopen` first) and leaves `tools/q grid` (`--all` shows it).
 - "Overdue" and "no evidence" are worked out when read, never stored: `tools/q requirements --overdue`, `tools/q changes`.
-- Cite a record in a topic page or report as `[r001]`. Other commands (`unmark`, `set-due`, `close`): `tools/tracker.py --help`.
+- Cite a record in a topic page or report as `[r001]`. To correct a record: `tracker.py revise <id> --text "..."` (also `--add-point`, `--drop-point`, `--add-party`, `--drop-party`). A duty that itself changed is a new record; close the old one. A page that cites a closed record says it is closed. Other commands (`unmark`, `set-due`, `close`): `tools/tracker.py --help`.
 
 ## Write or revise a topic page
 

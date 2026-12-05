@@ -90,7 +90,10 @@ CREATE TABLE requirement_parties ( -- one row for each party a requirement appli
   requirement_id TEXT, party TEXT, seq INTEGER,
   state TEXT,                      -- met | claimed | not-met | not-found; '' when there is no evidence either way
   point_id TEXT,                   -- the key point behind the state ('' for not-found); unchecked: the state is a lead
-  as_of TEXT, searched TEXT, note TEXT, marked TEXT);   -- overdue is not stored: due_end < today and state not met or claimed
+  as_of TEXT, searched TEXT, note TEXT, marked TEXT);
+CREATE TABLE requirement_history ( -- marks that were replaced or removed, and texts that were revised
+  requirement_id TEXT, replaced TEXT, party TEXT,   -- party '' for an earlier text
+  state TEXT, point_id TEXT, was TEXT);             -- was: the earlier text, or where a not-found mark had looked   -- overdue is not stored: due_end < today and state not met or claimed
 CREATE TABLE topics (path TEXT PRIMARY KEY, title TEXT, chars INTEGER);   -- topics/*.md: cited syntheses
 CREATE TABLE topic_cites (path TEXT, ref_id TEXT);                        -- the fact, point, question or conflict ids a page cites
 CREATE TABLE do_not_quote (id INTEGER PRIMARY KEY, text TEXT);   -- bullets under "Do not quote" on the facts sheet
@@ -297,6 +300,10 @@ def main():
             db.execute("INSERT INTO requirement_parties VALUES (?,?,?,?,?,?,?,?,?)",
                        (x["id"], p, n, m.get("state", ""), m.get("point_id", ""), m.get("as_of", ""), m.get("searched", ""),
                         m.get("note", ""), m.get("added", "")))
+        db.executemany("INSERT INTO requirement_history VALUES (?,?,?,?,?,?)",
+                       [(x["id"], m.get("replaced", ""), m["party"], m["state"], m.get("point_id", ""), m.get("searched", ""))
+                        for m in x.get("history", [])]
+                       + [(x["id"], w.get("replaced", ""), "", "", "", w.get("text", "")) for w in x.get("was", [])])
         add_doc("requirement", None, "data/requirements.jsonl", x["id"], "own", 0, x["status"] + " " + x["kind"],
                 "\n\n".join(t for t in (x["text"], "Applies to: " + ", ".join(p + (f" ({party_names[p]})" if party_names.get(p, p) != p else "") for p in x["applies_to"]),
                                         "Due " + TR.due_text(x) if x.get("due") else "", x.get("due_note"),

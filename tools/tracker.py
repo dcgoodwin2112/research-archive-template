@@ -10,6 +10,8 @@ Usage: python3 -I tools/tracker.py add --kind requirement --text "..." --point p
        python3 -I tools/tracker.py mark <id> <party> --state not-found --searched "where you looked"
        python3 -I tools/tracker.py unmark <id> <party>
        python3 -I tools/tracker.py set-due <id> YYYY-MM-DD|none [--due-basis stated|computed] [--due-note "..."]
+       python3 -I tools/tracker.py revise <id> [--text "..."] [--add-point p012] [--drop-point p004]
+                                          [--add-party A,group] [--drop-party B] [--theme NAME]
        python3 -I tools/tracker.py close <id> --reason "..."      |  reopen <id>  |  check
 
 Rules (the commands refuse, check reports):
@@ -19,6 +21,8 @@ Rules (the commands refuse, check reports):
   met, claimed and not-met rest on a key point; while that point is unchecked the mark is a lead.
 - "Overdue" and "no evidence" are worked out when read (the due date has passed and no mark says met or claimed;
   there is no mark), and are never stored.
+- revise corrects a record: the old text is kept in "was", and a dropped party's mark moves to "history". A duty
+  that changed (a new deadline in a new memo) is a new record; close the old one with the reason.
 - A due date worked out from the text ("within 90 days") is recorded as computed, with the working in --due-note.
 """
 import argparse, calendar, copy, datetime, json, os, re, sys
@@ -32,7 +36,7 @@ STATES = ("met", "claimed", "not-met", "not-found")
 BASIS = ("stated", "computed")
 DUE = re.compile(r"^\d{4}(-(0[1-9]|1[0-2])(-(0[1-9]|[12]\d|3[01]))?)?$")
 ORDER = ("id", "kind", "text", "status", "theme", "set_by", "applies_to", "point_ids", "due", "due_basis", "due_note",
-         "marks", "history", "added", "closed", "closed_reason")
+         "marks", "history", "was", "added", "closed", "closed_reason")
 MARK = ("party", "state", "point_id", "searched", "note", "as_of", "added", "replaced")
 
 
@@ -42,6 +46,8 @@ def _trim(d, order):
 
 def clean(r):
     out = _trim(r, ORDER)
+    if "was" in out:
+        out["was"] = [_trim(w, ("text", "replaced")) for w in out["was"]]
     for k in ("marks", "history"):
         if k in out:
             out[k] = [_trim(m, MARK) for m in out[k]]
@@ -73,6 +79,9 @@ def shape(r):
         if k in r and not (isinstance(r[k], list) and all(
                 isinstance(m, dict) and all(isinstance(v, str) for v in m.values()) and m.get("party") and m.get("state") for m in r[k])):
             return f"{k} must be a list of marks, each with a party and a state, all text"
+    if "was" in r and not (isinstance(r["was"], list) and all(
+            isinstance(w, dict) and all(isinstance(v, str) for v in w.values()) for w in r["was"])):
+        return "was must be a list of earlier texts"
     return ""
 
 
@@ -260,6 +269,9 @@ def main():
     s = sub.add_parser("unmark"); s.add_argument("id"); s.add_argument("party")
     s = sub.add_parser("set-due"); s.add_argument("id"); s.add_argument("due")
     s.add_argument("--due-basis", choices=BASIS); s.add_argument("--due-note")
+    s = sub.add_parser("revise"); s.add_argument("id"); s.add_argument("--text"); s.add_argument("--theme")
+    for o in ("--add-point", "--drop-point", "--add-party", "--drop-party"):
+        s.add_argument(o, action="append", default=[])
     s = sub.add_parser("close"); s.add_argument("id"); s.add_argument("--reason", required=True)
     s = sub.add_parser("reopen"); s.add_argument("id")
     sub.add_parser("check")
@@ -287,7 +299,7 @@ def main():
         r = find([x for x in rs if isinstance(x, dict)], a.id)
         if shape(r):
             sys.exit(f"{a.id} cannot be read ({shape(r)}): correct the line in data/requirements.jsonl first")
-        if r["status"] == "closed" and a.cmd in ("mark", "close"):
+        if r["status"] == "closed" and a.cmd in ("mark", "close", "revise"):
             sys.exit(f"{r['id']} is closed ({r.get('closed_reason', '')}); reopen it first: tools/tracker.py reopen {r['id']}")
         if a.cmd in ("mark", "unmark"):
             if a.party not in r["applies_to"]:
@@ -308,6 +320,24 @@ def main():
                 if r["due_basis"] == "computed" and not a.due_note:
                     sys.exit("a computed due date needs --due-note with the working for the new date")
                 r["due_note"] = a.due_note
+        elif a.cmd == "revise":
+            if not (a.text or a.theme or a.add_point or a.drop_point or a.add_party or a.drop_party):
+                sys.exit("nothing to revise: give --text, --theme, --add-point, --drop-point, --add-party or --drop-party")
+            if a.text and a.text.strip() != r["text"]:
+                r.setdefault("was", []).append({"text": r["text"], "replaced": L.TODAY})
+                r["text"] = a.text.strip()
+            if a.theme:
+                r["theme"] = a.theme
+            r["point_ids"] = [p for p in r["point_ids"] if p not in a.drop_point] + [p for p in a.add_point if p not in r["point_ids"]]
+            for p in [x.strip() for v in a.drop_party for x in v.split(",") if x.strip()]:
+                if p not in r["applies_to"]:
+                    sys.exit(f"{r['id']} does not apply to {p!r}; it applies to {', '.join(r['applies_to'])}")
+                _unmark(r, p)               # what was marked for a party that leaves is kept in history
+                r["applies_to"].remove(p)
+            r["applies_to"] += [p for p in expand([x.strip() for v in a.add_party for x in v.split(",") if x.strip()])
+                                if p not in r["applies_to"]]
+            if not r["point_ids"] or not r["applies_to"]:
+                sys.exit("not saved: a record keeps at least one key point and one party")
         elif a.cmd == "close":
             r.update(status="closed", closed=L.TODAY, closed_reason=a.reason.strip())
         else:

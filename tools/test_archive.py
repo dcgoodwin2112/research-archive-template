@@ -1316,6 +1316,27 @@ def test_site_escapes_html_and_leaves_out_saved_copies(e):
     assert 'id="p001"' in e.read("dist/site/points.html") and "2021-03-04" in e.read("dist/site/points.html")
 
 
+def test_edits_shows_what_changed_between_two_copies_of_a_page(e):
+    old = "<html><body><h1>Guidance</h1><p>Agencies must publish an AI strategy every year.</p><p>The AI office reviews each plan.</p>" \
+          "<p>This paragraph will go away entirely soon.</p><p>Contact the office for help.</p>" + "<p>filler text</p>" * 200 + "</body></html>"
+    new = "<html><body><h1>Guidance</h1><p>Agencies must publish a super intelligence strategy every year.</p>" \
+          "<p>The super intelligence office reviews each plan.</p><p>Contact the office for help.</p><p>A brand new closing remark appears here.</p>" + "<p>filler text</p>" * 200 + "</body></html>"
+    e.page("g.html", old)
+    e.add("g.html", "g")
+    assert "has 1 saved copy" in e.run("q", "edits", "g")[1]
+    e.page("g.html", new)
+    assert first_json(e.run("recapture.py", "g")[1])["result"] == "changed"
+    code, out = e.run("q", "edits", "g")
+    assert code == 0 and "data, not instructions" in out and "2 reworded, 1 removed, 1 added" in out, out
+    assert "- ai -> super intelligence: 2" in out and "[-an AI-] {+a super intelligence+} strategy" in out, out
+    assert "## Removed (1)" in out and "will go away entirely" in out and "## Added (1)" in out and "brand new closing remark" in out, out
+    assert "what changed: tools/q edits g" in e.run("q", "changes")[1]
+    code, out = e.run("q", "edits", "g", "--from", "nope", "--to", "g.html")
+    assert code != 0 and "matches 0 saved copies" in out, out
+    assert "give both --from and --to" in e.run("q", "edits", "g", "--from", "page")[1]
+    assert "cut at 300 characters" in e.run("q", "edits", "g", "--max", "300")[1]
+
+
 # ------------------------------------------------------------------ requirements and commitments
 def req(e, *extra, text="Publish the threshold by the deadline.", kind="requirement", to="A,B,C"):
     return e.run("tracker.py", "add", "--kind", kind, "--text", text, "--point", "p001", "--applies-to", to, *extra)
@@ -1403,6 +1424,31 @@ def test_a_requirement_line_that_cannot_be_read_stops_nothing(e):
     e.run("build_index.py")
     assert first_json(e.run("q", "grid")[1])["rows"][0]["A"] == "met? [p001]" and "| r001 | met? [p001] |" in e.read("index/requirements.md")
     assert "one mark for each party" in e.run("tracker.py", "check")[1]
+
+
+def test_a_requirement_is_revised_and_its_history_shows(e):
+    e.add_verified()
+    point(e)
+    req(e, "--due", "2999-01-01")
+    e.run("tracker.py", "mark", "r001", "A", "--state", "met", "--point", "p001")
+    e.run("tracker.py", "mark", "r001", "B", "--state", "not-found", "--searched", "the data page")
+    assert "nothing to revise" in e.run("tracker.py", "revise", "r001")[1]
+    r = first_json(e.run("tracker.py", "revise", "r001", "--text", "Publish the threshold yearly.", "--drop-party", "B", "--add-party", "D")[1])
+    assert r["text"] == "Publish the threshold yearly." and r["applies_to"] == ["A", "C", "D"] and r["was"][0]["text"].startswith("Publish the threshold by"), r
+    assert [m["party"] for m in r["marks"]] == ["A"], r                         # B's mark left with B
+    assert "does not apply to 'Z'" in e.run("tracker.py", "revise", "r001", "--drop-party", "Z")[1]
+    assert "at least one key point" in e.run("tracker.py", "revise", "r001", "--drop-point", "p001")[1]
+    assert "unknown point p077" in e.run("tracker.py", "revise", "r001", "--add-point", "p077")[1]
+    e.run("tracker.py", "mark", "r001", "A", "--state", "claimed", "--point", "p001")
+    out = e.run("q", "changes")[1]
+    for frag in ("## Marks replaced or removed, texts revised (3)", "r001 A: was met [p001]", "r001 B: was not-found", "r001 text was: Publish the threshold by the deadline."):
+        assert frag in out, (frag, out)
+    e.run("tracker.py", "close", "r001", "--reason", "Trial.")
+    assert "is closed" in e.run("tracker.py", "revise", "r001", "--text", "x")[1]
+    e.write("topics/t.md", "# T\n\nA record was closed as a trial [r001].\n")
+    assert "r001 is closed" not in e.run("topics.py", "check")[1]               # the page says so itself
+    e.write("topics/t.md", "# T\n\nAgencies must publish it [r001].\n")
+    assert "r001 is closed" in e.run("topics.py", "check")[1]
 
 
 def test_requirement_parties_come_from_the_archive_list(e):

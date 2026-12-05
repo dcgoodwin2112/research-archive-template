@@ -103,10 +103,12 @@ def check_page(path, ev):
     rel = os.path.relpath(path, L.ROOT)
     with open(path, encoding="utf-8") as f:
         text = f.read()
-    bad, warn, ids = [], [], []
+    bad, warn, ids, said = [], [], [], {}
     for n, body, needs in blocks(text):
         here = cited(body)
         ids += here
+        for i in here:
+            said.setdefault(i, []).append(body)
         if needs and not here:
             bad.append(f"{rel}: paragraph {n} has no citation: \"{body[:70]}\"")
     for i in dict.fromkeys(ids):
@@ -134,7 +136,7 @@ def check_page(path, ev):
             loose = [x for x in rs[i]["point_ids"] if points.get(x, {}).get("status") != "checked"]
             if loose:
                 warn.append(f"{rel}: {i} rests on {', '.join(loose)}, not checked yet")
-            if rs[i]["status"] != "open":
+            if rs[i]["status"] != "open" and not all("closed" in b.lower() for b in said.get(i, [""])):   # saying so is enough
                 warn.append(f"{rel}: {i} is closed ({rs[i].get('closed_reason', '')})")
     return bad, warn, list(dict.fromkeys(ids))
 

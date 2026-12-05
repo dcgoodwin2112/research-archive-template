@@ -127,6 +127,7 @@ The check proves a paragraph names its evidence, not that the paragraph says wha
 ## Keeping up with an archive
 
 - `tools/q changes --since YYYY-MM-DD` prints what moved since a date: sources added, pages that changed, points added or gone stale, facts added, questions and conflicts opened and closed, requirements added, marked and due within 30 days, and facts due a recheck. It reads the dates the records carry, so it works on any clone.
+- `tools/q edits <id>` compares the extracted text of two saved copies of a page (the two newest, or `--from` and `--to`): paragraphs reworded, with the words that left `[-so-]` and came `{+so+}`, paragraphs removed and added, and a count of each word or phrase replaced. It shows what the text says, not why it changed; a date stamp or a rotating list of headlines shows as a change like any other.
 - `tools/q timeline` and `index/timeline.md` list dated key points in order; `--sources` adds publication dates.
 
 ## Settings for an archive with its own tools (`archive.json`)
@@ -193,7 +194,7 @@ Who must do what by when, and what the evidence shows each party has done. Gener
 | `applies_to`, `set_by` | Party codes, from `archive.json` `parties` when the archive lists them; who set it (optional for a requirement) |
 | `due`, `due_basis`, `due_note` | `YYYY`, `YYYY-MM` or `YYYY-MM-DD`; `stated` in the source or `computed` from it, with the working |
 | `marks` | One per party at most: `party`, `state`, `point_id` (or `searched` for `not-found`), `as_of`, `note` |
-| `history` | Marks that were replaced or removed, with the day |
+| `history`, `was` | Marks that were replaced or removed, and earlier texts (`tracker.py revise`), with the day; both show in `tools/q changes` |
 | `status`, `closed_reason` | `open` or `closed` (superseded, withdrawn, finished) |
 
 | State | Means | Rests on |

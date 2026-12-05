@@ -85,8 +85,8 @@ Without `--dry-run` it replaces the archive's `tools/`, shipped queries, skeleto
 | `tools/q changes --since 2026-11-01` | Digest of what was added, changed, closed or went stale since a date |
 | `tools/q timeline` | Dated key points in order (also `index/timeline.md`) |
 | `tools/q brief "question" --budget 1500` | Context pack: facts, key points, source summaries, within a token budget |
-| `python3 -I tools/recapture.py <id>` | Fetches again, keeps a new copy if the text changed, and marks key points whose quotation is gone |
-| `tools/q search\|source\|text\|data\|points\|facts\|questions\|conflicts\|requirements\|grid\|sql\|saved\|schema\|stats` | Queries the database (rebuilt automatically) |
+| `python3 -I tools/recapture.py <id>`, then `tools/q edits <id>` | Fetches again, keeps a new copy if the text changed, and marks key points whose quotation is gone; `edits` shows the paragraphs reworded, removed and added, and the words replaced |
+| `tools/q search\|source\|text\|data\|edits\|points\|facts\|questions\|conflicts\|requirements\|grid\|sql\|saved\|schema\|stats` | Queries the database (rebuilt automatically) |
 | `python3 -I tools/facts.py add --section ... --fact ... --as-of ... --source <id> --point <point-id>` | Appends a fact if it meets the rules and rebuilds the facts sheet (`build` rebuilds only) |
 | `python3 -I tools/link_check.py` | Checks source URLs; on request only |
 | `python3 -I tools/check_reports.py` | Fails when a number or quotation in a report or topic page is not in the facts it cites |

@@ -18,6 +18,7 @@ Usage: python3 -I tools/recapture.py <id> [<id> ...]
   keeps pointing at the original copy; read the new one and edit the record if the facts changed.
 - The comparison is with the newest copy already held, so a page that changed once is not stored again on every
   run, and a page that changes back is stored as a change.
+- To read a change: tools/q edits <id> (a page: paragraphs reworded, removed and added) or tools/q diff <id> (a data file).
 - After a change, each key point of the source is tested against the new copy. Points whose quotation is no
   longer there are marked stale and listed under "points_gone" (tools/points.py explains how to settle them).
 Prints one JSON line per source and adds kept files to data/captures.jsonl.
@@ -155,7 +156,9 @@ def main():
             rel = os.path.relpath(new, L.ROOT)
             caps.append({"path": rel, "fetched": L.TODAY, "sha256": sha})
             changed.append({"id": rid, "result": "changed", "new_copy": rel, "previous": latest["path"], "user_agent": ua,
-                            "note": "the text differs (or the format is compared by bytes); read the new copy before editing the record"})
+                            "note": "the text differs (or the format is compared by bytes); read the new copy before editing the record",
+                            "see": f"tools/q edits {rid}" if text_of(new) is not None and not rel.lower().endswith((".json", ".jsonl", ".csv", ".tsv"))
+                            else f"tools/q diff {rid}"})
     L.write_jsonl(L.RECORDS, [L.ordered(r) for r in recs])
     captures.update()
     stale = PT.recheck([c["id"] for c in changed]) if changed else {}
