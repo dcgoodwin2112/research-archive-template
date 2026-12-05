@@ -35,7 +35,8 @@ CREATE TABLE captures (            -- one row per saved file
   source_id TEXT, path TEXT, sha256 TEXT, bytes INTEGER,
   fetched TEXT,                    -- from the record when stated, else the date the file entered the manifest
   text_chars INTEGER,              -- NULL: not a text format or not downloaded; 0: no text extracted
-  later_copy INTEGER);             -- 1: a copy kept by tools/recapture.py because the page changed
+  later_copy INTEGER,              -- 1: a copy kept by tools/recapture.py because the page changed
+  how TEXT);                       -- 'saved by hand; ...' for a copy a person gave the archive, whose date is the day they say; '' when a request fetched it
 CREATE TABLE docs (                -- one row per searchable chunk; text is in docs_fts (same rowid)
   id INTEGER PRIMARY KEY, kind TEXT,   -- record | source-copy | point | fact | question | requirement | topic | note | report | guide
   source_id TEXT, path TEXT, heading TEXT, origin TEXT, seq INTEGER, chars INTEGER);
@@ -202,9 +203,9 @@ def main():
         if text is not None and len(text) > X.MAX_CHARS:
             text, cut = text[:X.MAX_CHARS], cut + 1
         for osid, cap in files[rel]:
-            db.execute("INSERT INTO captures VALUES (?,?,?,?,?,?,?)",
+            db.execute("INSERT INTO captures VALUES (?,?,?,?,?,?,?,?)",
                        (osid, rel, sha, size, (cap or {}).get("fetched") or seen, None if text is None else len(text),
-                        int(rel in later)))
+                        int(rel in later), (cap or {}).get("how", "")))
         if text is None:
             continue
         if not text.strip():

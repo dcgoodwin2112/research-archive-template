@@ -5,7 +5,7 @@ local web server on 127.0.0.1; nothing leaves the machine and the archive itself
 Usage: tools/test.sh   (python3 -I tools/test_archive.py [name-substring])
 Prints one line per failure and "TESTS: passed/total". Add a test_* function when you change a tool.
 """
-import functools, http.server, json, os, shutil, subprocess, sys, tempfile, threading, time
+import datetime, functools, http.server, json, os, shutil, subprocess, sys, tempfile, threading, time
 
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, TOOLS)
@@ -1337,6 +1337,54 @@ def test_edits_shows_what_changed_between_two_copies_of_a_page(e):
     assert "cut at 300 characters" in e.run("q", "edits", "g", "--max", "300")[1]
 
 
+def test_copies_saved_by_hand_are_checked_and_never_pass_for_fetched(e):
+    e.run("add_source.py", "https://example.org/blocked", "--theme", "Alpha theme", "--type", "press", "--no-fetch", "HTTP 403", "--id", "blk")
+    for name, body in (("empty.html", ""), ("x.sh", "echo hi"), ("x.js", "1")):
+        e.write("in/" + name, body)
+    assert "is empty" in e.run("review.py", "blk", "--attach", e.path("in/empty.html"))[1]
+    code, out = e.run("review.py", "blk", "--attach", e.path("in/x.sh"))
+    assert code != 0 and "script or program" in out and not os.path.exists(e.path("sources/alpha--blk")), out
+    assert e.run("add_source.py", "https://example.org/other", "--from-file", e.path("in/x.js"), "--theme", "Alpha theme", "--type", "press")[0] != 0
+    e.write("in/locked.html", PAGE)
+    os.chmod(e.path("in/locked.html"), 0)
+    code, out = e.run("review.py", "blk", "--attach", e.path("in/locked.html"))
+    os.chmod(e.path("in/locked.html"), 0o644)
+    assert (code != 0 and "could not copy" in out and "Traceback" not in out and not os.path.exists(e.path("sources/alpha--blk"))) or os.geteuid() == 0, out
+    code, out = e.run("add_source.py", "https://example.org/blocked", "--from-file", e.path("in/locked.html"), "--theme", "Alpha theme", "--type", "press")
+    assert code != 0 and "review.py blk --attach" in out, out
+    code, out = e.run("review.py", "blk", "--attach", e.path("in/locked.html"))
+    assert code == 0 and "text_chars: " in out and "warning" not in out, out
+    files = first_json(e.run("q", "source", "blk")[1])["files"]
+    assert files[0]["how"].startswith("saved by hand"), files
+    e.add_verified()                                        # one: fetched from the server
+    e.write("in/browser.html", PAGE.replace("42 percent", "42 percent, said the browser copy"))
+    for day in ("2026-13-45", "2999-01-01"):
+        code, out = e.run("recapture.py", "one", "--from-file", e.path("in/browser.html"), "--fetched", day)
+        assert code != 0 and ("usage" in out or "not after today" in out), out
+    res = first_json(e.run("recapture.py", "one", "--from-file", e.path("in/browser.html"), "--fetched", datetime.date.today().isoformat())[1])
+    assert res["result"] == "copy kept" and "tools/q edits one" in res["note"], res
+    res = first_json(e.run("recapture.py", "one")[1])       # the server still sends what it sent: not a change
+    assert res["result"] == "unchanged", res
+    out = e.run("q", "changes")[1]
+    assert "one: copy placed by hand" in out and "one: new copy" not in out, out
+    recs = e.records()
+    next(r for r in recs if r["id"] == "one")["captures"][-1]["fetched"] = "2999-01-01"
+    e.set_records(recs)
+    assert "not after today" in e.run("check_records.py")[1]
+
+
+def test_edits_stays_quick_on_a_long_page(e):
+    make = lambda word: "<html><body>" + "".join(f"<p>Paragraph {n} speaks about the {word} programme and its item number {n * 7}.</p>" for n in range(3000)) + "</body></html>"
+    e.page("big.html", make("AI"))
+    e.add("big.html", "big")
+    e.page("big.html", make("super intelligence"))
+    e.run("recapture.py", "big")
+    t = time.time()
+    code, out = e.run("q", "edits", "big", "--max", "600")
+    assert code == 0 and "3000 reworded, 0 removed, 0 added" in out and "- ai -> super intelligence: 3000" in out, out[:600]
+    assert time.time() - t < 60, time.time() - t
+
+
 # ------------------------------------------------------------------ requirements and commitments
 def req(e, *extra, text="Publish the threshold by the deadline.", kind="requirement", to="A,B,C"):
     return e.run("tracker.py", "add", "--kind", kind, "--text", text, "--point", "p001", "--applies-to", to, *extra)
@@ -1433,6 +1481,9 @@ def test_a_requirement_is_revised_and_its_history_shows(e):
     e.run("tracker.py", "mark", "r001", "A", "--state", "met", "--point", "p001")
     e.run("tracker.py", "mark", "r001", "B", "--state", "not-found", "--searched", "the data page")
     assert "nothing to revise" in e.run("tracker.py", "revise", "r001")[1]
+    req(e, text="Second duty.")
+    assert "already recorded as r001" in e.run("tracker.py", "revise", "r002", "--text", "publish the threshold by the deadline.")[1]
+    assert "does not rest on p999" in e.run("tracker.py", "revise", "r001", "--drop-point", "p999")[1]
     r = first_json(e.run("tracker.py", "revise", "r001", "--text", "Publish the threshold yearly.", "--drop-party", "B", "--add-party", "D")[1])
     assert r["text"] == "Publish the threshold yearly." and r["applies_to"] == ["A", "C", "D"] and r["was"][0]["text"].startswith("Publish the threshold by"), r
     assert [m["party"] for m in r["marks"]] == ["A"], r                         # B's mark left with B

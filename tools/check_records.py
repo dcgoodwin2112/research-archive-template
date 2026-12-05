@@ -66,8 +66,8 @@ for n, r in enumerate(recs, 1):
         elif not saved.exists(p):
             bad(rid, f"missing {p}")
     for c in r.get("captures", []):
-        if not L.DATE.match(c.get("fetched", "")) or not re.match(r"^[0-9a-f]{64}$", c.get("sha256", "")):
-            bad(rid, f"capture needs fetched (YYYY-MM-DD) and sha256: {c.get('path')}")
+        if not L.DATE.match(c.get("fetched", "")) or c["fetched"] > L.TODAY or not re.match(r"^[0-9a-f]{64}$", c.get("sha256", "")):
+            bad(rid, f"capture needs fetched (YYYY-MM-DD, not after today) and sha256: {c.get('path')}")
     if bool(r.get("local")) == bool(r.get("link_only_reason")):
         bad(rid, "needs exactly one of local and link_only_reason")
 for u, who in urls.items():

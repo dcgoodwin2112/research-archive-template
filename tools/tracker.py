@@ -323,6 +323,13 @@ def main():
         elif a.cmd == "revise":
             if not (a.text or a.theme or a.add_point or a.drop_point or a.add_party or a.drop_party):
                 sys.exit("nothing to revise: give --text, --theme, --add-point, --drop-point, --add-party or --drop-party")
+            same = [x["id"] for x in load() if a.text and x["id"] != r["id"] and x["text"].strip().lower() == a.text.strip().lower()
+                    and x["kind"] == r["kind"] and x["status"] == "open"]
+            if same:
+                sys.exit(f"this {r['kind']} is already recorded as {same[0]}")
+            for p in a.drop_point:
+                if p not in r["point_ids"]:
+                    sys.exit(f"{r['id']} does not rest on {p}; it rests on {', '.join(r['point_ids'])}")
             if a.text and a.text.strip() != r["text"]:
                 r.setdefault("was", []).append({"text": r["text"], "replaced": L.TODAY})
                 r["text"] = a.text.strip()

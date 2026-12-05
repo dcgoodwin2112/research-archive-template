@@ -402,10 +402,12 @@ def edits(a):
         if op == "equal":
             continue
         xs, ys = pa[i1:i2], pb[j1:j2]
-        while xs and ys:                    # pair what was reworded: the closest later paragraph, if close enough
+        like = lambda x, y: difflib.SequenceMatcher(None, x[1].lower().split(), y[1].lower().split(), autojunk=False)
+        while xs and ys:                    # pair what was reworded: the next paragraph if it is close, else the closest of the next few
             x = xs.pop(0)
-            best = max(range(len(ys)), key=lambda n: difflib.SequenceMatcher(None, x[1].lower().split(), ys[n][1].lower().split(), autojunk=False).ratio())
-            if difflib.SequenceMatcher(None, x[1].lower().split(), ys[best][1].lower().split(), autojunk=False).ratio() >= 0.5:
+            near = [n for n in range(min(len(ys), 12)) if like(x, ys[n]).quick_ratio() >= 0.5]
+            best = 0 if near[:1] == [0] and like(x, ys[0]).ratio() >= 0.5 else max(near, key=lambda n: like(x, ys[n]).ratio(), default=None)
+            if best is not None and like(x, ys[best]).ratio() >= 0.5:
                 came += ys[:best]
                 reworded.append((ys[best][0], words(x[1], ys[best][1])))
                 ys = ys[best + 1:]
@@ -459,7 +461,7 @@ def blind(pid):
         ]))
     c = p["compute"]
     rec = next((r for r in L.read_jsonl(L.RECORDS) if r["id"] == p["source_id"]), {})
-    fetched = {x["path"]: x.get("fetched") for x in rec.get("captures", [])}
+    fetched = {x["path"]: x.get("fetched") for x in rec.get("captures", []) if not x.get("how")}     # a copy placed by hand has no fetch date
     import tables as T
     known = T.data_files(rec, L.Saved())
     name = lambda i: T.short_name(i["path"], known)         # enough of the path to name one file among the source's
@@ -668,7 +670,10 @@ def source(db, sid):
         sys.exit(f"no source {sid!r}" + (f"; close: {', '.join(like)}" if like else ""))
     res = dict(s)
     res["other_urls"] = [dict(r) for r in db.execute("SELECT url, label FROM source_urls WHERE source_id = ? AND is_primary = 0", (sid,))]
-    res["files"] = [dict(r) for r in db.execute("SELECT path, bytes, fetched, sha256, text_chars FROM captures WHERE source_id = ? ORDER BY path", (sid,))]
+    res["files"] = [dict(r) for r in db.execute("SELECT path, bytes, fetched, sha256, text_chars, how FROM captures WHERE source_id = ? ORDER BY path", (sid,))]
+    for f in res["files"]:
+        if not f["how"]:
+            del f["how"]
     res["facts"] = [dict(r) for r in db.execute("SELECT f.id, f.fact, f.as_of, f.caveat FROM facts f JOIN fact_sources x ON x.fact_id = f.id WHERE x.source_id = ?", (sid,))]
     res["points"] = [{k: r[k] for k in r.keys() if k != "computed" or r[k]} for r in db.execute("SELECT id, status, kind, point, quote, computed FROM points WHERE source_id = ? AND status <> 'rejected' ORDER BY id", (sid,))]
     res["topics"] = [r[0] for r in db.execute(
@@ -903,8 +908,8 @@ def changes(db, a):
 
     add("Sources added", "SELECT id, verification, title, archived FROM sources WHERE added >= ? ORDER BY added, id",
         lambda r: f"{r['id']} ({r['verification']}{'' if r['archived'] else ', link only'}): {r['title']}")
-    add("Pages that changed", "SELECT source_id, path, fetched FROM captures WHERE later_copy = 1 AND fetched >= ? "
-        "ORDER BY fetched, source_id", lambda r: f"{r['source_id']}: new copy {r['path']} ({r['fetched']})" + (
+    add("Pages that changed", "SELECT source_id, path, fetched, how FROM captures WHERE later_copy = 1 AND fetched >= ? "
+        "ORDER BY fetched, source_id", lambda r: f"{r['source_id']}: " + ("copy placed by hand" if r["how"] else "new copy") + f" {r['path']} ({r['fetched']})" + (
             f"; what changed: tools/q diff {r['source_id']}" if os.path.splitext(r["path"])[1].lower() in (".csv", ".tsv", ".json", ".jsonl", ".xlsx")
             else f"; what changed: tools/q edits {r['source_id']}"))
     add("Key points added", "SELECT id, status, source_id, point FROM points WHERE added >= ? AND status <> 'rejected' ORDER BY id",

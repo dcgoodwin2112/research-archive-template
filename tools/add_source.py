@@ -115,7 +115,10 @@ def main():
     recs = L.read_jsonl(L.RECORDS)
     for r in recs:
         if L.norm_url(r["url"]) == L.norm_url(a.url) and not a.same_url:
-            sys.exit(f"already recorded as {r['id']}; to save a new copy use tools/recapture.py {r['id']}. If this is a different "
+            if a.from_file and not r.get("local"):
+                sys.exit(f"already recorded as {r['id']}, link only: attach the file with tools/review.py {r['id']} --attach {a.from_file}")
+            sys.exit(f"already recorded as {r['id']}; to save a new copy use tools/recapture.py {r['id']}"
+                     + (f" (a copy you hold: --from-file {a.from_file} --fetched YYYY-MM-DD)" if a.from_file else "") + ". If this is a different "
                      "document at the same address (another query, another date), add --same-url \"what differs\".")
     u = urlparse(a.url)
     host = (u.hostname or "").removeprefix("www.")

@@ -16,7 +16,8 @@ Usage: python3 -I tools/recapture.py <id> [<id> ...]
   file is compared with its keys in order, so the same content written in another key order is not stored again.
 - Changed: the new copy is kept beside the old one as <name>.<YYYY-MM-DD><ext> and added to `captures`. The record
   keeps pointing at the original copy; read the new one and edit the record if the facts changed.
-- The comparison is with the newest copy already held, so a page that changed once is not stored again on every
+- The comparison is with the newest copy already held, and with the newest one a request fetched when a copy saved by
+  hand is newer (a browser can be served another page than curl), so a page that changed once is not stored again on every
   run, and a page that changes back is stored as a change.
 - To read a change: tools/q edits <id> (a page: paragraphs reworded, removed and added) or tools/q diff <id> (a data file).
 - After a change, each key point of the source is tested against the new copy. Points whose quotation is no
@@ -30,6 +31,9 @@ import lib as L
 import captures
 import extract_text as X
 import points as PT
+
+
+DATA = (".json", ".jsonl", ".csv", ".tsv")
 
 
 def text_of(path):
@@ -59,8 +63,15 @@ def by_hand(args):
     ids = [a for i, a in enumerate(args) if not a.startswith("-") and (i == 0 or args[i - 1] not in ("--from-file", "--fetched"))]
     if len(ids) != 1 or not src or not day or not re.fullmatch(r"\d{4}-\d\d-\d\d", day):
         sys.exit("usage: recapture.py <id> --from-file PATH --fetched YYYY-MM-DD (the day that copy was captured, not today)")
+    try:
+        if datetime.date.fromisoformat(day).isoformat() > L.TODAY:
+            raise ValueError
+    except ValueError:
+        sys.exit(f"--fetched {day}: give the real day the copy was captured, not after today")
     if not os.path.isfile(src):
         sys.exit(f"no file {src}")
+    if os.path.getsize(src) == 0:
+        sys.exit(f"{src} is empty")
     recs = L.read_jsonl(L.RECORDS)
     r = next((x for x in recs if x["id"] == ids[0]), None)
     local = [i["path"] for i in (r or {}).get("local", [])]
@@ -88,7 +99,8 @@ def by_hand(args):
     stale = PT.recheck([r["id"]]).get(r["id"], {})
     print(json.dumps({"id": r["id"], "result": "copy kept", "new_copy": rel, "captured": day, "points_gone": stale.get("gone", []),
                       "note": "placed by hand: say in the record's summary or credibility note where the copy came from. "
-                              f"What differs: tools/q diff {r['id']}"}))
+                              "What differs: " + (f"tools/q edits {r['id']}" if text_of(new) is not None and not rel.lower().endswith(DATA)
+                                                  else f"tools/q diff {r['id']}")}))
 
 
 def main():
@@ -140,10 +152,13 @@ def main():
             print(json.dumps({"id": rid, "result": "not fetched", "reason": reason, "user_agent": ua}))
             continue
         sha = L.sha256(new)
-        latest = max(enumerate(caps), key=lambda t: (t[1].get("fetched", ""), t[0]))[1]
-        same_bytes = sha == latest["sha256"]
-        same_text = (not same_bytes and text_of(new) is not None and os.path.isfile(L.P(latest["path"]))
-                     and text_of(new) == text_of(L.P(latest["path"])))
+        newest = lambda cs: max(enumerate(cs), key=lambda t: (t[1].get("fetched", ""), t[0]))[1]
+        latest = newest(caps)
+        asked = [c for c in caps if not c.get("how")]      # a copy a person saved may differ from what a request gets:
+        base = {c["path"]: c for c in ([newest(asked)] if asked else []) + [latest]}.values()      # compare with the last fetch too
+        same_bytes = any(sha == c["sha256"] for c in base)
+        same_text = (not same_bytes and text_of(new) is not None
+                     and any(os.path.isfile(L.P(c["path"])) and text_of(new) == text_of(L.P(c["path"])) for c in base))
         if same_bytes or same_text:
             os.remove(new)
             hdr = os.path.join(os.path.dirname(old), f"{name}.hdr")
@@ -157,7 +172,7 @@ def main():
             caps.append({"path": rel, "fetched": L.TODAY, "sha256": sha})
             changed.append({"id": rid, "result": "changed", "new_copy": rel, "previous": latest["path"], "user_agent": ua,
                             "note": "the text differs (or the format is compared by bytes); read the new copy before editing the record",
-                            "see": f"tools/q edits {rid}" if text_of(new) is not None and not rel.lower().endswith((".json", ".jsonl", ".csv", ".tsv"))
+                            "see": f"tools/q edits {rid}" if text_of(new) is not None and not rel.lower().endswith(DATA)
                             else f"tools/q diff {rid}"})
     L.write_jsonl(L.RECORDS, [L.ordered(r) for r in recs])
     captures.update()

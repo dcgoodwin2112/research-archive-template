@@ -113,6 +113,16 @@ def main():
     if a.attach:
         captures.update()
     print(json.dumps(L.ordered(r), ensure_ascii=False, indent=1))
+    if a.attach:                            # as tools/add_source.py reports: how much of the copy the tools can read
+        import extract_text as X
+        full = L.P(r["local"][0]["path"])
+        if not X.kind(full):
+            print("warning: this file format is not searchable (saved as " + os.path.basename(full) + "); a web page is best saved as "
+                  "a single .html or .pdf file. Record its key points from a reading of the file.", file=sys.stderr)
+        else:
+            n = len(X.extract_all([(full, L.sha256(full))]).get(L.sha256(full), ""))
+            print(f"text_chars: {n}" + ("; warning: almost no text could be read from this copy: check it, or save a print or reader view"
+                                        if n < 200 else ""), file=sys.stderr)
 
 
 if __name__ == "__main__":

@@ -199,15 +199,31 @@ def make_id(url):
     return slug(host + "-" + "-".join(tail), 48)
 
 
+SCRIPTS = (".py", ".pyc", ".sh", ".bash", ".zsh", ".js", ".mjs", ".cjs", ".ts", ".rb", ".pl", ".php", ".ps1", ".bat", ".cmd",
+           ".exe", ".dll", ".so", ".dylib", ".jar", ".app", ".scpt", ".vbs", ".wasm")
+
+
 def copy_in(src, dest_dir, stem="page"):
     """Copy a file a person saved by hand into a source directory (bytes only; nothing in it is run)."""
     e = os.path.splitext(src)[1].lower()
     ext = e if re.fullmatch(r"\.[a-z0-9]{1,5}", e) else ".bin"
-    os.makedirs(dest_dir, exist_ok=True)
-    final = os.path.join(dest_dir, stem + ext)
-    with open(src, "rb") as a, open(final, "wb") as b:
-        for chunk in iter(lambda: a.read(1 << 20), b""):
-            b.write(chunk)
+    if ext in SCRIPTS:
+        sys.exit(f"{src} is a script or program ({ext}); those are kept out of sources/. Save the page or document itself.")
+    if ext in (".hdr", ".body"):            # names the fetch uses for response headers and refused bodies
+        ext = ".bin"
+    made = not os.path.isdir(dest_dir)
+    try:
+        if os.path.getsize(src) == 0:
+            sys.exit(f"{src} is empty")
+        os.makedirs(dest_dir, exist_ok=True)
+        final = os.path.join(dest_dir, stem + ext)
+        with open(src, "rb") as a, open(final, "wb") as b:
+            for chunk in iter(lambda: a.read(1 << 20), b""):
+                b.write(chunk)
+    except OSError as x:
+        if made and os.path.isdir(dest_dir):
+            shutil.rmtree(dest_dir, ignore_errors=True)
+        sys.exit(f"could not copy {src}: {x.strerror or x}")
     return final
 
 
