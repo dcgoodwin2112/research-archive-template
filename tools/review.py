@@ -29,6 +29,8 @@ import captures
 def remove(r, recs, delete_files):
     rid = r["id"]
     used = [p["id"] for p in L.read_jsonl(L.POINTS) if p.get("source_id") == rid]
+    used += [p["id"] for p in L.read_jsonl(L.POINTS) if p.get("source_id") != rid and p.get("status") != "rejected"       # its query reads a file of this source
+             and any(i.get("source") == rid for k in ("inputs", "check_inputs") for i in (p.get("compute") or {}).get(k) or [])]
     used += [f["id"] for f in L.read_jsonl(L.FACTS) if rid in f.get("source_ids", [])]
     used += [q["id"] for q in L.read_jsonl(L.QUESTIONS) if rid in q.get("source_ids", [])]
     if used:

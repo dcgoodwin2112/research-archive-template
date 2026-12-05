@@ -1346,10 +1346,11 @@ def test_copies_saved_by_hand_are_checked_and_never_pass_for_fetched(e):
     assert code != 0 and "script or program" in out and not os.path.exists(e.path("sources/alpha--blk")), out
     assert e.run("add_source.py", "https://example.org/other", "--from-file", e.path("in/x.js"), "--theme", "Alpha theme", "--type", "press")[0] != 0
     e.write("in/locked.html", PAGE)
-    os.chmod(e.path("in/locked.html"), 0)
-    code, out = e.run("review.py", "blk", "--attach", e.path("in/locked.html"))
-    os.chmod(e.path("in/locked.html"), 0o644)
-    assert (code != 0 and "could not copy" in out and "Traceback" not in out and not os.path.exists(e.path("sources/alpha--blk"))) or os.geteuid() == 0, out
+    if os.geteuid() != 0:                                   # root reads any file, so there is nothing to refuse
+        os.chmod(e.path("in/locked.html"), 0)
+        code, out = e.run("review.py", "blk", "--attach", e.path("in/locked.html"))
+        os.chmod(e.path("in/locked.html"), 0o644)
+        assert code != 0 and "could not copy" in out and "Traceback" not in out and not os.path.exists(e.path("sources/alpha--blk")), out
     code, out = e.run("add_source.py", "https://example.org/blocked", "--from-file", e.path("in/locked.html"), "--theme", "Alpha theme", "--type", "press")
     assert code != 0 and "review.py blk --attach" in out, out
     code, out = e.run("review.py", "blk", "--attach", e.path("in/locked.html"))
@@ -2621,13 +2622,26 @@ def test_a_query_may_read_a_file_of_another_source(e):
                       "--point", "1 host answered with another status in the rescan than in the first scan.")
     p = first_json(out)
     assert code == 0 and p["compute"]["inputs"][1]["source"] == "own-scan" and "source" not in p["compute"]["inputs"][0], out
+    code, out = e.run("points.py", "compute", "own-rescan", "--table", "x=@own-scan/results.csv", "--sql", "SELECT count(*) AS n FROM x", "--by", "reader-a", "--point", "3 hosts.")
+    assert code != 0 and "none of the tables is a file of own-rescan" in out, out
+    code, out = e.run("points.py", "compute", "own-rescan", "--table", "old=@own-scan/results.csv", "--table", "new=results", "--by", "reader-a",
+                      "--sql", "SELECT count(*) AS hosts FROM new JOIN old ON old.host = new.host", "--point", "2 hosts are in both scans.")
+    assert first_json(out)["path"] == "sources/own--rescan/results.csv", out    # filed under its own source's file, whichever table comes first
+    e.run("points.py", "withdraw", "p002")
+    assert [x["id"] for x in first_json(e.run("q", "source", "own-scan")[1])["read_by"]] == ["p001"]
+    code, out = e.run("review.py", "own-scan", "--remove")
+    assert code != 0 and "referred to by p001" in out, out
     assert "POINT PROBLEMS: 0" in e.run("points.py", "check")[1]
     out = e.run("q", "points", "--blind", "p001")[1]
     assert "(a file of source own-scan)" in out and '--table "old=@own-scan/results.csv"' in out, out
-    code, out = e.run("points.py", "review", "p001", "--status", "checked", "--by", "reader-b", "--table", "n=results", "--table", "o=@own-scan/results.csv",
+    code, out = e.run("points.py", "review", "p001", "--status", "checked", "--by", "reader-b", "--log", "notes/verification-x.md", "--table", "n=results", "--table", "o=@own-scan/results.csv",
                       "--sql", "SELECT sum(n.status <> o.status) AS hosts FROM n JOIN o USING (host)")
     assert code == 0 and first_json(out)["status"] == "checked", out
     assert "name the tables" in e.run("points.py", "compute", "own-rescan", "--like", "p001")[1]
+    fact = ("facts.py", "add", "--section", "Scans", "--fact", "1 host changed status between the two scans.", "--as-of", "today", "--point", "p001")
+    code, out = e.run(*fact, "--source", "own-rescan")
+    assert code != 0 and "also reads a file of own-scan" in out, out
+    assert e.run(*fact, "--source", "own-rescan", "--source", "own-scan")[0] == 0
     d = first_json(e.run("q", "diff", "own-rescan", "--from", "@own-scan/results.csv", "--to", "results", "--key", "host")[1])
     assert (d["added"], d["removed"], d["changed"]) == (1, 1, 1) and "--table a=@own-scan/results.csv --table b=results.csv" in d["record"]["changed"], d
     assert "one of the two files must be a file of own-rescan" in e.run("q", "diff", "own-rescan", "--from", "@own-scan/results.csv", "--to", "@own-scan/catalog", "--key", "host")[1]
@@ -2638,7 +2652,11 @@ def test_a_query_may_read_a_file_of_another_source(e):
     e.write("sources/own--scan/results.csv", "host,status\na.example,200\nb.example,200\nc.example,200\n")     # the other source's file changes
     pts[0]["compute"]["inputs"][1]["source"] = "own-scan"
     e.write("data/points.jsonl", "".join(json.dumps(x) + "\n" for x in pts))
-    assert "no longer reproduces" in e.run("points.py", "check")[1]
+    out = e.run("points.py", "check")[1]
+    assert "no longer reproduces from sources/own--scan/results.csv:" in out, out   # names the file that changed
+    os.remove(e.path("sources/own--scan/results.csv"))      # not on this disk: nothing can be said, and nothing crashes
+    code, out = e.run("points.py", "recheck")
+    assert "Traceback" not in out and "Traceback" not in e.run("points.py", "check")[1], out
 
 
 def test_computed_point_is_checked_by_a_second_query(e):

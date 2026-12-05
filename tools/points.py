@@ -251,7 +251,8 @@ def on_newest(p, r, newest):
         return None
     inputs = [{k: v for k, v in i.items() if k in ("table", "at", "header_row", "source")} | {"path": newest if i["path"] in copies else i["path"]}
               for i in p["compute"]["inputs"]]
-    return inputs if any(i["path"] == newest for i in inputs) and os.path.isfile(L.P(newest)) and T.kind(newest) else None
+    return inputs if (any(i["path"] == newest for i in inputs) and T.kind(newest)
+                      and all(os.path.isfile(L.P(i["path"])) for i in inputs)) else None
 
 
 def result_on(p, r, newest):
@@ -297,7 +298,7 @@ def cmd_recompute(a):
     if extra:
         sys.exit(f"the query now gives {T.render(cols, rows)}, and {', '.join(extra)} in the statement is no longer in it: "
                  "give the corrected statement with --point \"...\"")
-    p.update(point=statement, quote=T.render(cols, rows), compute=new, path=inputs[0]["path"], status="extracted")
+    p.update(point=statement, quote=T.render(cols, rows), compute=new, path=own_path(inputs), status="extracted")
     for k in ("gone_from", "gone_on", "now", "historical", "checked_by", "check", "returned"):
         p.pop(k, None)
     save(points)
@@ -734,6 +735,9 @@ def cmd_compute(a):
                                   a.header_row or (first.get("header_row") if a.file else None))
     except T.Refused as x:
         sys.exit(str(x))
+    if all(i.get("source") for i in inputs):
+        sys.exit(f"none of the tables is a file of {a.source_id}: record the point on the source whose file it reads, and name "
+                 "the other source's file with @source-id/")
     notes = []
     cols, rows = run_or_exit(inputs, a.sql, notes)
     if not T.solid(rows):
@@ -762,7 +766,7 @@ def cmd_compute(a):
         sys.exit("this point is already recorded")
     n = max([int(p["id"][1:]) for p in points if re.fullmatch(r"p\d+", p.get("id", ""))] or [0]) + 1
     p = {"id": f"p{n:03d}", "source_id": a.source_id, "point": a.point.strip(), "quote": T.render(cols, rows), "compute": c,
-         "kind": a.kind, "status": "extracted", "path": inputs[0]["path"], "extracted_by": a.by, "added": L.TODAY}
+         "kind": a.kind, "status": "extracted", "path": own_path(inputs), "extracted_by": a.by, "added": L.TODAY}
     if a.date:
         p["date"] = a.date
     p = {k: p[k] for k in ORDER if k in p}
@@ -778,6 +782,11 @@ def cmd_compute(a):
         print("note: " + note, file=sys.stderr)
 
 
+def own_path(inputs):
+    """The file a computed point is filed under: the first of its inputs that is its own source's."""
+    return next((i["path"] for i in inputs if not i.get("source")), inputs[0]["path"])
+
+
 def nine(rows):
     """A result as the tools recorded it before v0.3.1: numbers at nine significant digits."""
     return [[T.tidy(float(f"{v:.9g}")) if isinstance(v, (int, float)) and not isinstance(v, bool) else v for v in r] for r in rows]
@@ -791,15 +800,18 @@ def computed_problems(p, r, saved):
         return [f"{pid}: compute needs inputs, sql, columns and result"], True
     held = lambda x: {f for i in x.get("local", []) + x.get("captures", []) for f in saved.files(i["path"])}
     own = held(r)
-    for i in c["inputs"]:
+    every = c["inputs"] + (c.get("check_inputs") or [])     # the checker may have named tables of their own
+    for i in every:
         if i.get("source"):                 # a file of another source, named with @source-id/
-            if i.get("path") not in held(T.records().get(i["source"], {})):
+            if i["source"] not in T.records():
+                return [f"{pid}: reads {i.get('path')} of source {i['source']}, which is no longer recorded"], True
+            if i.get("path") not in held(T.records()[i["source"]]):
                 return [f"{pid}: {i.get('path')} is not one of the saved files of {i['source']}"], True
         elif i.get("path") not in own:
             return [f"{pid}: {i.get('path')} is not one of the saved files of {r['id']}"], True
     if not any(not i.get("source") for i in c["inputs"]):
         return [f"{pid}: none of its tables is a file of {r['id']}, the source it is recorded on"], True
-    if not all(os.path.isfile(L.P(i["path"])) for i in c["inputs"]):
+    if not all(os.path.isfile(L.P(i["path"])) for i in every):
         return [], False
     try:
         cols, rows = T.run(T.absolute(c["inputs"]), c["sql"])
@@ -810,7 +822,8 @@ def computed_problems(p, r, saved):
         old = all(i.get("sha256") and T.info_of(i)["sha256"] == i["sha256"] for i in c["inputs"])
         rows = c["result"] if old else rows
     if rows != c["result"] or cols != c["columns"] or T.render(cols, rows) != p["quote"]:
-        return [f"{pid}: the result no longer reproduces from {c['inputs'][0]['path']}: recorded {p['quote']!r}, now "
+        moved = [i["path"] for i in c["inputs"] if i.get("sha256") and T.info_of(i)["sha256"] != i["sha256"]]
+        return [f"{pid}: the result no longer reproduces from {', '.join(moved or [i['path'] for i in c['inputs']])}: recorded {p['quote']!r}, now "
                 f"{T.render(cols, rows)!r} (the file changed, or the record was edited by hand)"], True
     extra = unsupported_numbers(p["point"], c, p.get("date", ""), fetched_dates(c, r))
     if extra:
@@ -904,7 +917,7 @@ def cmd_review(a):
                      "until its extractor rewords it (points.py reword) and it is checked again")
         if p.get("compute") and a.sql and not a.saw:        # the checker's differing query and result go in the log
             inputs = p["compute"]["inputs"]
-            if a.file or a.table or a.at or a.header_row:   # the checker may bring another of the source's files as evidence
+            if a.file or a.table or a.at or a.header_row:   # the checker may bring another file as evidence
                 r = next((x for x in L.read_jsonl(L.RECORDS) if x["id"] == p["source_id"]), None)
                 try:
                     inputs = T.inputs_for(r, L.Saved(), a.file, a.table, a.at, a.header_row)
@@ -999,7 +1012,7 @@ def main():
     s.add_argument("--at", help="with --file: dot path to the rows inside a JSON file, or a sheet of a workbook")
     s.add_argument("--header-row", help="XLSX: the row that holds the column names")
     s.add_argument("--table", action="append", metavar="name=PART[::json.path]",
-                   help="with --sql: name the tables yourself, to bring in another of the source's files; repeat. Without --file or "
+                   help="with --sql: name the tables yourself, to bring in another of the source's files, or one of another source (name=@source-id/FILE); repeat. Without --file or "
                         "--table the query runs over the point's own tables")
     s = sub.add_parser("reword"); s.add_argument("id"); s.add_argument("--point", required=True)
     s = sub.add_parser("withdraw"); s.add_argument("id")

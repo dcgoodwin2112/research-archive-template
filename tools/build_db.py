@@ -70,6 +70,9 @@ CREATE TABLE points (              -- from data/points.jsonl: one statement per 
   returned TEXT,                   -- log row of a checker's return for rewording, not yet acted on; '' otherwise
   like_point TEXT);                -- computed with the query of this earlier point (the same measurement on another dataset); '' otherwise
 CREATE INDEX i_points_source ON points(source_id);
+CREATE TABLE point_inputs (        -- the data files a computed point's query reads
+  point_id TEXT, source_id TEXT,   -- the source the file belongs to: the point's own, or another named with @source-id/
+  path TEXT);
 CREATE TABLE questions (           -- from data/questions.jsonl: what the archive does not know yet
   id TEXT PRIMARY KEY, question TEXT, status TEXT,   -- open | answered | dropped
   theme TEXT, why TEXT, would_settle TEXT, answer TEXT, added TEXT, closed TEXT);
@@ -270,6 +273,8 @@ def main():
                     "; ".join(i["path"] + (" at " + i["at"] if i.get("at") else "") + (f" (header row {i['header_row']})" if i.get("header_row") else "")
                               for i in c.get("inputs", [])),
                     c.get("sql", "") if x["status"] == "checked" else "", x.get("now", ""), x.get("returned", ""), c.get("like", "")))
+        db.executemany("INSERT INTO point_inputs VALUES (?,?,?)",
+                       [(x["id"], n.get("source") or x["source_id"], n["path"]) for n in c.get("inputs", [])])
         if x["status"] != "rejected" and x["source_id"] in title_of:
             add_doc("point", x["source_id"], "data/points.jsonl", x["id"], origin_of[x["source_id"]], 0,
                     title_of[x["source_id"]], f"{x['point']}\n\n{x['quote']}", context_of[x["source_id"]])

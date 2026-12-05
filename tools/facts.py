@@ -106,6 +106,10 @@ def problems(facts, recs):
                 bad.append(f"{fid}: unknown point {pid}")
             elif pt["status"] != "checked" or pt["source_id"] not in f["source_ids"]:
                 bad.append(f"{fid}: point {pid} must be checked and belong to one of the fact's sources")
+            elif [i["source"] for i in (pt.get("compute") or {}).get("inputs", []) if i.get("source") and i["source"] not in f["source_ids"]]:
+                bad.append(f"{fid}: point {pid} also reads a file of "
+                           + ", ".join(sorted({i["source"] for i in pt["compute"]["inputs"] if i.get("source") and i["source"] not in f["source_ids"]}))
+                           + ": name it among the fact's sources (--source), so that its verification counts too")
             elif pid in disputed:
                 bad.append(f"{fid}: point {pid} is in open conflict {', '.join(disputed[pid])}; resolve it first")
         if f.get("fast_changing") and not L.DATE.match(f.get("recheck_by") or ""):
