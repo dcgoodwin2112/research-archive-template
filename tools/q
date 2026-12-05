@@ -195,15 +195,22 @@ def diff(a):
     try:
         files, cps = T.data_files(rec, L.Saved()), T.copies(rec)
         fetched = {c["path"]: "" if c.get("how") else c.get("fetched", "") for c in rec.get("captures", [])}    # a copy placed by hand has no fetch date
+        src = {}                            # path -> the other source it belongs to
         if a.old and a.new:
-            old, new = T.pick(files, a.old), T.pick(files, a.new)
+            (old, so), (new, sn) = T.locate(rec, L.Saved(), a.old), T.locate(rec, L.Saved(), a.new)
+            src = {p: s for p, s in ((old, so), (new, sn)) if s}
+            if so and sn:
+                sys.exit(f"one of the two files must be a file of {a.id}: run tools/q diff {so} --from PART --to @{sn}/PART")
+            for s in src.values():
+                fetched.update({c["path"]: "" if c.get("how") else c.get("fetched", "") for c in T.records()[s].get("captures", [])})
         elif a.old or a.new:
             sys.exit("give both --from and --to (a part of each file's path), or neither for the two newest copies")
         elif len(cps) < 2:
             sys.exit(f"{a.id} has {len(cps)} saved cop{'y' if len(cps) == 1 else 'ies'} of one data file. A second comes from "
                      f"python3 -I tools/recapture.py {a.id} when the file has changed, or from a copy you hold: "
                      f"recapture.py {a.id} --from-file PATH --fetched YYYY-MM-DD. To compare two files of a source that "
-                     "holds several, name them with --from and --to")
+                     "holds several, name them with --from and --to; a file of another source (a later run kept as its own "
+                     "dataset) is --to @source-id/PART")
         else:
             old, new = cps[-2]["path"], cps[-1]["path"]
         if old == new:
@@ -212,6 +219,9 @@ def diff(a):
             sys.exit("--header-row takes the number of the row that holds the column names, counting from 1")
         more = lambda p: ({"at": a.at} if a.at else {}) | ({"header_row": int(a.header_row)} if a.header_row and T.kind(p) == "xlsx" else {})
         inputs = [{"table": "a", "path": old} | more(old), {"table": "b", "path": new} | more(new)]
+        for i in inputs:
+            if i["path"] in src:
+                i["source"] = src[i["path"]]
         ia, ib = T.info_of(inputs[0]), T.info_of(inputs[1])
         shared = [c for c in ia["columns"] if c in ib["columns"]]
         run = lambda sql, most=2_000_000: T.run(T.absolute(inputs), sql, limits=False, most=most)[1]
@@ -310,11 +320,12 @@ def diff(a):
                                               if not isinstance(x, str) or len(x) <= 300}
             except T.Refused:
                 pass
-        name = lambda p: T.short_name(p, files)
+        name = lambda p: T.spec_name({"path": p, "source": src.get(p)}, files, L.Saved())
         import shlex                        # single quotes: a query names columns in double quotes, which a shell would strip
         spec = lambda t, p: "--table " + shlex.quote(f"{t}={name(p)}" + ("::" + a.at if a.at else ""))
         head = f" --header-row {a.header_row}" if a.header_row else ""
-        when = lambda p: f"fetched {fetched[p]}" if fetched.get(p) else "placed by hand (say when it was fetched only if the record shows it)"
+        when = lambda p: (f"fetched {fetched[p]}" if fetched.get(p) else f"of {src.get(p) or a.id} (give its date only as its record states it)" if src
+                          else "placed by hand (say when it was fetched only if the record shows it)")
         what = "key values" if bad else "rows"
         res["record"] = {name_: f'python3 -I tools/points.py compute {a.id} {spec("a", old)} {spec("b", new)}{head} --by YOUR-NAME --point '
                                 + shlex.quote(f"One statement: what {res[name_]} {what} {name_} means, between the copy {when(old)} and the one {when(new)}.")
@@ -461,10 +472,12 @@ def blind(pid):
         ]))
     c = p["compute"]
     rec = next((r for r in L.read_jsonl(L.RECORDS) if r["id"] == p["source_id"]), {})
-    fetched = {x["path"]: x.get("fetched") for x in rec.get("captures", []) if not x.get("how")}     # a copy placed by hand has no fetch date
     import tables as T
-    known = T.data_files(rec, L.Saved())
-    name = lambda i: T.short_name(i["path"], known)         # enough of the path to name one file among the source's
+    others = [T.records().get(i["source"], {}) for i in c["inputs"] if i.get("source")]
+    fetched = {x["path"]: x.get("fetched") for r_ in [rec] + others for x in r_.get("captures", []) if not x.get("how")}     # a copy placed by hand has no fetch date
+    saved = L.Saved()
+    known = T.data_files(rec, saved)
+    name = lambda i: T.spec_name(i, known, saved)           # enough of the path to name one file among the source's
     if len(c["inputs"]) == 1 and c["inputs"][0]["table"] == "t":
         i = c["inputs"][0]
         files = f"--file {name(i)}" + (f" --at \"{i['at']}\"" if i.get("at") else "") + (f" --header-row {i['header_row']}" if i.get("header_row") else "")
@@ -475,7 +488,7 @@ def blind(pid):
     print("\n".join([
         f"Point {pid} ({p['status']}), source {p['source_id']}, worked out by {p.get('extracted_by', 'unnamed')}.",
         f"Statement: {p['point']}" + (f" (date of what it describes: {p['date']})" if p.get("date") else ""),
-        "Data files: " + "; ".join(f"table {i['table']} = {i['path']}" + T.place(i)
+        "Data files: " + "; ".join(f"table {i['table']} = {i['path']}" + T.place(i) + (f" (a file of source {i['source']})" if i.get("source") else "")
                                    + (f" (fetched {fetched[i['path']]})" if fetched.get(i["path"]) else "") for i in c["inputs"]),
         f"Its result has {len(c['result'])} row{'s' if len(c['result']) != 1 else ''} of {len(c['columns'])} value{'s' if len(c['columns']) != 1 else ''}: "
         "the statement's figures, and anything else the author selected. The author named the columns "
@@ -490,7 +503,8 @@ def blind(pid):
         "misleadingly? What a column or a total means must come from the dataset's own documentation, not from its name:",
         "if the statement explains the data in a way you cannot find support for, return the point.",
         f"LOG-FILE is the verification file you were given for this round; without one, use {log}. To test the statement against",
-        "another of the source's files, name the tables yourself: --table a=<file> --table b=<file>::<json.path> (in tools/q data and in review).",
+        "another of the source's files, name the tables yourself: --table a=<file> --table b=<file>::<json.path> (in tools/q data and in review);",
+        "a file of another source is @source-id/<file>.",
         f"  tools/q data {p['source_id']} {files}",
         f"  tools/q data {p['source_id']} {files} --sql \"SELECT ...\"",
         f"  python3 -I tools/points.py review {pid} --status checked --by YOUR-NAME --sql \"SELECT ...\" --log LOG-FILE",

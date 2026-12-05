@@ -497,6 +497,41 @@ def pick(files, want):
     return hits[0]
 
 
+_RECS = {}
+
+
+def records():
+    """{id: record}, read once: a file of another source is found through its record."""
+    if not _RECS:
+        _RECS.update({r["id"]: r for r in L.read_jsonl(L.RECORDS)})
+    return _RECS
+
+
+def locate(rec, saved, part):
+    """(path, source id or None) for the file a command line names: a part of the path of one of the source's own data
+    files, or @other-source-id/PART for a file of another source (PART may be left out when that source has one)."""
+    if not part.startswith("@"):
+        return pick(data_files(rec, saved), part), None
+    sid, _, sub = part[1:].partition("/")
+    other = records().get(sid)
+    if not other:
+        raise Refused(f"{part!r}: no source {sid!r}. Write @source-id/PART for a file of another source")
+    files = data_files(other, saved)
+    if not files:
+        raise Refused(f"{sid} has no saved CSV, TSV, JSON, JSONL or XLSX file on disk")
+    if not sub and len(files) > 1:
+        raise Refused(f"{sid} has {len(files)} data files: name one as @{sid}/PART (tools/q data {sid} lists them)")
+    return (pick(files, sub) if sub else files[0]), (None if sid == rec["id"] else sid)
+
+
+def spec_name(i, own_files, saved):
+    """How a command line names an input: the shortest part of its path, with @source-id/ before a file of another source."""
+    if not i.get("source"):
+        return short_name(i["path"], own_files)
+    other = records().get(i["source"], {})
+    return f"@{i['source']}/" + short_name(i["path"], data_files(other, saved) if other else [i["path"]])
+
+
 def short_name(path, files):
     """The shortest tail of a path that `pick` resolves to it among the source's files: page.json, or 2026-11/page.json
     when two folders hold a page.json."""
@@ -519,7 +554,8 @@ def info_of(i):
 
 
 def inputs_for(rec, saved, file=None, tables=None, at=None, header_row=None):
-    """The inputs a command line names, each a file among the source's own saved copies:
+    """The inputs a command line names, each a file among the source's own saved copies, or with --table one of
+    another source's (name=@other-source-id/PART; such an input carries "source"):
     --file PART [--at PATH] gives one table t; --table name=PART[::at] (repeatable) gives named tables;
     neither is allowed when the source has exactly one data file. `at` is a JSON path or a sheet;
     --header-row applies to every XLSX file named."""
@@ -538,8 +574,8 @@ def inputs_for(rec, saved, file=None, tables=None, at=None, header_row=None):
             part, _, path = rest.partition("::")
             if not name or not part:
                 raise Refused(f"--table {spec!r}: write name=FILE or name=FILE::json.path")
-            chosen = pick(files, part)
-            out.append({"table": name, "path": chosen, **({"at": path} if path else {}), **head(chosen)})
+            chosen, sid = locate(rec, saved, part)
+            out.append({"table": name, "path": chosen, **({"source": sid} if sid else {}), **({"at": path} if path else {}), **head(chosen)})
         return out
     if not file and len(files) > 1:
         raise Refused(f"{rec['id']} has {len(files)} data files: name one with --file (tools/q data {rec['id']} lists them)")

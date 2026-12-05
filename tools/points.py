@@ -49,7 +49,8 @@ a point whose quote is gone.
 
 Computed points. A figure worked out from a saved data file (a count, a share, a sum) has no words to quote. compute
 records it with the query that gives it: one SELECT over the source's own CSV, TSV, JSON, JSONL or XLSX files, run by
-tools/tables.py (its rules: read-only, no clock or random numbers, a result of at most 20 rows). Explore the
+tools/tables.py (its rules: read-only, no clock or random numbers, a result of at most 20 rows); --table
+name=@other-source-id/FILE adds a file of another source, for a measurement repeated into separate datasets. Explore the
 files first with tools/q data <source-id>. The point's quote field then holds the result as text, written by the
 tool, and its compute field holds the inputs, the query and the result.
 - Every number in the statement, single digits included, must be in the result, the query or --date, compared as
@@ -248,7 +249,7 @@ def on_newest(p, r, newest):
     copies = {i["path"] for i in r.get("local", [])} | {c["path"] for c in r.get("captures", [])}
     if len({i["path"] for i in p["compute"]["inputs"]} & copies) > 1:       # it compares copies with each other: nothing to move
         return None
-    inputs = [{k: v for k, v in i.items() if k in ("table", "at", "header_row")} | {"path": newest if i["path"] in copies else i["path"]}
+    inputs = [{k: v for k, v in i.items() if k in ("table", "at", "header_row", "source")} | {"path": newest if i["path"] in copies else i["path"]}
               for i in p["compute"]["inputs"]]
     return inputs if any(i["path"] == newest for i in inputs) and os.path.isfile(L.P(newest)) and T.kind(newest) else None
 
@@ -280,7 +281,7 @@ def cmd_recompute(a):
     for i in c["inputs"]:
         if not os.path.isfile(L.P(i["path"])):
             sys.exit(f"{i['path']} is not on this disk: fetch the saved copies first")
-    inputs = (newest and on_newest(p, r, newest)) or [{k: v for k, v in i.items() if k in ("table", "path", "at", "header_row")} for i in c["inputs"]]
+    inputs = (newest and on_newest(p, r, newest)) or [{k: v for k, v in i.items() if k in ("table", "path", "at", "header_row", "source")} for i in c["inputs"]]
     cols, rows = run_or_exit(inputs, c["sql"])
     if not T.solid(rows):
         sys.exit(f"the query now gives {T.render(cols, rows)}: no figure to record. Withdraw or reject the point, or keep it as history "
@@ -650,7 +651,9 @@ def fetched_dates(c, rec):
     carries the day it was attached, not fetched, and lends none."""
     words = _sql_parts(c.get("sql", ""))[2]         # a table the query never names lends no date
     paths = {i.get("path") for i in c.get("inputs", []) if re.search(rf"(?i)\b{re.escape(i.get('table', ''))}\b", words)}
-    return {x["fetched"] for x in (rec or {}).get("captures", []) if x.get("path") in paths and ISO_DATE.fullmatch(x.get("fetched", "")) and not x.get("how")}
+    others = {i["source"] for i in c.get("inputs", []) if i.get("source")}      # a file of another source: its record holds the date
+    caps = (rec or {}).get("captures", []) + [x for s in sorted(others) for x in T.records().get(s, {}).get("captures", [])]
+    return {x["fetched"] for x in caps if x.get("path") in paths and ISO_DATE.fullmatch(x.get("fetched", "")) and not x.get("how")}
 
 
 def unsupported_numbers(statement, c, date="", fetched=()):
@@ -715,6 +718,9 @@ def cmd_compute(a):
     try:
         if model and not (a.file or a.table):
             files, inputs = T.data_files(r, L.Saved()), []
+            if any(i.get("source") for i in model["compute"]["inputs"]):
+                sys.exit(f"{a.like} reads files of more than one source: name the tables for {a.source_id} with --table "
+                         "(tools/q points --blind " + a.like + " shows how it named them)")
             for i in model["compute"]["inputs"]:
                 name = os.path.basename(i["path"])
                 hits = [f for f in files if os.path.basename(f) == name]
@@ -783,10 +789,16 @@ def computed_problems(p, r, saved):
     pid, c, bad = p["id"], p["compute"], []
     if not isinstance(c, dict) or any(k not in c for k in ("inputs", "sql", "columns", "result")) or not c["inputs"]:
         return [f"{pid}: compute needs inputs, sql, columns and result"], True
-    own = {f for i in r.get("local", []) + r.get("captures", []) for f in saved.files(i["path"])}
+    held = lambda x: {f for i in x.get("local", []) + x.get("captures", []) for f in saved.files(i["path"])}
+    own = held(r)
     for i in c["inputs"]:
-        if i.get("path") not in own:
+        if i.get("source"):                 # a file of another source, named with @source-id/
+            if i.get("path") not in held(T.records().get(i["source"], {})):
+                return [f"{pid}: {i.get('path')} is not one of the saved files of {i['source']}"], True
+        elif i.get("path") not in own:
             return [f"{pid}: {i.get('path')} is not one of the saved files of {r['id']}"], True
+    if not any(not i.get("source") for i in c["inputs"]):
+        return [f"{pid}: none of its tables is a file of {r['id']}, the source it is recorded on"], True
     if not all(os.path.isfile(L.P(i["path"])) for i in c["inputs"]):
         return [], False
     try:

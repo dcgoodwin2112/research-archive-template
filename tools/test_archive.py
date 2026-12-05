@@ -2606,6 +2606,41 @@ def test_two_points_may_share_a_query(e):
     assert code == 0 and "POINT PROBLEMS: 0 (points 2, quotes found 2" in out, out
 
 
+def test_a_query_may_read_a_file_of_another_source(e):
+    data_setup(e)                                           # own-scan: results.csv (a 200, b 403, c 200)
+    e.write("sources/own--rescan/README.md", "# Rescan\n\nMethod: the same three hosts, a month later.\n")
+    e.write("sources/own--rescan/results.csv", "host,status\na.example,200\nb.example,200\nd.example,403\n")
+    assert e.run("add_source.py", "--own", "sources/own--rescan/", "--title", "Host rescan", "--theme", "Alpha theme", "--type", "government")[0] == 0
+    both = ("--table", "new=results", "--table", "old=@own-scan/results.csv")
+    moved = "SELECT count(*) AS hosts FROM new JOIN old ON old.host = new.host WHERE new.status <> old.status"
+    code, out = e.run("q", "data", "own-rescan", *both, "--sql", moved)
+    assert code == 0 and first_json(out)["rows"] == [[1]] and first_json(out)["tables"]["old"] == "sources/own--scan/results.csv", out
+    assert "no source 'nope'" in e.run("q", "data", "own-rescan", "--table", "x=@nope/results", "--sql", "SELECT 1 AS n")[1]
+    assert "has 2 data files" in e.run("q", "data", "own-rescan", "--table", "x=@own-scan", "--sql", "SELECT 1 AS n")[1]
+    code, out = e.run("points.py", "compute", "own-rescan", *both, "--sql", moved, "--by", "reader-a",
+                      "--point", "1 host answered with another status in the rescan than in the first scan.")
+    p = first_json(out)
+    assert code == 0 and p["compute"]["inputs"][1]["source"] == "own-scan" and "source" not in p["compute"]["inputs"][0], out
+    assert "POINT PROBLEMS: 0" in e.run("points.py", "check")[1]
+    out = e.run("q", "points", "--blind", "p001")[1]
+    assert "(a file of source own-scan)" in out and '--table "old=@own-scan/results.csv"' in out, out
+    code, out = e.run("points.py", "review", "p001", "--status", "checked", "--by", "reader-b", "--table", "n=results", "--table", "o=@own-scan/results.csv",
+                      "--sql", "SELECT sum(n.status <> o.status) AS hosts FROM n JOIN o USING (host)")
+    assert code == 0 and first_json(out)["status"] == "checked", out
+    assert "name the tables" in e.run("points.py", "compute", "own-rescan", "--like", "p001")[1]
+    d = first_json(e.run("q", "diff", "own-rescan", "--from", "@own-scan/results.csv", "--to", "results", "--key", "host")[1])
+    assert (d["added"], d["removed"], d["changed"]) == (1, 1, 1) and "--table a=@own-scan/results.csv --table b=results.csv" in d["record"]["changed"], d
+    assert "one of the two files must be a file of own-rescan" in e.run("q", "diff", "own-rescan", "--from", "@own-scan/results.csv", "--to", "@own-scan/catalog", "--key", "host")[1]
+    pts = [json.loads(l) for l in e.read("data/points.jsonl").split("\n") if l.strip()]
+    pts[0]["compute"]["inputs"][1]["source"] = "own-rescan"                     # a hand edit: the file is not that source's
+    e.write("data/points.jsonl", "".join(json.dumps(x) + "\n" for x in pts))
+    assert "is not one of the saved files of own-rescan" in e.run("points.py", "check")[1]
+    e.write("sources/own--scan/results.csv", "host,status\na.example,200\nb.example,200\nc.example,200\n")     # the other source's file changes
+    pts[0]["compute"]["inputs"][1]["source"] = "own-scan"
+    e.write("data/points.jsonl", "".join(json.dumps(x) + "\n" for x in pts))
+    assert "no longer reproduces" in e.run("points.py", "check")[1]
+
+
 def test_computed_point_is_checked_by_a_second_query(e):
     data_setup(e)
     compute(e)

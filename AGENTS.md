@@ -108,7 +108,7 @@ tools/q data <id> --sql "SELECT count(*) AS n FROM t"
 python3 -I tools/points.py compute <id> --point "One statement." --sql "SELECT ..." --by <your name or role>
 ```
 
-- The query is one read-only `SELECT` over the source's own files. One file is table `t`; `--file <part of its name>` picks one of several; `--at` names the rows inside a JSON file or the sheet of a workbook, with `--header-row N` when its column names are not on row 1; `--table name=<file>` (repeatable) joins several. `tools/q data`, `compute` and the checker's `review` take the same options.
+- The query is one read-only `SELECT` over the source's own files. One file is table `t`; `--file <part of its name>` picks one of several; `--at` names the rows inside a JSON file or the sheet of a workbook, with `--header-row N` when its column names are not on row 1; `--table name=<file>` (repeatable) joins several, and `--table name=@other-source-id/<file>` brings in a file of another source (an earlier run of the same measurement kept as its own dataset). `tools/q data`, `compute` and the checker's `review` take the same options.
 - Every number in the statement must be in the result, in a filter of the query (`status = 403`) or be `--date`: round in the query, select each count you state, and name every column (`AS share`). Say what a figure is a share or count of, as the data defines it, and read the warnings about text written like numbers. Rules and limits: `METHOD.md`, "Computed points".
 - The checker runs `tools/q points --blind <point-id>` (it works for quoted points too), writes their own query and confirms with `python3 -I tools/points.py review <point-id> --status checked --by <name> --sql "SELECT ..." --log notes/verification-<round>.md`. Give a checking agent the point ids, that command and the log file's name, nothing else.
 - A measurement repeated into a new dataset (a rescan, the next year's file): `python3 -I tools/points.py compute <new-source-id> --like <point-id> --point "..." --by <name>`. Leave `--point` out first to see what the query gives there.
@@ -122,7 +122,7 @@ tools/q diff <id> --at dataset                              # without --key: the
 tools/q diff <id> --at dataset --key identifier --show title
 ```
 
-- It compares the two newest copies (`--from` and `--to` name others, or two files of a source that holds several) and prints counts and samples of rows added, removed and changed, the columns that changed, and values beside the rows such as a catalogue's `conformsTo`. It writes nothing.
+- It compares the two newest copies (`--from` and `--to` name others, or two files of a source that holds several; `--to @other-source-id/<file>` compares with a file of another source, such as the previous run of a scan) and prints counts and samples of rows added, removed and changed, the columns that changed, and values beside the rows such as a catalogue's `conformsTo`. It writes nothing.
 - To state a change, record it: the output ends with a `points.py compute` line for each count, over both copies as tables `a` and `b`. The statement may give the days the two copies were fetched. It is checked like any computed point.
 - A changed row is one whose text differs in a compared column; `--compare COL,COL` limits which columns count. Rows whose nested values differ only in order are counted apart, and a warning says so.
 
