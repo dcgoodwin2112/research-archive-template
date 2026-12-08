@@ -534,6 +534,23 @@ def test_html_text_keeps_a_notice_box_above_the_main_content(e):
     assert X.html_text(page(alert, alert)).count("This document has been archived.") == 1             # not twice when the content has it
 
 
+def test_html_text_adds_page_metadata_and_the_data_a_script_built_page_holds(e):
+    body = "<p>" + "The office published its plan for quince inspections after a public comment period. " * 6 + "</p>"
+    ld = '<script type="application/ld+json">{"@graph":[{"@type":"Article","datePublished":"2026-03-04T09:00:00Z","author":{"@type":"Person","name":"Ana Reyes"},"publisher":{"name":"Orchard Office"},"image":"https://example.org/a.png"}]}</script>'
+    t = X.html_text(f"<html><head><meta property='article:modified_time' content='2026-03-09'><meta name='viewport' content='width=1'>{ld}</head><body><main><p>By Ana Reyes</p>{body}</main><script>var cfg = {{\"label\": \"A string in a small script is not page data\"}};</script></body></html>".encode())
+    meta = t[t.index("# Page metadata"):]
+    assert t.index("public comment period") < t.index("# Page metadata"), t[-300:]
+    assert "article:modified_time: 2026-03-09" in meta and "datePublished: 2026-03-04T09:00:00Z" in meta and "publisher: Orchard Office" in meta, meta
+    assert "author" not in meta and "viewport" not in meta and "example.org" not in meta and "Page data" not in t, meta    # a name the text has, and what is not a date or a name
+    rows = ",".join(f'{{id:"row-{i}",name:"Orchard {i}",summary:"Orchard {i} grows quince on a north slope and sells them at the gate.",logo:"/img/o{i}.png",listed:"2026-01-{i % 28 + 1:02d}"}}' for i in range(200))
+    built = f"<html><body><div id='app'>Loading the register</div><script>window.__DATA__ = {{rows:[{rows}]}};" + "/* pad */" * 3000 + "</script></body></html>"
+    t = X.html_text(built.encode())
+    data = t[t.index("# Page data"):]
+    assert "name: Orchard 7\nsummary: Orchard 7 grows quince on a north slope and sells them at the gate.\nlisted: 2026-01-08" in data, data[:400]
+    assert "row-7" not in data and "/img/" not in data and "\n\nname: Orchard 8\n" in data, data[:400]                 # identifiers and file names stay out; one record a paragraph
+    assert "Page data" not in X.html_text(built.replace("Loading the register", body * 8).encode())                      # a page with text of its own keeps to it
+
+
 def test_html_text_widens_when_a_furniture_rule_drops_the_text_itself(e):
     para = "<p>" + "The survey read every file in the crawl and sorted each one by the tool that wrote it. " * 5 + "</p>"
     post = para * 9                                                                         # about 4,000 characters of paragraphs

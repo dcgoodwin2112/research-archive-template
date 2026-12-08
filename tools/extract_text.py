@@ -10,7 +10,9 @@ half its own length, the next wider version is used instead. A note, warning, ex
 methodology box inside the content is kept, whether an <aside> or a section with role=complementary. An alert or
 notice box outside the main content (role=alert or status, or a class such as usa-alert or notice: "This document
 has been archived") is put before it when it holds 40 or more characters the text lacks. Headings become Markdown heading lines, so text
-can be split and cited by section. If the result is nearly empty the furniture is kept after all.
+can be split and cited by section. If the result is nearly empty the furniture is kept after all. Two sections may
+follow the text (page_data): "Page metadata", the dates in <meta> tags and JSON-LD and the JSON-LD author and publisher;
+and, on a page with little text of its own, "Page data", the text values held in its inline scripts.
 XML: read like HTML, with CDATA sections opened; in an RSS or Atom feed each item becomes a section under its title.
 PDF: `pdftotext` (Poppler) when installed, else tools/pdf_text.swift (macOS PDFKit); each page starts with a
 "# Page N" line (N counts pages of the file, not the number printed on the page). A short line that opens or closes
@@ -23,13 +25,14 @@ Text, Markdown, reStructuredText, CSV, patch and configuration files (TOML, YAML
 Raise VERSION when extraction changes: cached text from an older version is ignored.
 """
 import html as html_lib
+import json
 import os, re, shutil, subprocess, sys, tempfile
 from html.parser import HTMLParser
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lib as L
 
-VERSION = 20
+VERSION = 21
 CACHE = L.P("data", "cache", "text")
 TEXT_EXT = {".html": "html", ".htm": "html", ".xml": "html", ".pdf": "pdf", ".txt": "text", ".md": "text", ".rst": "text",
             ".json": "text", ".csv": "text", ".patch": "text", ".diff": "text",
@@ -51,6 +54,15 @@ _NOTE = re.compile(r"note|notice|warning|caution|tip|important|callout|admonitio
 _ALERT = re.compile(r"(usa-|site-|page-)?(alert|notice|announcement)s?(--[\w-]+)?", re.I)   # a status or notice box above the content
 _NOTE_PART = {"note", "notes", "warning", "caution", "tip", "callout", "admonition", "example", "examples", "methodology", "methods", "definition"}
 _VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}   # never closed
+_META_DATES = {"article:published_time", "article:modified_time", "og:updated_time", "date", "dc.date", "dc.date.created",
+               "dc.date.modified", "dcterms.date", "dcterms.created", "dcterms.modified", "dcterms.issued",
+               "citation_publication_date", "citation_online_date", "datepublished", "datemodified"}
+_LD_DATES = {"datePublished", "dateModified", "dateCreated", "uploadDate"}
+_LD_NAMES = {"author", "publisher", "creator"}
+_SCRIPT_TYPES = {"", "text/javascript", "application/javascript", "module", "application/json"}
+_JS_STR = re.compile(r'"(?:[^"\\\n]|\\.)*"')
+_JS_KEY = re.compile(r'(?:([A-Za-z_$][\w$]{0,39})|"([^"\\\n]{1,40})")\s*:\s*$')
+_JS_JUNK = re.compile(r"https?:|^[/.#]|\.(js|css|png|jpe?g|svg|gif|webp|woff2?|json|ico)$|^[a-z0-9_.:/-]+$|^[A-Fa-f0-9-]{16,}$|[{}<>;=\\]|^\W*$")
 _H = {"h1": 1, "h2": 2, "h3": 3, "h4": 4, "h5": 5, "h6": 6}
 PAGE = re.compile(r"(^|\n)# Page \d+(\n|$)")
 
@@ -76,6 +88,14 @@ class _Text(HTMLParser):
         self.cell = 0           # open table cells: a block inside one must not break the row's line
         self.row = False        # inside a <tr>: line breaks in the markup are not line breaks in the text
         self.pre = 0            # inside <pre>: a line starting with # is a code comment, not a heading
+        self.meta = []          # "name: value" for the dates in <meta> tags
+        self.scripts, self.script = [], None    # inline scripts as [is JSON-LD?, [text]]; the open one
+
+    def meta_tag(self, a):
+        name = (a.get("property") or a.get("name") or a.get("itemprop") or "").strip().lower()
+        value = re.sub(r"\s+", " ", a.get("content") or "").strip()
+        if name in _META_DATES and value and len(value) <= 80:
+            self.meta.append(f"{name}: {value}")
 
     def put(self, s):
         hard = any(x[2] for x in self.skip)
@@ -96,6 +116,12 @@ class _Text(HTMLParser):
         role = (a.get("role") or "").lower()
         marks = (a.get("class") or "") + " " + (a.get("id") or "")
         nested = False
+        if tag == "meta":
+            self.meta_tag(a)
+        elif tag == "script" and self.script is None and not a.get("src"):
+            kind = (a.get("type") or "").strip().lower()
+            if kind == "application/ld+json" or kind in _SCRIPT_TYPES:
+                self.script = [kind == "application/ld+json", []]
         if self.note and self.note[-1][0] == tag:
             self.note[-1][1] += 1
         elif tag not in _VOID and not self.skip and not self.mains and (
@@ -149,12 +175,17 @@ class _Text(HTMLParser):
         super().close()
 
     def handle_startendtag(self, tag, attrs):           # <svg ... /> and the like open nothing
+        if tag == "meta":
+            self.meta_tag(dict(attrs))
         if tag in _BLOCK:
             self.put("\n")
 
     def handle_endtag(self, tag):
         if tag == "title":
             self.in_title = False
+        if tag == "script" and self.script is not None:
+            self.scripts.append((self.script[0], "".join(self.script[1])))
+            self.script = None
         if tag == "pre":
             self.pre = max(0, self.pre - 1)
         if tag in _H and self.h:
@@ -173,7 +204,9 @@ class _Text(HTMLParser):
                     stack.pop()
 
     def handle_data(self, data):
-        if self.in_title:
+        if self.script is not None:
+            self.script[1].append(data)
+        elif self.in_title:
             self.title += data
         elif self.h and sum(map(len, self.hbuf)) <= 600:
             if not self.skip:
@@ -187,6 +220,78 @@ class _Text(HTMLParser):
             if self.pre:
                 data = re.sub(r"(?m)^(?=#{1,6}\s)", r"\\", data)
             self.put(data)
+
+
+def _ld_lines(node, out):
+    """Dates and the names of author and publisher from JSON-LD (schema.org) data, as "key: value" lines."""
+    if isinstance(node, list):
+        for x in node:
+            _ld_lines(x, out)
+    elif isinstance(node, dict):
+        for k, v in node.items():
+            if k in _LD_DATES and isinstance(v, str):
+                out.append(f"{k}: {v.strip()}")
+            elif k in _LD_NAMES:
+                for x in v if isinstance(v, list) else [v]:
+                    name = x.get("name") if isinstance(x, dict) else x
+                    if isinstance(name, str) and name.strip():
+                        out.append(f"{k}: {name.strip()}")
+            elif isinstance(v, (dict, list)):
+                _ld_lines(v, out)
+
+
+def script_data(js):
+    """The words a page keeps in its script: each "key: value" pair whose value is a quoted string that reads as text
+    (not an address, a file name, an identifier or code) or a date written YYYY-MM-DD, in the order written. A blank line where a key comes round
+    again, so one record's values stay together."""
+    out, seen = [], set()
+    for m in _JS_STR.finditer(js):
+        if m.end() - m.start() < 4:
+            continue
+        k = _JS_KEY.search(js, max(0, m.start() - 48), m.start())
+        if not k:
+            continue
+        try:
+            val = json.loads(m.group(0))
+        except ValueError:
+            val = m.group(0)[1:-1]
+        val = re.sub(r"\s+", " ", val).strip()
+        if not re.fullmatch(r"\d{4}-\d\d-\d\d", val) and (_JS_JUNK.search(val) or not re.search(r"[A-Za-z]", val)):
+            continue                                    # a date is kept; other values need letters and must not read as code
+        key = k.group(1) or k.group(2)
+        if key in seen:
+            out.append("")
+            seen = set()
+        seen.add(key)
+        out.append(f"{key}: {val}")
+    return out
+
+
+def page_data(p, pick):
+    """Two sections put after a page's text. "Page metadata": dates in <meta> tags and JSON-LD, and JSON-LD author and
+    publisher names the text lacks (12 lines at most). "Page data": on a page with under 3,000 characters of text, the
+    text values of its inline scripts of 20,000 characters or more, when 150 or more of them run to six words: a
+    page that draws its table or article from data in the page instead of markup."""
+    have, meta = _squash(pick), list(p.meta)
+    for is_ld, body in p.scripts:
+        if is_ld:
+            try:
+                _ld_lines(json.loads(body), meta)
+            except (ValueError, RecursionError):
+                pass
+    lines = []
+    for line in meta:
+        line = re.sub(r"\s+", " ", line)
+        dated = line.split(": ")[0] in _META_DATES | _LD_DATES
+        if line not in lines and len(line) <= 200 and (dated or _squash(line.split(": ", 1)[1]) not in have):
+            lines.append(line)
+    out = "\n\n# Page metadata\n\n" + "\n".join(lines[:12]) if lines else ""
+    if len(pick) < 3000:
+        data = [l for is_ld, body in p.scripts if not is_ld and len(body) >= 20000 for l in script_data(body)]
+        data = [l for l in data if not l or _squash(l.split(": ", 1)[1]) not in have]
+        if sum(l.count(" ") >= 6 for l in data) >= 150:
+            out += "\n\n# Page data\n\n" + re.sub(r"\n{3,}", "\n\n", "\n".join(data)).strip()
+    return out
 
 
 def decode(raw, path=""):
@@ -305,6 +410,7 @@ def _html(raw, path=""):
     pick = re.sub(r"(?im)^(skip|jump) to (the )?(main )?(content|navigation)\.?\n", "", pick + "\n")
     pick = re.sub(r" ?¶", "", pick)                     # permalink marks beside headings and paragraphs
     title = re.sub(r"\s+", " ", p.title).strip()
+    pick = tidy(pick + page_data(p, pick))
     return (tidy(title + "\n\n" + pick) if title else pick), legacy
 
 
