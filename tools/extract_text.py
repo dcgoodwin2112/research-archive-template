@@ -7,7 +7,9 @@ text marked <article>, the <article> elements are kept alone if they hold most o
 comments and author cards), and otherwise everything but the furniture. As a check on these rules, when the
 chosen text leaves out 3,000 or more characters of long paragraphs found elsewhere on the page, and more than
 half its own length, the next wider version is used instead. A note, warning, example or
-methodology box inside the content is kept, whether an <aside> or a section with role=complementary. Headings become Markdown heading lines, so text
+methodology box inside the content is kept, whether an <aside> or a section with role=complementary. An alert or
+notice box outside the main content (role=alert or status, or a class such as usa-alert or notice: "This document
+has been archived") is put before it when it holds 40 or more characters the text lacks. Headings become Markdown heading lines, so text
 can be split and cited by section. If the result is nearly empty the furniture is kept after all.
 XML: read like HTML, with CDATA sections opened; in an RSS or Atom feed each item becomes a section under its title.
 PDF: `pdftotext` (Poppler) when installed, else tools/pdf_text.swift (macOS PDFKit); each page starts with a
@@ -27,7 +29,7 @@ from html.parser import HTMLParser
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lib as L
 
-VERSION = 19
+VERSION = 20
 CACHE = L.P("data", "cache", "text")
 TEXT_EXT = {".html": "html", ".htm": "html", ".xml": "html", ".pdf": "pdf", ".txt": "text", ".md": "text", ".rst": "text",
             ".json": "text", ".csv": "text", ".patch": "text", ".diff": "text",
@@ -46,6 +48,7 @@ _FURNITURE = re.compile(r"usa-banner|usa-skipnav|skipnav|skip-link|skip-to-conte
                         r"site-(header|footer)|sidebar|headerlink|noprint|navbox|share(-(buttons?|links?|bar|tools))?|social-share|(page-)?feedback|mw-(portlet|editsection|jump-link)|"
                         r"vector-(dropdown|menu|toc|header-container|column-end)", re.I)
 _NOTE = re.compile(r"note|notice|warning|caution|tip|important|callout|admonition|key-point|special|info", re.I)   # an <aside> that is part of the text
+_ALERT = re.compile(r"(usa-|site-|page-)?(alert|notice|announcement)s?(--[\w-]+)?", re.I)   # a status or notice box above the content
 _NOTE_PART = {"note", "notes", "warning", "caution", "tip", "callout", "admonition", "example", "examples", "methodology", "methods", "definition"}
 _VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}   # never closed
 _H = {"h1": 1, "h2": 2, "h3": 3, "h4": 4, "h5": 5, "h6": 6}
@@ -65,6 +68,7 @@ class _Text(HTMLParser):
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self.legacy, self.body, self.main, self.strong = [], [], [], []
+        self.notices, self.note = [], []    # text of alert boxes outside the main content; the open ones: [tag, depth]
         self.skip = []          # open regions being dropped: [tag, nesting depth, hard?]
         self.mains = []         # open main-content regions: [tag, nesting depth, <main> or role=main?]
         self.title, self.in_title = "", False
@@ -80,6 +84,8 @@ class _Text(HTMLParser):
         self.legacy.append(s)
         if not self.skip:
             self.body.append(s)
+            if self.note and not self.mains:
+                self.notices.append(s)
             if self.mains:
                 self.main.append(s)
                 if any(x[2] for x in self.mains):
@@ -90,6 +96,12 @@ class _Text(HTMLParser):
         role = (a.get("role") or "").lower()
         marks = (a.get("class") or "") + " " + (a.get("id") or "")
         nested = False
+        if self.note and self.note[-1][0] == tag:
+            self.note[-1][1] += 1
+        elif tag not in _VOID and not self.skip and not self.mains and (
+                role in ("alert", "status") or any(_ALERT.fullmatch(n) for m in marks.split() for n in _names(m))):
+            self.note.append([tag, 1])
+            self.notices.append("\n\n")
         for stack in (self.skip, self.mains):
             if stack and stack[-1][0] == tag:
                 stack[-1][1] += 1                       # same tag inside an open region: count it, open nothing new
@@ -154,7 +166,7 @@ class _Text(HTMLParser):
             if tag in ("tr", "table"):
                 self.cell, self.row = 0, False
             self.put(" " if self.cell else "\n")
-        for stack in (self.skip, self.mains):
+        for stack in (self.note, self.skip, self.mains):
             if stack and stack[-1][0] == tag:
                 stack[-1][1] -= 1
                 if stack[-1][1] == 0:
@@ -285,6 +297,11 @@ def _html(raw, path=""):
         crude = tidy(html_lib.unescape(re.sub(r"(?s)<[^>]*>", "\n", crude)))
         if len(crude) > len(pick) * 2:
             pick = crude
+    have = _squash(pick)                                # a notice above the main content, unless the text has it already
+    for note in tidy("".join(p.notices)).split("\n\n\n")[::-1] if pick is not legacy else []:
+        new = "\n".join(l for l in note.split("\n") if not l.strip() or _squash(l) not in have).strip()
+        if len(new) >= 40:
+            pick = new + "\n\n" + pick
     pick = re.sub(r"(?im)^(skip|jump) to (the )?(main )?(content|navigation)\.?\n", "", pick + "\n")
     pick = re.sub(r" ?¶", "", pick)                     # permalink marks beside headings and paragraphs
     title = re.sub(r"\s+", " ", p.title).strip()

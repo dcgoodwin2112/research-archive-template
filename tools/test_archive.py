@@ -523,6 +523,17 @@ def test_html_text_articles_beside_the_real_text_and_note_boxes(e):
     assert "The post itself says" in odd, odd[:200]                                                   # a <main> that holds only teasers does not hide the article
 
 
+def test_html_text_keeps_a_notice_box_above_the_main_content(e):
+    body = "<p>" + "The opportunity funds planning grants for towns that grow quince. " * 8 + "</p>"
+    alert = "<div class='usa-alert usa-alert--warning'><h2>Archived funding opportunity</h2><div>This document has been archived.</div></div>"
+    page = lambda above, inside="": f"<html><body><header role='banner'><div class='usa-alert'>A notice in the site header, on every page.</div></header><div>Home and other links</div>{above}<main>{inside}{body}</main></body></html>".encode()
+    t = X.html_text(page(alert))
+    assert t.index("## Archived funding opportunity") < t.index("This document has been archived.") < t.index("The opportunity funds"), t[:300]
+    assert "site header" not in t and "Home and other links" not in t, t[:300]                        # only the box; furniture and the rest above <main> stay out
+    assert "Oops" not in X.html_text(page("<div role='alert'>Oops, something went wrong</div>"))       # a short script message is not a notice
+    assert X.html_text(page(alert, alert)).count("This document has been archived.") == 1             # not twice when the content has it
+
+
 def test_html_text_widens_when_a_furniture_rule_drops_the_text_itself(e):
     para = "<p>" + "The survey read every file in the crawl and sorted each one by the tool that wrote it. " * 5 + "</p>"
     post = para * 9                                                                         # about 4,000 characters of paragraphs
