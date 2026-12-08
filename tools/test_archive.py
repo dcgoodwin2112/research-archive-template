@@ -68,7 +68,7 @@ RAW = {"latin1": (("<html><head><title>Caf\xe9 r\xe8gles</title></head><body><ma
                         "\xe0 42 pour cent.</p>" + "<p>texte de remplissage</p>" * 150 + "</main></body></html>").encode("latin-1"), "text/html"),
        "empty": (b"", "text/plain"),
        "binary": (bytes(range(256)) * 40, "application/octet-stream"),
-       "big": (b"<html><body><main>" + b"<p>A long page sentence number one two three.</p>" * 60000 + b"<p>needle-at-the-end</p></main></body></html>", "text/html")}
+       "big": (b"<html><body><main>" + b"<p>A long page sentence number one two three.</p>" * 100000 + b"<p>needle-at-the-end</p></main></body></html>", "text/html")}
 
 
 class Env:
@@ -549,6 +549,11 @@ def test_html_text_adds_page_metadata_and_the_data_a_script_built_page_holds(e):
     assert "name: Orchard 7\nsummary: Orchard 7 grows quince on a north slope and sells them at the gate.\nlisted: 2026-01-08" in data, data[:400]
     assert "row-7" not in data and "/img/" not in data and "\n\nname: Orchard 8\n" in data, data[:400]                 # identifiers and file names stay out; one record a paragraph
     assert "Page data" not in X.html_text(built.replace("Loading the register", body * 8).encode())                      # a page with text of its own keeps to it
+    recs = "".join(f'r{i}.id="FR{i}";r{i}.name="Grower {i}";r{i}.note="Grower {i} sells quince and medlar at the market gate each week.";r{i}.kinds=["Quince","Medlar"];r{i}.log=[{{date:new Date(1769922000000),type:"20x",step:"Listed in the register"}},{{date:new Date(1793160000000),type:"20x pilot",step:"Moved up a class"}}];' for i in range(160))
+    data = X.html_text(f"<html><body><div id='app'>Loading the register</div><script>{recs}</script></body></html>".encode())
+    one = data[data.index("id: FR7\n"):data.index("id: FR8\n")]
+    assert one == ("id: FR7\nname: Grower 7\nnote: Grower 7 sells quince and medlar at the market gate each week.\nkinds: Quince, Medlar\n"
+                   "date: 2026-02-01\ntype: 20x\nstep: Listed in the register\ndate: 2026-10-28\ntype: 20x pilot\nstep: Moved up a class\n\n"), one   # one variable, one record: assignments, a list, dates from new Date(), a short code
 
 
 def test_html_text_widens_when_a_furniture_rule_drops_the_text_itself(e):
@@ -1920,7 +1925,7 @@ def test_binary_and_very_long_copies_are_reported(e):
     out = first_json(e.add("raw/binary", "bin")[1])
     assert out["text_chars"] is None and "not searchable" in out["warning"], out
     out = first_json(e.add("raw/big", "big")[1])
-    assert out["text_chars"] > 1_500_000 and "longer than 1,500,000 characters" in out["warning"], out
+    assert out["text_chars"] > 4_000_000 and "longer than 4,000,000 characters" in out["warning"], out
     assert point(e, quote="needle-at-the-end", text="The page ends with a needle.", sid="big")[0] == 0   # past the search cut
 
 

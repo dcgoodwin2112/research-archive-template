@@ -26,18 +26,18 @@ Raise VERSION when extraction changes: cached text from an older version is igno
 """
 import html as html_lib
 import json
-import os, re, shutil, subprocess, sys, tempfile
+import os, re, shutil, subprocess, sys, tempfile, time
 from html.parser import HTMLParser
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lib as L
 
-VERSION = 21
+VERSION = 22
 CACHE = L.P("data", "cache", "text")
 TEXT_EXT = {".html": "html", ".htm": "html", ".xml": "html", ".pdf": "pdf", ".txt": "text", ".md": "text", ".rst": "text",
             ".json": "text", ".csv": "text", ".patch": "text", ".diff": "text",
             ".toml": "text", ".yaml": "text", ".yml": "text", ".ini": "text", ".tsv": "text", ".log": "text"}
-MAX_CHARS = 1_500_000   # per file; longer text is cut and counted in meta
+MAX_CHARS = 4_000_000   # per file; longer text is cut and counted in meta
 _HARD = {"script", "style", "noscript", "template", "svg", "iframe"}          # never text
 _CHROME = {"nav", "aside", "button", "select"}                               # page furniture anywhere
 _OUTER = {"header", "footer"}                                                # furniture unless inside the main content
@@ -60,8 +60,8 @@ _META_DATES = {"article:published_time", "article:modified_time", "og:updated_ti
 _LD_DATES = {"datePublished", "dateModified", "dateCreated", "uploadDate"}
 _LD_NAMES = {"author", "publisher", "creator"}
 _SCRIPT_TYPES = {"", "text/javascript", "application/javascript", "module", "application/json"}
-_JS_STR = re.compile(r'"(?:[^"\\\n]|\\.)*"')
-_JS_KEY = re.compile(r'(?:([A-Za-z_$][\w$]{0,39})|"([^"\\\n]{1,40})")\s*:\s*$')
+_JS_TOKEN = re.compile(r'"(?:[^"\\\n]|\\.)*"|new Date\((\d{12,13})\)')
+_JS_KEY = re.compile(r'(?:(?<![\w$.])([A-Za-z_$][\w$]{0,7})\.([A-Za-z_$][\w$]{0,39})\s*=|(?<![\w$])([A-Za-z_$][\w$]{0,39})\s*:|"([^"\\\n]{1,40})"\s*:)\s*(\[?)\s*$')
 _JS_JUNK = re.compile(r"https?:|^[/.#]|\.(js|css|png|jpe?g|svg|gif|webp|woff2?|json|ico)$|^[a-z0-9_.:/-]+$|^[A-Fa-f0-9-]{16,}$|[{}<>;=\\]|^\W*$")
 _H = {"h1": 1, "h2": 2, "h3": 3, "h4": 4, "h5": 5, "h6": 6}
 PAGE = re.compile(r"(^|\n)# Page \d+(\n|$)")
@@ -241,29 +241,47 @@ def _ld_lines(node, out):
 
 
 def script_data(js):
-    """The words a page keeps in its script: each "key: value" pair whose value is a quoted string that reads as text
-    (not an address, a file name, an identifier or code) or a date written YYYY-MM-DD, in the order written. A blank line where a key comes round
-    again, so one record's values stay together."""
-    out, seen = [], set()
-    for m in _JS_STR.finditer(js):
-        if m.end() - m.start() < 4:
+    """The words a page keeps in its script, in the order written: each `key: "value"` pair, and each `x.key="value"`
+    assignment, whose value is a quoted string that reads as text (not an address, a file name, an identifier or
+    code), a short code holding a digit ("20x") or a date written YYYY-MM-DD; a `new Date(milliseconds)` value as its
+    UTC date; and a list of such strings on one line. Records are kept apart by a blank line: where the variable
+    assigned to changes, or, in data written without assignments, where a key comes round again."""
+    out, seen, owner, last_end, in_list = [], set(), None, -1, False
+    for m in _JS_TOKEN.finditer(js):
+        if m.group(1):
+            val = time.strftime("%Y-%m-%d", time.gmtime(int(m.group(1)[:10])))
+        else:
+            if m.end() - m.start() < 4:
+                in_list = False
+                continue
+            try:
+                val = json.loads(m.group(0))
+            except ValueError:
+                val = m.group(0)[1:-1]
+            val = re.sub(r"\s+", " ", val).strip()
+            if not (re.fullmatch(r"\d{4}-\d\d-\d\d", val) or re.fullmatch(r"(?=[a-z]*\d)(?=\d*[a-z])[a-z0-9]{2,8}", val)) and (
+                    _JS_JUNK.search(val) or not re.search(r"[A-Za-z]", val)):
+                in_list = False                         # a date or short code is kept; other values need letters and must not read as code
+                continue
+        if in_list and out and not m.group(1) and js[last_end:m.start()].strip() == ",":
+            out[-1] += ", " + val                       # the next string of a list
+            last_end = m.end()
             continue
-        k = _JS_KEY.search(js, max(0, m.start() - 48), m.start())
+        k = _JS_KEY.search(js, max(0, m.start() - 60), m.start())
+        in_list = False
         if not k:
             continue
-        try:
-            val = json.loads(m.group(0))
-        except ValueError:
-            val = m.group(0)[1:-1]
-        val = re.sub(r"\s+", " ", val).strip()
-        if not re.fullmatch(r"\d{4}-\d\d-\d\d", val) and (_JS_JUNK.search(val) or not re.search(r"[A-Za-z]", val)):
-            continue                                    # a date is kept; other values need letters and must not read as code
-        key = k.group(1) or k.group(2)
-        if key in seen:
+        var, key = k.group(1), k.group(2) or k.group(3) or k.group(4)
+        if var and var != owner:
+            if out:
+                out.append("")
+            owner, seen = var, set()
+        elif not owner and key in seen:
             out.append("")
             seen = set()
         seen.add(key)
         out.append(f"{key}: {val}")
+        in_list, last_end = bool(k.group(5)), m.end()
     return out
 
 
@@ -283,12 +301,13 @@ def page_data(p, pick):
     for line in meta:
         line = re.sub(r"\s+", " ", line)
         dated = line.split(": ")[0] in _META_DATES | _LD_DATES
-        if line not in lines and len(line) <= 200 and (dated or _squash(line.split(": ", 1)[1]) not in have):
+        same = [l for l in lines if l.lower() == line.lower()]      # one page writes datePublished and datepublished
+        if not same and len(line) <= (200 if dated else 100) and (dated or _squash(line.split(": ", 1)[1]) not in have):
             lines.append(line)
     out = "\n\n# Page metadata\n\n" + "\n".join(lines[:12]) if lines else ""
     if len(pick) < 3000:
         data = [l for is_ld, body in p.scripts if not is_ld and len(body) >= 20000 for l in script_data(body)]
-        data = [l for l in data if not l or _squash(l.split(": ", 1)[1]) not in have]
+        data = [l for l in data if not l or len(l) < 40 or _squash(l.split(": ", 1)[1]) not in have]     # a short value is kept: "Infor" is inside "information"
         if sum(l.count(" ") >= 6 for l in data) >= 150:
             out += "\n\n# Page data\n\n" + re.sub(r"\n{3,}", "\n\n", "\n".join(data)).strip()
     return out
