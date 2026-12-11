@@ -155,10 +155,24 @@ EXT = {"text/html": ".html", "application/xhtml+xml": ".html", "application/pdf"
        "text/csv": ".csv"}
 
 
+BLOCK = re.compile(r"captcha|verify (that )?you are (a )?human|are you a robot|request access|access denied|unusual traffic|"
+                   r"flagged as (potentially )?automated|checking your browser", re.I)
+
+
+def block_page(path):
+    """True for an HTML page with under 3,000 characters of text that asks for a CAPTCHA or access check: a block page
+    served with HTTP 200. A long page that mentions a CAPTCHA is not one."""
+    with open(path, "rb") as f:
+        raw = f.read(400_000).decode("utf-8", "replace")
+    text = re.sub(r"(?is)<(script|style)\b.*?</\1>|<[^>]+>", " ", raw)
+    text = re.sub(r"\s+", " ", text)
+    return len(text) < 3000 and bool(BLOCK.search(text))
+
+
 def fetch(url, dest_dir, stem="page"):
     """One GET with curl's own User-Agent, up to 5 redirects. Returns (path or None, reason if not saved).
 
-    Nothing else is tried: a non-200 answer, a failed request, an empty body or an HTML page under 2 KB (a likely block page) is
+    Nothing else is tried: a non-200 answer, a failed request, an empty body, an HTML page under 2 KB or a short page asking for a CAPTCHA (a likely block page) is
     reported as the reason and no file is kept. Response headers are saved beside the body as <stem>.hdr.
     """
     os.makedirs(dest_dir, exist_ok=True)
@@ -177,6 +191,8 @@ def fetch(url, dest_dir, stem="page"):
         reason = f"HTTP 200 with an empty body on {TODAY}"
     elif ctype in ("text/html", "application/xhtml+xml", "") and os.path.getsize(body) < 2048:
         reason = f"HTTP 200 with a page under 2 KB on {TODAY} (possible block page)"
+    elif ctype in ("text/html", "application/xhtml+xml", "") and block_page(body):
+        reason = f"HTTP 200 with a short page asking for a CAPTCHA or access check on {TODAY} (block page)"
     if reason:
         for f in (body, hdr):
             if os.path.exists(f):

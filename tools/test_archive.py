@@ -281,6 +281,20 @@ def test_absent_source_directory_counts_as_not_downloaded(e):
     assert '"archived": 1' in e.run("q", "source", "one")[1]
 
 
+def test_a_block_page_served_with_200_is_a_refusal_not_a_change(e):
+    e.add_verified()
+    e.run("points.py", "add", "one", "--point", "The threshold is 42 percent.", "--quote", "The marmalade threshold is 42 percent.", "--by", "ann")
+    e.page("page.html", "<html><title>Request Access</title><body>" + "<!-- pad -->" * 300 +
+           "<p>Your request has been flagged as potentially automated. Please complete the CAPTCHA below.</p></body></html>")
+    _, out = e.run("recapture.py", "one")
+    assert '"result": "not fetched"' in out and "block page" in out, out
+    pts = [json.loads(l) for l in e.read("data/points.jsonl").split("\n") if l.strip()]
+    assert len(e.records()[0].get("captures", [])) <= 1 and not pts[0].get("gone_on"), out
+    assert sorted(os.listdir(e.path("sources/alpha--one"))) == ["page.hdr", "page.html"]
+    e.page("blocked.html", open(os.path.join(e.web, "page.html"), encoding="utf-8").read())
+    assert "block page" in e.add("blocked.html", "two")[1]
+
+
 def test_recapture_unchanged_then_changed(e):
     e.add_verified()
     _, out = e.run("recapture.py", "one")
