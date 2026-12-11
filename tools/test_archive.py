@@ -3095,9 +3095,13 @@ def test_a_fact_that_says_more_than_its_points_is_listed_as_a_warning(e):
                       "--fact", 'The page says "The marmalade threshold is 42 percent."')
     assert code == 0 and "note:" not in out, out                               # its own words and figure: nothing to report
     assert "warn f002" not in e.run("facts.py", "check")[1]
-    e.write("data/facts.jsonl", e.read("data/facts.jsonl") + json.dumps(dict(FACT, id="f003", fact="An older fact with 99 and no points.", check="notes/v.md #1")) + "\n")
+    code, out = e.run("facts.py", "add", "--section", "S", "--as-of", "3 May 2026", "--source", "one", "--point", "p001",
+                      "--caveat", "The 58 percent is 100 less the stated 42.",
+                      "--fact", "Under S.B. 275 and 45 CFR 155.220 the threshold is 42 percent, leaving 58 percent, as of 3 May 2026.")
+    assert code == 0 and "note:" not in out, out                               # bill and rule numbers, the as-of date, a figure the caveat explains
+    e.write("data/facts.jsonl", e.read("data/facts.jsonl") + json.dumps(dict(FACT, id="f004", fact="An older fact with 99 and no points.", check="notes/v.md #1")) + "\n")
     e.run("facts.py", "build")
-    assert "warn f003" not in e.run("facts.py", "check")[1]                    # a fact without point_ids is not compared
+    assert "warn f004" not in e.run("facts.py", "check")[1]                    # a fact without point_ids is not compared
 
 
 def test_facts_added_side_by_side_get_one_id_each(e):

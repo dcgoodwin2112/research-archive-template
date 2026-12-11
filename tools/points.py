@@ -111,7 +111,8 @@ def norm(s):
 def figures(text):
     """Numbers of two or more digits in a statement, for warning when its evidence does not contain them."""
     text = re.sub(r"(§+|\b(Art|Abs|Nr|Sec|Section|Article|Paragraph)\b\.?)\s*\d+\w*", " ", text, flags=re.I)   # references, not figures
-    text = re.sub(r"\b\d+ (?:U\.S\.C\.|USC|C\.F\.R\.|CFR)(?: §+)? ?\d+\w*", " ", text)   # 15 U.S.C. 260a: a citation
+    text = re.sub(r"\b\d+ (?:U\.S\.C\.|USC|C\.F\.R\.|CFR)(?: §+)? ?\d+(?:\.\d+)*\w*", " ", text)   # 15 U.S.C. 260a, 45 CFR 155.220: a citation
+    text = re.sub(r"\b(?:S|H)\.\s?(?:B|R|J\.\s?Res|Res)\.\s?\d+\b", " ", text)     # S.B. 275, H.R. 9643: a bill number
     text = re.sub(r"\b[A-Za-z]+(?:-\d+[A-Za-z]*)+\b|\b\d+[A-Za-z]+\b", " ", text)                              # M-26-18, CMS-9873-P, 260a
     text = re.sub(r"\b[pfqc]\d{3,}\b", " ", text)                                                               # the archive's own ids: p491, f013
     text = re.sub(r"\b[A-Z]{2,}\s\d+(?:-\d+)+\b", " ", text)                # FCSM 25-03: a document number

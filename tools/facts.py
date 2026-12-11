@@ -23,9 +23,10 @@ Fact fields: id, section, fact, as_of, source_ids (record ids), caveat, check, a
 - optional point_ids (data/points.jsonl): each must exist, be checked, belong to one of the fact's sources,
   and not be part of an open conflict (data/conflicts.jsonl).
 Warnings, for a fact with point_ids: a number of two or more digits, or a quotation of four words or more, that is
-in the fact and in none of its points (statement, quotation, event date). A fact should say no more than the points
-behind it; a figure worked out from them belongs in a computed point, and a count read from the archive's own
-tables in the caveat. Facts without point_ids are not compared.
+in the fact and in none of its points (statement, quotation, event date). A figure is also accepted from the fact's
+as_of or caveat and from the date or title of its sources, so a figure worked out from the points, or a count read
+from the archive's own tables, is stated again in the caveat with how it was reached. A fact should say no more
+than the points behind it. Facts without point_ids are not compared.
 The template holds the prose; the line {{facts}} is replaced by one table per section, in file order.
 """
 import os, re, sys
@@ -124,24 +125,29 @@ def problems(facts, recs):
     return bad
 
 
-def beyond_points(f, points):
-    """What a fact states that none of its points holds: (figures, quotations). Empty for a fact with no point_ids."""
+def beyond_points(f, points, recs=None):
+    """What a fact states that none of its points holds: (figures, quotations). Empty for a fact with no point_ids.
+    A figure also counts as held when it is in the fact's as_of or caveat (a date, or a figure the caveat says was
+    worked out) or in the date or title of one of its sources ("the 2025 inventory", "the report of 11 June 2026")."""
     held = [points[i] for i in f.get("point_ids", []) if i in points]
     if not held:
         return [], []
     import points as PT, check_reports as CR
     text = " ".join(" ".join([p["point"], p["quote"], p.get("date") or ""]) for p in held)
-    figs = sorted(PT.figures(f["fact"]) - PT.figures(text))
+    by = {r["id"]: r for r in (recs if recs is not None else L.read_jsonl(L.RECORDS))}
+    own = " ".join([f.get("as_of", ""), f.get("caveat", "")] + [" ".join(str(by[s].get(k) or "") for k in ("date", "sort_date", "title"))
+                                                                for s in f.get("source_ids", []) if s in by])
+    figs = sorted(PT.figures(f["fact"]) - PT.figures(text) - PT.figures(own))
     have = CR.qnorm(text)
     quotes = [q for q in CR.quotes(f["fact"]) if CR.qnorm(q) not in have]
     return figs, quotes
 
 
 def warnings(facts):
-    points = {p["id"]: p for p in L.read_jsonl(L.POINTS)}
+    points, recs = {p["id"]: p for p in L.read_jsonl(L.POINTS)}, L.read_jsonl(L.RECORDS)
     out = []
     for f in facts:
-        figs, quotes = beyond_points(f, points)
+        figs, quotes = beyond_points(f, points, recs)
         if figs:
             out.append(f"warn {f['id']}: {', '.join(figs)} in the fact is in none of its points ({', '.join(f['point_ids'])})")
         out += [f"warn {f['id']}: quotation \"{q[:60]}\" is in none of its points" for q in quotes]
