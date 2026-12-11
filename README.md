@@ -79,6 +79,7 @@ Without `--dry-run` it replaces the archive's `tools/`, shipped queries, skeleto
 | `tools/q data <id>`, then `python3 -I tools/points.py compute <id> --point "..." --sql "SELECT ..."` | A figure worked out from a saved CSV, JSON or XLSX file: the query is re-run on every check, and a second reader confirms it with a query of their own |
 | `python3 -I tools/recapture.py <id>`, then `tools/q diff <id> --key COL` | What changed between two saved copies of a data file: rows added, removed and changed, each recordable as a checked figure |
 | `python3 -I tools/questions.py add --question "..." --would-settle "..."` | Records an open question; `answer` needs a fact or checked point |
+| `python3 -I tools/search_log.py new <name> --question "..."`, then `add`, `register` | Records what was searched, where and with what words, so that "none found" can be a checked point |
 | `python3 -I tools/points.py conflict p003 p010 --about "..."` | Links points that disagree; `resolve` closes it |
 | `python3 -I tools/tracker.py add --kind requirement --text "..." --point p012 --applies-to A,B --due 2027-03-31`, then `mark r001 A --state met --point p040` | Records a requirement or commitment and what the evidence shows for each party; `tools/q grid --md` is the requirement-by-party table, `tools/q requirements --overdue` what is late |
 | `python3 -I tools/topics.py draft <slug> --title "..."` | Starts a topic page from the available evidence; `check` enforces citations, `show` prints the cited text |

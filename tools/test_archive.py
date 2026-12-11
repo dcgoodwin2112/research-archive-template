@@ -1022,7 +1022,10 @@ def test_review_log_writes_the_verification_row_and_facts_use_it(e):
     log = e.read("notes/verification-r1.md")
     assert '| 1 | The threshold is 42 percent. | one | "The marmalade threshold is 42 percent." | confirmed (point p001, checked by reader-b) |' in log, log
     assert "| 2 | A heading \\| with a pipe." in log and "not supported (point p002" in log and e.run("check_docs.py", e.path("notes/verification-r1.md"))[0] == 0
-    assert e.run("points.py", "review", "p001", "--status", "checked", "--by", "reader-b", "--log", "../outside.md")[0] != 0
+    assert e.run("points.py", "review", "p001", "--status", "checked", "--by", "reader-c", "--log", "../outside.md")[0] != 0
+    code, out = e.run("points.py", "review", "p001", "--status", "checked", "--by", "reader-b", "--log", "notes/verification-r1.md")
+    again = first_json(out)                                                    # a retried review writes nothing
+    assert code == 0 and again["already_recorded"] == "notes/verification-r1.md #1" and e.read("notes/verification-r1.md") == log, out
     code, out = e.run("facts.py", "add", "--section", "S", "--fact", "The threshold is 42 percent.", "--as-of", "2026", "--source", "one", "--point", "p001")
     assert code == 0 and first_json(out)["check"] == "notes/verification-r1.md #1" and e.run("facts.py", "check")[0] == 0, out
     code, out = e.run("facts.py", "add", "--section", "S", "--fact", "No check given.", "--as-of", "2026", "--source", "one")
@@ -1803,6 +1806,9 @@ def test_point_reword_review_saw_and_number_note(e):
     code, out = e.run("points.py", "review", "p001", "--status", "returned", "--by", "reader-b", "--log", "notes/v.md", "--result", "the copy says percent of hosts")
     assert code == 0 and first_json(out)["result"] == "returned for rewording", out          # logged, not decided
     assert "returned for rewording: the copy says percent of hosts (point p001, checked by reader-b)" in e.read("notes/v.md")
+    before = e.read("notes/v.md")                                                # the same return, sent again, writes no second row
+    code, out = e.run("points.py", "review", "p001", "--status", "returned", "--by", "reader-b", "--log", "notes/v.md", "--result", "the copy says percent of hosts")
+    assert code == 0 and "already_recorded" in out and e.read("notes/v.md") == before, out
     assert "status" in e.read("data/points.jsonl") and '"checked_by"' not in e.read("data/points.jsonl")
     e.run("points.py", "review", "p001", "--status", "checked", "--by", "reader-b", "--log", "notes/v.md")
     code, out = e.run("facts.py", "add", "--section", "S", "--fact", "The threshold is 42 percent, set in 2019.", "--as-of", "2026",
@@ -3073,6 +3079,74 @@ def test_recapture_of_a_batch_and_json_in_another_key_order(e):
     time.sleep(1.1)
     e.page("b.json", '{"k": 3}')
     assert recaptured(e.run("recapture.py", "cat-b")[1])["result"] == "changed"
+
+
+def test_a_fact_that_says_more_than_its_points_is_listed_as_a_warning(e):
+    e.add_verified()
+    point(e)
+    e.run("points.py", "review", "p001", "--status", "checked", "--by", "reader-b", "--log", "notes/v.md")
+    code, out = e.run("facts.py", "add", "--section", "S", "--as-of", "2026", "--source", "one", "--point", "p001",
+                      "--fact", 'The threshold is 42 percent, up from 37, and the board calls it "the highest level ever recorded here".')
+    assert code == 0 and "note: 37 in the fact is in none of its points" in out and 'the quotation "the highest level ever recorded here"' in out, out
+    code, out = e.run("facts.py", "check")                                     # listed, and the check still passes
+    assert code == 0 and "warn f001: 37 in the fact" in out and 'warn f001: quotation "the highest level' in out and "FACT WARNINGS: 2" in out, out
+    assert e.run("facts.py", "check", "--strict")[0] == 1
+    code, out = e.run("facts.py", "add", "--section", "S", "--as-of", "2026", "--source", "one", "--point", "p001",
+                      "--fact", 'The page says "The marmalade threshold is 42 percent."')
+    assert code == 0 and "note:" not in out, out                               # its own words and figure: nothing to report
+    assert "warn f002" not in e.run("facts.py", "check")[1]
+    e.write("data/facts.jsonl", e.read("data/facts.jsonl") + json.dumps(dict(FACT, id="f003", fact="An older fact with 99 and no points.", check="notes/v.md #1")) + "\n")
+    e.run("facts.py", "build")
+    assert "warn f003" not in e.run("facts.py", "check")[1]                    # a fact without point_ids is not compared
+
+
+def test_facts_added_side_by_side_get_one_id_each(e):
+    e.add_verified()
+    point(e)
+    e.run("points.py", "review", "p001", "--status", "checked", "--by", "reader-b", "--log", "notes/v.md")
+    import concurrent.futures
+    add = lambda i: e.run("facts.py", "add", "--section", "S", "--as-of", "2026", "--source", "one", "--point", "p001",
+                          "--fact", f"The threshold is 42 percent (statement {i}).")
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+        codes = [c for c, _ in pool.map(add, range(8))]
+    ids = [json.loads(l)["id"] for l in e.read("data/facts.jsonl").split("\n") if l.strip()]
+    assert codes == [0] * 8 and sorted(ids) == [f"f{n:03d}" for n in range(1, 9)], (codes, ids)
+    assert e.run("facts.py", "check")[0] == 0
+
+
+def test_search_log_records_what_was_looked_for_and_supports_an_absence(e):
+    assert e.run("search_log.py", "add", "permits", "--where", "x", "--query", "y", "--results", "0", "--relevant", "0")[0] != 0   # no log yet
+    code, out = e.run("search_log.py", "new", "permits", "--question", "Has the board published a marmalade permit form?")
+    assert code == 0 and "Question: Has the board published" in e.read("sources/own--search-permits/README.md"), out
+    assert e.run("search_log.py", "new", "permits", "--question", "again")[0] != 0
+    assert e.run("search_log.py", "register", "permits", "--theme", "Alpha theme", "--type", "government")[0] != 0             # nothing searched yet
+    code, out = e.run("search_log.py", "add", "permits", "--where", "the board's site search", "--query", "permit form",
+                      "--results", "3", "--relevant", "0", "--url", e.base + "page.html", "--fetch")
+    row = first_json(out)["row"]
+    assert code == 0 and row["n"] == 1 and row["saved_file"] == "search-01.html" and os.path.isfile(e.path("sources/own--search-permits/search-01.html")), out
+    code, out = e.run("search_log.py", "add", "permits", "--where", "the board's forms page", "--query", "marmalade",
+                      "--results", "0", "--relevant", "0", "--url", e.base + "small.html", "--fetch")
+    assert code == 0 and "results page not saved: HTTP 200 with a page under 2 KB" in first_json(out)["row"]["note"], out   # recorded, not retried
+    assert os.path.isfile(e.path("sources/own--search-permits/searches.csv"))
+    assert e.run("search_log.py", "add", "permits", "--where", "w", "--query", "q", "--results", "1", "--relevant", "2")[0] != 0
+    e.write("saved.html", "<html><title>Results</title><body>No results for permit.</body></html>")
+    code, out = e.run("search_log.py", "add", "permits", "--where", "a search engine, in a browser", "--query", "board marmalade permit",
+                      "--results", "10", "--relevant", "0", "--saved", e.path("saved.html"))
+    assert code == 0 and "saved by hand" in first_json(out)["row"]["note"] and first_json(out)["searches"] == 3, out
+    assert "SEARCHES: 3 (relevant results 0)" in e.run("search_log.py", "show", "permits")[1]
+    code, out = e.run("search_log.py", "register", "permits", "--theme", "Alpha theme", "--type", "government")
+    rec = next(r for r in e.records() if r["id"] == "own-search-permits")
+    assert code == 0 and rec["flags"] == ["own-measurement"] and rec["title"].startswith("Search log: Has the board"), out
+    code, out = e.run("points.py", "compute", "own-search-permits", "--file", "searches.csv", "--by", "reader-a",
+                      "--point", "3 searches for a marmalade permit form listed 0 relevant results.",
+                      "--sql", "SELECT count(*) AS searches, sum(relevant) AS relevant FROM t")
+    assert code == 0 and first_json(out)["quote"] == "searches = 3, relevant = 0", out
+    code, out = e.run("points.py", "review", "p001", "--status", "checked", "--by", "reader-b", "--log", "notes/v.md",
+                      "--file", "searches.csv", "--sql", "SELECT count(n) AS searches, sum(relevant) AS relevant FROM t")
+    assert code == 0, out
+    code, out = e.run("search_log.py", "add", "permits", "--where", "the board's news page", "--query", "permit", "--results", "2", "--relevant", "1")
+    assert code == 0 and "already recorded" in first_json(out)["note"], out      # a later find shows up when the point is recomputed
+    assert e.run("check_records.py")[0] == 0
 
 
 def main():

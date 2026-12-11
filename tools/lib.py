@@ -85,6 +85,23 @@ def write_jsonl(path, rows):
     os.replace(tmp, path)
 
 
+_LOCKS = {}
+
+
+def lock(name):
+    """One writer at a time on a data file (data/cache/<name>.lock): several agents may add or review side by side.
+    A second writer waits; the lock is held until the process ends. Without fcntl (Windows) nothing is locked."""
+    if name not in _LOCKS:
+        try:
+            import fcntl
+            os.makedirs(P("data", "cache"), exist_ok=True)
+            f = open(P("data", "cache", name + ".lock"), "w")
+            fcntl.flock(f, fcntl.LOCK_EX)
+            _LOCKS[name] = f
+        except (ImportError, OSError):
+            _LOCKS[name] = None
+
+
 def ordered(rec):
     """A record with keys in the standard order (one-line diffs stay stable)."""
     return {k: rec[k] for k in ORDER if k in rec} | {k: v for k, v in rec.items() if k not in ORDER}

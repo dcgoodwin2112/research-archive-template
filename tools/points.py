@@ -178,21 +178,9 @@ def is_stale(p):
     return bool(p.get("gone_from")) and not p.get("historical") and p.get("status") != "rejected"
 
 
-_LOCK = []
-
-
 def lock():
-    """One writer at a time on data/points.jsonl: several checkers, or a recapture, may run side by side. Held until
-    the process ends."""
-    if not _LOCK:
-        try:
-            import fcntl
-            os.makedirs(L.P("data", "cache"), exist_ok=True)
-            f = open(L.P("data", "cache", "points.lock"), "w")
-            fcntl.flock(f, fcntl.LOCK_EX)
-            _LOCK.append(f)
-        except (ImportError, OSError):
-            _LOCK.append(None)
+    """One writer at a time on data/points.jsonl (tools/lib.py, lock)."""
+    L.lock("points")
 
 
 def recheck(source_ids=None):
@@ -904,6 +892,16 @@ def log_row(path, p, result, saw=None):
     return f"{rel} #{n}"
 
 
+def _log_text(path, ref):
+    """The log row a reference such as "notes/v.md #3" names, or ""."""
+    n = ref.rsplit("#", 1)[-1].strip()
+    try:
+        with open(L.P(path), encoding="utf-8") as f:
+            return next((l for l in f if l.startswith(f"| {n} |")), "")
+    except OSError:
+        return ""
+
+
 def cmd_review(a):
     points = L.read_jsonl(L.POINTS)
     p = next((x for x in points if x["id"] == a.id), None)
@@ -911,6 +909,19 @@ def cmd_review(a):
         sys.exit(f"no point {a.id!r}")
     if a.status in ("checked", "returned") and a.by == p.get("extracted_by"):
         sys.exit(f"{a.by!r} extracted this point; it must be checked by a different reader")
+    if a.status == "returned":             # the same return to the same log; a second reader, or another log, is a new row
+        done = bool(a.log) and (p.get("returned") or "").startswith(a.log.strip() + " #") and a.result is not None \
+            and a.result.strip() in _log_text(a.log, p["returned"])
+    else:
+        done = p.get("status") == a.status and p.get("checked_by") == a.by \
+            and (not a.log or (p.get("check") or "").startswith(a.log.strip() + " #"))
+    if done:                               # a retried command must not write a second log row for the same review
+        ref = p.get("returned") if a.status == "returned" else p.get("check")
+        print(json.dumps({"id": p["id"], "status": p["status"], "already_recorded": ref or True,
+                          "note": "this review is already recorded; nothing was written" if a.status != "returned" else
+                                  "already returned for rewording; nothing was written. Its extractor rewords it "
+                                  "(points.py reword), then it is checked again"}, ensure_ascii=False, indent=1))
+        return
     if a.status == "returned":             # the copy supports something, but not the point as worded: logged, not decided
         if not (a.log and a.result):
             sys.exit("--status returned needs --log and --result \"what the copy supports\"; the point stays unchecked "

@@ -2,7 +2,10 @@
 """The facts sheet: data/facts.jsonl + templates/facts-sheet.md -> reports/facts-sheet.md.
 
 Usage: python3 -I tools/facts.py build      write the sheet
-       python3 -I tools/facts.py check      exit 1 if the sheet is out of step or a fact breaks a rule
+       python3 -I tools/facts.py check [--strict]
+                                            exit 1 if the sheet is out of step or a fact breaks a rule; lists as
+                                            warnings the figures and quotations a fact holds that none of its points
+                                            holds (--strict: exit 1 on those too)
        python3 -I tools/facts.py add --section "..." --fact "..." --as-of "..." --source ID [--source ID ...]
                                      [--check "notes/<file>.md #<n>"] [--point p004 ...] [--caveat "..."]
                                      [--recheck-by YYYY-MM-DD]
@@ -19,6 +22,10 @@ Fact fields: id, section, fact, as_of, source_ids (record ids), caveat, check, a
 - a fast-changing fact has a recheck_by date;
 - optional point_ids (data/points.jsonl): each must exist, be checked, belong to one of the fact's sources,
   and not be part of an open conflict (data/conflicts.jsonl).
+Warnings, for a fact with point_ids: a number of two or more digits, or a quotation of four words or more, that is
+in the fact and in none of its points (statement, quotation, event date). A fact should say no more than the points
+behind it; a figure worked out from them belongs in a computed point, and a count read from the archive's own
+tables in the caveat. Facts without point_ids are not compared.
 The template holds the prose; the line {{facts}} is replaced by one table per section, in file order.
 """
 import os, re, sys
@@ -117,6 +124,30 @@ def problems(facts, recs):
     return bad
 
 
+def beyond_points(f, points):
+    """What a fact states that none of its points holds: (figures, quotations). Empty for a fact with no point_ids."""
+    held = [points[i] for i in f.get("point_ids", []) if i in points]
+    if not held:
+        return [], []
+    import points as PT, check_reports as CR
+    text = " ".join(" ".join([p["point"], p["quote"], p.get("date") or ""]) for p in held)
+    figs = sorted(PT.figures(f["fact"]) - PT.figures(text))
+    have = CR.qnorm(text)
+    quotes = [q for q in CR.quotes(f["fact"]) if CR.qnorm(q) not in have]
+    return figs, quotes
+
+
+def warnings(facts):
+    points = {p["id"]: p for p in L.read_jsonl(L.POINTS)}
+    out = []
+    for f in facts:
+        figs, quotes = beyond_points(f, points)
+        if figs:
+            out.append(f"warn {f['id']}: {', '.join(figs)} in the fact is in none of its points ({', '.join(f['point_ids'])})")
+        out += [f"warn {f['id']}: quotation \"{q[:60]}\" is in none of its points" for q in quotes]
+    return out
+
+
 def add(argv):
     import argparse, json
     ap = argparse.ArgumentParser(prog="facts.py add")
@@ -128,6 +159,7 @@ def add(argv):
     ap.add_argument("--caveat", default="")
     ap.add_argument("--recheck-by")
     a = ap.parse_args(argv)
+    L.lock("facts")                                     # several agents may add at once: ids are given one at a time
     facts, recs = L.read_jsonl(L.FACTS), L.read_jsonl(L.RECORDS)
     if not a.check:                                     # the checks already logged for the points it is promoted from
         pts = {p["id"]: p for p in L.read_jsonl(L.POINTS)}
@@ -149,14 +181,12 @@ def add(argv):
     with open(L.SHEET, "w", encoding="utf-8") as fh:
         fh.write(render(facts + [f], recs))
     print(json.dumps(f, ensure_ascii=False, indent=1))
-    if a.point:                                         # a fact should say no more than the points behind it
-        import points as PT
-        pts = {p["id"]: p for p in L.read_jsonl(L.POINTS)}
-        held = PT.figures(" ".join(pts[i]["point"] + " " + pts[i]["quote"] for i in a.point if i in pts))
-        extra = sorted(PT.figures(f["fact"]) - held)
-        if extra:
-            print(f"note: {', '.join(extra)} in the fact is in none of its points ({', '.join(a.point)}). "
-                  "Add the point that carries it, with --point.", file=sys.stderr)
+    figs, quotes = beyond_points(f, {p["id"]: p for p in L.read_jsonl(L.POINTS)})   # a fact should say no more than its points
+    if figs:
+        print(f"note: {', '.join(figs)} in the fact is in none of its points ({', '.join(a.point)}). "
+              "Add the point that carries it, with --point.", file=sys.stderr)
+    for q in quotes:
+        print(f"note: the quotation \"{q[:60]}\" is in none of its points: quote a point's own words.", file=sys.stderr)
 
 
 def main():
@@ -177,10 +207,12 @@ def main():
     on_disk = open(L.SHEET, encoding="utf-8").read() if os.path.isfile(L.SHEET) else None
     if on_disk != text:
         bad.append("reports/facts-sheet.md is out of step; run: python3 -I tools/facts.py build")
-    for b in bad:
+    warn = warnings(facts)
+    for b in bad + warn:
         print(b)
+    print(f"FACT WARNINGS: {len(warn)}")
     print(f"FACT PROBLEMS: {len(bad)} (facts {len(facts)})")
-    sys.exit(1 if bad else 0)
+    sys.exit(1 if bad or (warn and "--strict" in sys.argv[2:]) else 0)
 
 
 if __name__ == "__main__":

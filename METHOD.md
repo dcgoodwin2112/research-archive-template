@@ -256,6 +256,10 @@ One table; the first column is the row number that `check` cites. `tools/points.
 
 Results: `confirmed`, `corrected` (say how), `not supported`, and `returned for rewording: <why>` (written by `review --status returned`; the recheck after the rewording is a later row for the same point). For a computed point the fourth column holds the result and the checker's query.
 
+## Absences
+
+"None found" is evidence only of a search. A search log (`tools/search_log.py`; `sources/own--search-<name>/`) holds one row per search: `date`, `where`, `query`, `url`, `results` (hits listed), `relevant` (hits that were what the question asks for), `saved_file` (the results page, fetched once or saved by hand) and `note`. Recorded as an own dataset, it supports a computed point such as "3 searches listed 0 relevant results", which a second reader checks with their own query. The point names the places and words; it never says the thing does not exist. A requirement's `not-found` mark (`searched`) is the same idea for one party and one duty.
+
 ## Text extraction and search
 
 - **HTML:** scripts, navigation, sidebars, buttons, headers and footers outside the main content, and elements with well-known furniture class names (banners, breadcrumbs, skip links, wiki menus) are dropped. When a page has a `<main>` or `<article>` with real content, only that is kept. Headings become section headings; a table row stays on one line with ` | ` between cells. A page that comes out nearly empty keeps everything.
