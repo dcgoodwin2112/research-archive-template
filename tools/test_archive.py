@@ -956,7 +956,7 @@ def test_recapture_one_file_of_a_source_that_holds_several(e):
     code, out = e.run("recapture.py", "one", "--file", "nothing-like-this")
     assert code != 0 and "matches 0 saved files" in out, out
     res = recaptured(e.run("recapture.py", "one", "--file", "other.html", "--url", e.base + "other.html")[1])
-    assert res["result"] == "changed" and res["points_gone"] == ["p002"] and "--from" in res["see"], res
+    assert res["result"] == "changed" and res.get("points_gone") == ["p002"] and "--from" in res["see"], res
     cap = e.records()[0]["captures"][-1]
     assert cap["of"] == "sources/alpha--one/other.html" , cap
     pts = {p["id"]: p for p in (json.loads(l) for l in e.read("data/points.jsonl").split("\n") if l.strip())}
@@ -979,6 +979,28 @@ def test_recapture_one_file_of_a_source_that_holds_several(e):
     res = recaptured(e.run("recapture.py", "one", "--file", "NOTES.md", "--url", e.base + "notes.txt")[1])
     assert res["result"] == "changed" and res["new_copy"].endswith(".md"), res
     assert e.run("check_records.py")[0] == 0
+    caps = {c["path"]: c for c in e.records()[0]["captures"]}                       # --url is remembered for the file
+    assert caps["sources/alpha--one/other.html"]["url"] == e.base + "other.html" and caps["sources/alpha--one/NOTES.md"]["url"] == e.base + "notes.txt", caps
+    dry = first_json(e.run("recapture.py", "one", "--dry-run")[1])
+    assert dry["would_request"] == 2 and dry["sources"] == ["one"], dry             # so a sweep covers those two files
+    code, out = e.run("recapture.py", "one")
+    lines = [json.loads(l) for l in out.split("\n") if l.startswith("{")]
+    assert code == 0 and [x["result"] for x in lines] == ["unchanged", "unchanged"] and all("file" in x for x in lines), out
+    assert recaptured(e.run("recapture.py", "one", "--file", "other.html")[1])["result"] == "unchanged"
+
+
+def test_recapture_refuses_another_format_for_a_single_file(e):
+    e.add_verified()
+    point(e)
+    e.page("page.txt", "plain text, long enough to be kept as a file " * 80)
+    recs = e.records()
+    recs[0]["url"] = e.base + "page.txt"                 # the record's address serves another format than the saved file
+    e.set_records(recs)
+    res = recaptured(e.run("recapture.py", "one")[1])
+    assert res["result"] == "not kept" and "--any-format" in res["reason"], res
+    assert not [c for c in e.records()[0].get("captures", []) if "page." + "txt" in c["path"]] and "STALE POINTS: 0" in e.run("points.py", "check")[1]
+    res = recaptured(e.run("recapture.py", "one", "--any-format")[1])
+    assert res["result"] == "changed" and res["new_copy"].endswith(".txt"), res
 
 
 def test_requote_and_keep_settle_a_stale_point(e):
