@@ -970,6 +970,14 @@ def test_recapture_one_file_of_a_source_that_holds_several(e):
     code, out = e.run("points.py", "requote", "p001", "--quote", "The marmalade threshold is 42 percent.")
     assert code == 0 and first_json(out)["path"] == "sources/alpha--one/page.html", out
     assert "STALE POINTS: 0" in e.run("points.py", "check")[1]
+    e.write("sources/alpha--one/NOTES.md", "plain notes " * 300)                  # a .md file served as text/plain keeps its name
+    recs = e.records()
+    recs[0]["local"].append({"path": "sources/alpha--one/NOTES.md"})
+    e.set_records(recs)
+    e.run("captures.py", "update")
+    e.page("notes.txt", "plain notes, revised " * 300)
+    res = recaptured(e.run("recapture.py", "one", "--file", "NOTES.md", "--url", e.base + "notes.txt")[1])
+    assert res["result"] == "changed" and res["new_copy"].endswith(".md"), res
     assert e.run("check_records.py")[0] == 0
 
 

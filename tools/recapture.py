@@ -186,6 +186,11 @@ def main():
         if reason:
             print(json.dumps({"id": rid, "result": "not fetched", "reason": reason, "user_agent": ua}))
             continue
+        if (part and os.path.splitext(new)[1].lower() != os.path.splitext(old)[1].lower()
+                and X.kind(new) == X.kind(old) == "text"):      # a README or .toml served as text/plain: the same plain text
+            kept = os.path.splitext(new)[0] + os.path.splitext(old)[1]
+            os.replace(new, kept)
+            new = kept
         if part and os.path.splitext(new)[1].lower() != os.path.splitext(old)[1].lower():
             got = os.path.splitext(new)[1]
             for f in (new, os.path.join(os.path.dirname(old), f"{name}.hdr")):
