@@ -360,7 +360,11 @@ def edits(a):
         local = [i["path"] for i in rec.get("local", [])]
         if not local:
             sys.exit(f"{a.id} has no saved copy (link only)")
-        if len(local) != 1 or local[0].endswith("/"):
+        import points as PT
+        later = [paths for _, paths in PT.lineages(rec) if len(paths) > 1]
+        if len(later) == 1:                 # one of its files has later copies (recapture.py --file): compare those
+            caps = [c for c in caps if c["path"] in later[0]]
+        elif len(local) != 1 or local[0].endswith("/"):
             sys.exit(f"{a.id} holds several files, which are not copies of one another: name two with --from and --to")
         if len(caps) < 2:
             sys.exit(f"{a.id} has {len(caps)} saved cop{'y' if len(caps) == 1 else 'ies'}. A second comes from "

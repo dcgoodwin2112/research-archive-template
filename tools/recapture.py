@@ -3,6 +3,8 @@
 
 Usage: python3 -I tools/recapture.py <id> [<id> ...]
        python3 -I tools/recapture.py --batch <name> [--dry-run]     every source added with that --batch
+       python3 -I tools/recapture.py <id> --file PART [--url URL]   one file of a source that holds several: PART is
+           a part of that file's path; --url is the address it came from when that is not the record's own
        python3 -I tools/recapture.py <id> --from-file PATH --fetched YYYY-MM-DD    no request: another copy of the same
            file that a person saved (an earlier one from a web archive, say), kept beside the others with the day it
            was captured. It is marked as placed by hand, and tools/q diff then compares it with the other copies.
@@ -10,7 +12,9 @@ Usage: python3 -I tools/recapture.py <id> [<id> ...]
 - --dry-run fetches nothing and prints how many requests the run would make: say the number before a run of many.
 
 - One GET per source with curl's own User-Agent (same rules as tools/add_source.py; a refusal is reported, not retried).
-- Only for a record whose saved copy is a single file.
+- Without --file, only for a record whose saved copy is a single file. With --file, the new copy is kept as a later
+  copy of that one file (its capture names it in `of`), and only points quoted from that file are tested against it.
+  The download must have the file's format, or it is refused: a wrong address is not recorded as a change.
 - Unchanged: the new download is deleted and the record's `checked` date is set to today. HTML and text copies
   are compared by extracted text, so a page whose markup differs on every load is not reported as changed; a JSON
   file is compared with its keys in order, so the same content written in another key order is not stored again.
@@ -103,10 +107,38 @@ def by_hand(args):
                                                   else f"tools/q diff {r['id']}")}))
 
 
+def one_file(rec, part):
+    """The one saved file of a source whose path holds `part`, later copies left out; exits when none or several match."""
+    later = {c["path"] for c in rec.get("captures", []) if c.get("of")}
+    saved, files = L.Saved(), []
+    for i in rec.get("local", []):
+        files += [f for f in saved.files(i["path"]) if f not in files and f not in later and not f.endswith(".hdr")]
+    hits = [f for f in files if part in f]
+    exact = [f for f in hits if f.endswith(part)]
+    hits = exact if len(exact) == 1 else hits
+    if len(hits) != 1 or not os.path.isfile(L.P(hits[0])):
+        sys.exit(f"--file {part!r} matches {len(hits)} saved files of {rec['id']}, present on disk; it has: " + ", ".join(files))
+    return hits[0]
+
+
+def lineage(caps, rel):
+    """The captures that are copies of one file: the file itself and those whose `of` names it."""
+    return [c for c in caps if c["path"] == rel or c.get("of") == rel]
+
+
 def main():
-    want, dry, batch = sys.argv[1:], False, None
+    want, dry, batch, part, url = sys.argv[1:], False, None, None, None
     if "--from-file" in want:
         return by_hand(want)
+    for name in ("--file", "--url"):
+        if name in want:
+            i = want.index(name)
+            if i + 1 >= len(want):
+                sys.exit(f"{name} takes a value")
+            part, url = (want[i + 1], url) if name == "--file" else (part, want[i + 1])
+            want = want[:i] + want[i + 2:]
+    if (part or url) and (not part or len(want) != 1 or "--batch" in want or "--dry-run" in want):
+        sys.exit("--file names one file of one source: recapture.py <id> --file PART [--url URL]")
     if "--dry-run" in want:
         want, dry = [w for w in want if w != "--dry-run"], True
     if "--batch" in want:
@@ -135,8 +167,11 @@ def main():
             print(json.dumps({"id": rid, "result": "no such record"}))
             continue
         local = [i["path"] for i in r.get("local", [])]
-        if L.is_own(r) or len(local) != 1 or local[0].endswith("/") or not os.path.isfile(L.P(local[0])):
-            print(json.dumps({"id": rid, "result": "skipped: needs exactly one saved file, present on disk"}))
+        if part and not L.is_own(r):
+            local = [one_file(r, part)]
+        elif L.is_own(r) or len(local) != 1 or local[0].endswith("/") or not os.path.isfile(L.P(local[0])):
+            print(json.dumps({"id": rid, "result": "skipped: needs exactly one saved file, present on disk"
+                              + ("" if L.is_own(r) or not local else "; name one file of several with --file PART")}))
             continue
         old = L.P(local[0])
         caps = r.setdefault("captures", [])
@@ -147,14 +182,23 @@ def main():
         name, n = f"{stem}.{L.TODAY}", 2                # never overwrite a copy already kept today
         while any(f.startswith(name + ".") for f in os.listdir(os.path.dirname(old))):
             name, n = f"{stem}.{L.TODAY}-{n}", n + 1
-        new, reason = L.fetch(r["url"], os.path.dirname(old), name)
+        new, reason = L.fetch(url or r["url"], os.path.dirname(old), name)
         if reason:
             print(json.dumps({"id": rid, "result": "not fetched", "reason": reason, "user_agent": ua}))
             continue
+        if part and os.path.splitext(new)[1].lower() != os.path.splitext(old)[1].lower():
+            got = os.path.splitext(new)[1]
+            for f in (new, os.path.join(os.path.dirname(old), f"{name}.hdr")):
+                if os.path.exists(f):
+                    os.remove(f)
+            print(json.dumps({"id": rid, "result": "not kept", "user_agent": ua, "reason": f"{url or r['url']} returned a {got} file "
+                              f"and {local[0]} is a {os.path.splitext(old)[1]} file: give the address that file came from with --url"}))
+            continue
         sha = L.sha256(new)
         newest = lambda cs: max(enumerate(cs), key=lambda t: (t[1].get("fetched", ""), t[0]))[1]
-        latest = newest(caps)
-        asked = [c for c in caps if not c.get("how")]      # a copy a person saved may differ from what a request gets:
+        mine = lineage(caps, local[0]) if part else caps
+        latest = newest(mine)
+        asked = [c for c in mine if not c.get("how")]      # a copy a person saved may differ from what a request gets:
         base = {c["path"]: c for c in ([newest(asked)] if asked else []) + [latest]}.values()      # compare with the last fetch too
         same_bytes = any(sha == c["sha256"] for c in base)
         same_text = (not same_bytes and text_of(new) is not None
@@ -164,16 +208,18 @@ def main():
             hdr = os.path.join(os.path.dirname(old), f"{name}.hdr")
             if os.path.exists(hdr):
                 os.remove(hdr)
-            r["checked"] = L.TODAY
-            print(json.dumps({"id": rid, "result": "unchanged", "user_agent": ua,
+            if not part:                    # one file of several says nothing about the others
+                r["checked"] = L.TODAY
+            print(json.dumps({"id": rid, "result": "unchanged", "user_agent": ua, **({"file": local[0]} if part else {}),
                               "compared": "text (bytes differ)" if same_text else "bytes"}))
         else:
             rel = os.path.relpath(new, L.ROOT)
-            caps.append({"path": rel, "fetched": L.TODAY, "sha256": sha})
+            caps.append({"path": rel, "fetched": L.TODAY, "sha256": sha} | ({"of": local[0]} if part else {}))
+            pair = f" --from {os.path.basename(latest['path'])} --to {os.path.basename(rel)}" if part else ""
             changed.append({"id": rid, "result": "changed", "new_copy": rel, "previous": latest["path"], "user_agent": ua,
                             "note": "the text differs (or the format is compared by bytes); read the new copy before editing the record",
-                            "see": f"tools/q edits {rid}" if text_of(new) is not None and not rel.lower().endswith(DATA)
-                            else f"tools/q diff {rid}"})
+                            "see": f"tools/q edits {rid}{pair}" if text_of(new) is not None and not rel.lower().endswith(DATA)
+                            else f"tools/q diff {rid}{pair}"})
     L.write_jsonl(L.RECORDS, [L.ordered(r) for r in recs])
     captures.update()
     stale = PT.recheck([c["id"] for c in changed]) if changed else {}

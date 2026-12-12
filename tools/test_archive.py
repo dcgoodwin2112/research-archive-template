@@ -936,6 +936,43 @@ def test_recapture_compares_with_newest_copy_and_notices_a_revert(e):
     assert "STALE POINTS: 0" in e.run("points.py", "check")[1]
 
 
+def test_recapture_one_file_of_a_source_that_holds_several(e):
+    other = "<html><body><h1>Second file</h1><p>The quince limit is 7 percent of the batch.</p>" + "<p>more filler</p>" * 200 + "</body></html>"
+    e.add_verified()
+    e.write("sources/alpha--one/other.html", other)
+    recs = e.records()
+    recs[0]["local"].append({"path": "sources/alpha--one/other.html"})
+    e.set_records(recs)
+    e.run("captures.py", "update")
+    point(e)
+    point(e, quote="The quince limit is 7 percent of the batch.", text="The quince limit is 7 percent.")
+    res = recaptured(e.run("recapture.py", "one")[1])
+    assert "skipped" in res["result"] and "--file" in res["result"], res
+    e.page("other.html", other.replace("7 percent", "9 percent"))
+    e.page("other.txt", "plain text, long enough to be kept as a file " * 80)
+    res = recaptured(e.run("recapture.py", "one", "--file", "other.html", "--url", e.base + "other.txt")[1])
+    assert res["result"] == "not kept" and "--url" in res["reason"], res         # another format: a wrong address is no change
+    assert not [c for c in e.records()[0].get("captures", []) if c.get("of")] and not [f for f in os.listdir(e.path("sources/alpha--one")) if f.endswith(".txt")]
+    code, out = e.run("recapture.py", "one", "--file", "nothing-like-this")
+    assert code != 0 and "matches 0 saved files" in out, out
+    res = recaptured(e.run("recapture.py", "one", "--file", "other.html", "--url", e.base + "other.html")[1])
+    assert res["result"] == "changed" and res["points_gone"] == ["p002"] and "--from" in res["see"], res
+    cap = e.records()[0]["captures"][-1]
+    assert cap["of"] == "sources/alpha--one/other.html" , cap
+    pts = {p["id"]: p for p in (json.loads(l) for l in e.read("data/points.jsonl").split("\n") if l.strip())}
+    assert "gone_from" not in pts["p001"] and pts["p002"]["gone_from"] == cap["path"], pts    # the other file's point is untouched
+    res = recaptured(e.run("recapture.py", "one", "--file", "other.html", "--url", e.base + "other.html")[1])
+    assert res["result"] == "unchanged" and res["file"].endswith("other.html"), res
+    code, out = e.run("q", "edits", "one")
+    assert code == 0 and "{+9+}" in out and "marmalade" not in out, out
+    code, out = e.run("points.py", "requote", "p002", "--quote", "The quince limit is 9 percent of the batch.")
+    assert code == 0 and first_json(out)["path"] == cap["path"], out
+    code, out = e.run("points.py", "requote", "p001", "--quote", "The marmalade threshold is 42 percent.")
+    assert code == 0 and first_json(out)["path"] == "sources/alpha--one/page.html", out
+    assert "STALE POINTS: 0" in e.run("points.py", "check")[1]
+    assert e.run("check_records.py")[0] == 0
+
+
 def test_requote_and_keep_settle_a_stale_point(e):
     stale_setup(e)
     e.page("page.html", PAGE.replace("The marmalade threshold is 42 percent.", "For marmalade the limit is forty-two percent."))

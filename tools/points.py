@@ -175,6 +175,62 @@ def newest_copy(rec):
     return max(enumerate(caps), key=lambda t: (t[1].get("fetched", ""), t[0]))[1]["path"] if caps else None
 
 
+def lineages(rec):
+    """Copies of single files inside a source that holds several (recapture.py --file): [(newest path, [paths, oldest
+    first])], one per file that has a later copy. Empty for a source whose captures name no file in `of`."""
+    out = []
+    for root in dict.fromkeys(c["of"] for c in rec.get("captures", []) if c.get("of")):
+        caps = [c for c in rec["captures"] if c["path"] == root or c.get("of") == root]
+        paths = [c["path"] for _, c in sorted(enumerate(caps), key=lambda t: (t[1].get("fetched", ""), t[0]))]
+        out.append((paths[-1], paths if root in paths else [root] + paths))
+    return out
+
+
+def newest_for(rec, path):
+    """The newest copy of the file a point was quoted from: within that file's own copies when the source holds
+    several files, else the source's newest copy."""
+    for newest, paths in lineages(rec):
+        if path in paths:
+            return newest
+    return None if lineages(rec) else newest_copy(rec)
+
+
+def recheck_files(r, mine, worked, saved):
+    """recheck for a source whose later copies each belong to one of its files: a quoted point is tested only against
+    the newest copy of the file that held its quote; a point quoted from another file is left as it is."""
+    res = {"newest": "", "gone": [], "present": 0}
+    for newest, paths in lineages(r):
+        if newest == paths[0]:
+            continue
+        res["newest"] = newest
+        texts = source_texts({"local": [{"path": x} for x in paths]}, saved)
+        for p in worked:
+            now = result_on(p, r, newest, set(paths))
+            if now is None:
+                continue
+            if now == p["quote"]:
+                res["present"] += 1
+                p.pop("gone_from", None), p.pop("gone_on", None), p.pop("now", None)
+            else:
+                res["gone"].append(p["id"])
+                res.setdefault("results", {})[p["id"]] = {"was": p["quote"], "now": now}
+                if p.get("gone_from") != newest or p.get("now") != now:
+                    p.update(gone_from=newest, gone_on=L.TODAY, now=now)
+        if newest not in texts:             # not downloaded, or no extractor for the format: nothing can be said
+            continue
+        for p in mine:
+            q = norm(p["quote"])
+            if q in texts[newest]:
+                res["present"] += 1
+                if p.get("gone_from") in paths:
+                    p.pop("gone_from", None), p.pop("gone_on", None)
+            elif any(q in texts[x] for x in paths if x != newest and x in texts):
+                res["gone"].append(p["id"])
+                if p.get("gone_from") != newest:
+                    p.update(gone_from=newest, gone_on=L.TODAY)
+    return res if res["newest"] else None
+
+
 def is_stale(p):
     return bool(p.get("gone_from")) and not p.get("historical") and p.get("status") != "rejected"
 
@@ -199,6 +255,11 @@ def recheck(source_ids=None):
         newest = newest_copy(r)
         mine = [p for p in points if p["source_id"] == sid and p.get("status") != "rejected" and not p.get("compute")]
         worked = [p for p in points if p["source_id"] == sid and p.get("status") != "rejected" and p.get("compute")]
+        if lineages(r):
+            res = recheck_files(r, mine, worked, saved)
+            if res:
+                out[sid] = res
+            continue
         if not newest or newest in [i["path"] for i in r.get("local", [])]:     # no copy later than the original
             for p in mine + worked:
                 p.pop("gone_from", None), p.pop("gone_on", None), p.pop("now", None)
@@ -233,9 +294,10 @@ def recheck(source_ids=None):
     return out
 
 
-def on_newest(p, r, newest):
-    """A computed point's inputs with each file that has a later copy replaced by the newest one; None when none has."""
-    copies = {i["path"] for i in r.get("local", [])} | {c["path"] for c in r.get("captures", [])}
+def on_newest(p, r, newest, copies=None):
+    """A computed point's inputs with each file that has a later copy replaced by the newest one; None when none has.
+    `copies` limits the files replaced to the copies of one file, for a source that holds several."""
+    copies = copies or {i["path"] for i in r.get("local", [])} | {c["path"] for c in r.get("captures", [])}
     if len({i["path"] for i in p["compute"]["inputs"]} & copies) > 1:       # it compares copies with each other: nothing to move
         return None
     inputs = [{k: v for k, v in i.items() if k in ("table", "at", "header_row", "source")} | {"path": newest if i["path"] in copies else i["path"]}
@@ -244,9 +306,9 @@ def on_newest(p, r, newest):
                       and all(os.path.isfile(L.P(i["path"])) for i in inputs)) else None
 
 
-def result_on(p, r, newest):
+def result_on(p, r, newest, copies=None):
     """The text a computed point's query gives on the newest copy, or why it gives none; None when nothing can be said."""
-    inputs = on_newest(p, r, newest)
+    inputs = on_newest(p, r, newest, copies)
     if not inputs:
         return None
     try:
@@ -271,7 +333,13 @@ def cmd_recompute(a):
     for i in c["inputs"]:
         if not os.path.isfile(L.P(i["path"])):
             sys.exit(f"{i['path']} is not on this disk: fetch the saved copies first")
-    inputs = (newest and on_newest(p, r, newest)) or [{k: v for k, v in i.items() if k in ("table", "path", "at", "header_row", "source")} for i in c["inputs"]]
+    files = None
+    for last, paths in lineages(r):         # a source that holds several files: move only within the copies of the point's file
+        if {i["path"] for i in c["inputs"]} & set(paths):
+            newest, files = last, set(paths)
+    if lineages(r) and not files:
+        newest = None
+    inputs = (newest and on_newest(p, r, newest, files)) or [{k: v for k, v in i.items() if k in ("table", "path", "at", "header_row", "source")} for i in c["inputs"]]
     cols, rows = run_or_exit(inputs, c["sql"])
     if not T.solid(rows):
         sys.exit(f"the query now gives {T.render(cols, rows)}: no figure to record. Withdraw or reject the point, or keep it as history "
@@ -306,7 +374,7 @@ def cmd_requote(a):
         sys.exit(f"{a.id} is computed from data: it has no quotation to replace. To adopt what its query gives now, use "
                  "points.py recompute; to correct its statement, points.py reword")
     r = recs[p["source_id"]]
-    newest = newest_copy(r) or r["local"][0]["path"]
+    newest = (newest_for(r, p.get("gone_from") or p.get("path", "")) if lineages(r) else newest_copy(r)) or p.get("path") or r["local"][0]["path"]
     raws = source_texts({"local": [{"path": newest}]}, L.Saved(), raw=True)
     if not 12 <= len(norm(a.quote)) <= 600:
         sys.exit("quote must be 12 to 600 characters")
