@@ -12,7 +12,8 @@ Usage: python3 -I tools/review.py <id> [--verification verified|secondary|snippe
 - --verification verified sets `checked` to today.
 - --attach PATH: for a link-only record, store a copy a person saved by hand (for example from their own browser
   after the site refused the tools). The file is copied as bytes into sources/, the record gains `local` and a
-  capture marked as saved by hand, and its link-only reason is removed.
+  capture marked as saved by hand, and its link-only reason is removed. Add --agent-browser when an agent
+  drove the browser: the capture then says so.
 - --remove: take out a source added by mistake (a wrong address, the wrong page). Refused while a key point, fact
   or open question refers to it. The record and its rows in the capture manifest go; the saved files stay where
   they are unless --delete-files is given. A source that was right but is no longer wanted is better kept: its
@@ -62,6 +63,7 @@ def main():
     ap.add_argument("id")
     ap.add_argument("--verification", choices=L.VERIFICATION)
     ap.add_argument("--type", choices=cfg["types"])
+    ap.add_argument("--agent-browser", action="store_true", help="with --attach: the copy was saved from a browser an agent drove, not by a person")
     for f in ("title", "publisher", "date", "sort-date", "modified", "summary", "credibility-note", "attach"):
         ap.add_argument("--" + f)
     ap.add_argument("--theme", action="append")
@@ -109,7 +111,7 @@ def main():
         rel = os.path.relpath(L.copy_in(a.attach, dest), L.ROOT)
         r["local"] = [{"path": rel}]
         r.setdefault("captures", []).append({"path": rel, "fetched": L.TODAY, "sha256": L.sha256(L.P(rel)),
-                                             "how": "saved by hand; not fetched by this tool"})
+                                             "how": L.how_saved(a.agent_browser)})
         r.pop("link_only_reason", None)
     L.write_jsonl(L.RECORDS, [L.ordered(x) for x in recs])
     if a.attach:

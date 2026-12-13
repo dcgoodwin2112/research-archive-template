@@ -236,6 +236,15 @@ SCRIPTS = (".py", ".pyc", ".sh", ".bash", ".zsh", ".js", ".mjs", ".cjs", ".ts", 
            ".exe", ".dll", ".so", ".dylib", ".jar", ".app", ".scpt", ".vbs", ".wasm")
 
 
+HOW_HAND = "saved by hand; not fetched by this tool"
+HOW_AGENT = "saved from a browser an agent drove; not fetched by this tool"
+
+
+def how_saved(agent_browser):
+    """The label on a copy no request of the tools fetched: a person's own save, or a browser an agent drove."""
+    return HOW_AGENT if agent_browser else HOW_HAND
+
+
 def copy_in(src, dest_dir, stem="page"):
     """Copy a file a person saved by hand into a source directory (bytes only; nothing in it is run)."""
     e = os.path.splitext(src)[1].lower()

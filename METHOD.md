@@ -36,7 +36,7 @@ Many sites refuse automated requests. The tools make one request and stop; they 
 
 1. A person opens the page in their own browser and saves it (HTML or PDF).
 2. `python3 -I tools/review.py <id> --attach <file>` stores it for a link-only record; `add_source.py <url> --from-file <file>` creates the record and stores it in one step.
-3. The capture is marked "saved by hand", so readers know the tool did not fetch it.
+3. The capture is marked "saved by hand", so readers know the tool did not fetch it. An archive may also let an agent save such a page from a browser it drives, when a person asks and approves each download; that copy is stored with `--agent-browser` and marked "saved from a browser an agent drove". The agent stops at a CAPTCHA, challenge or login page.
 
 ## Source records (`data/sources.jsonl`)
 

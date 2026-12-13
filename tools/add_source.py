@@ -96,6 +96,7 @@ def main():
         ap.add_argument("--" + f)
     ap.add_argument("--no-fetch", metavar="REASON", help="record as link only without a request")
     ap.add_argument("--from-file", metavar="PATH", help="use a copy saved by hand instead of making a request")
+    ap.add_argument("--agent-browser", action="store_true", help="with --from-file: the copy was saved from a browser an agent drove")
     ap.add_argument("--same-url", help="record a second source at an address already held, stating what differs")
     ap.add_argument("--keep", action="store_true", help="record a 404 or 410 as link only instead of stopping")
     a = ap.parse_args()
@@ -165,7 +166,7 @@ def main():
             rec["local"] = [{"path": rel}]
             rec["captures"] = [{"path": rel, "fetched": L.TODAY, "sha256": L.sha256(path)}]
             if a.from_file:
-                rec["captures"][0]["how"] = "saved by hand; not fetched by this tool"
+                rec["captures"][0]["how"] = L.how_saved(a.agent_browser)
             if not a.title and rel.endswith(".html"):
                 t = _Title()
                 try:
@@ -177,7 +178,7 @@ def main():
                 if title:
                     rec["title"] = title
     rec["credibility_note"] = f"Added by tools/add_source.py on {L.TODAY}; not yet read." + (
-        " Copy saved by hand, not fetched by the tool." if a.from_file else "")
+        (" Copy saved from a browser an agent drove, not fetched by the tool." if a.agent_browser else " Copy saved by hand, not fetched by the tool.") if a.from_file else "")
     rec["summary"] = a.summary or "Not yet read."
     rec = L.ordered(rec)
     with open(L.RECORDS, "a", encoding="utf-8") as f:

@@ -100,7 +100,7 @@ def by_hand(args):
     new = os.path.join(os.path.dirname(old), name + ext)
     shutil.copyfile(src, new)
     rel = os.path.relpath(new, L.ROOT)
-    caps.append({"path": rel, "fetched": day, "sha256": sha, "how": "saved by hand; not fetched by this tool"})
+    caps.append({"path": rel, "fetched": day, "sha256": sha, "how": L.how_saved("--agent-browser" in args)})
     L.write_jsonl(L.RECORDS, [L.ordered(x) for x in recs])
     captures.update()
     stale = PT.recheck([r["id"]]).get(r["id"], {})

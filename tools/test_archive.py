@@ -385,6 +385,16 @@ def test_review_attach_turns_link_only_into_saved_copy(e):
     assert e.run("review.py", "refuses-rule", "--attach", e.path("download.html"))[0] != 0   # already has a copy
 
 
+def test_attach_from_agent_driven_browser_is_labelled(e):
+    e.run("add_source.py", "https://refuses.example.gov/rule", "--theme", "Beta theme", "--type", "government",
+          "--no-fetch", "HTTP 403 to curl")
+    e.write("download.html", PAGE)
+    code, out = e.run("review.py", "refuses-rule", "--attach", e.path("download.html"), "--agent-browser")
+    how = e.records()[0]["captures"][0]["how"]
+    assert code == 0 and how.startswith("saved from a browser an agent drove") and "by hand" not in how, out
+    assert e.run("check_records.py")[0] == 0 and e.run("captures.py", "verify")[0] == 0
+
+
 def test_saved_query_and_do_not_quote(e):
     e.add()
     assert '"id": "one"' in e.run("q", "saved", "unreviewed")[1]
