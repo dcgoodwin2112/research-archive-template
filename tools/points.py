@@ -34,8 +34,9 @@ Rules (add refuses, check reports):
   the source was published. Dated points make the timeline (tools/q timeline, index/timeline.md).
 - review --log FILE writes the check down for you: it appends a row to that verification log (creating the file
   with its table if needed) and stores the row reference in the point's check field, ready for a fact to cite.
-- review --status returned logs why a point's wording does not fit its evidence and leaves it unchecked; the point
-  carries the log row in `returned` until it is reworded, requoted, recomputed or reviewed again.
+- review --status returned logs why a point's wording does not fit its evidence and leaves it unchecked (a point that
+  was checked before becomes unchecked again); the point carries the log row in `returned` until it is reworded,
+  requoted, recomputed or reviewed again.
 - status is extracted (default), checked or rejected. checked needs checked_by, and it must differ from
   extracted_by: the reader who checks a point is not the one who wrote it.
 - When the copy is not downloaded, or no text could be extracted from it, the quote is reported as not
@@ -1006,9 +1007,19 @@ def cmd_review(a):
             cols, theirs = run_or_exit(inputs, a.sql)
             a.saw = f"computed: {p['quote']}; the checker's query gave {T.render(cols, theirs)}: {a.sql.strip()}"
         ref = p["returned"] = log_row(a.log, dict(p, checked_by=a.by), "returned for rewording: " + a.result, a.saw)
+        was_checked = p.get("status") == "checked"      # a later reader found the wording wrong: the earlier check no longer stands
+        if was_checked:
+            p["status"] = "extracted"
+            for k in ("checked_by", "check"):
+                p.pop(k, None)
+        facts = [f["id"] for f in L.read_jsonl(L.FACTS) if p["id"] in f.get("point_ids", [])] if was_checked else []
         save(points)
-        print(json.dumps({"id": p["id"], "result": "returned for rewording", "returned": ref,
-                          "note": "logged; the point stays unchecked until its extractor rewords it and it is checked again"},
+        note = "logged; the point stays unchecked until its extractor rewords it and it is checked again"
+        if was_checked:
+            note = "logged; the point was checked before and is unchecked again until its extractor rewords it and it is checked again"
+        if facts:
+            note += f". {', '.join(facts)} rest{'s' if len(facts) == 1 else ''} on it: add a corrected point, have it checked and put it in the fact"
+        print(json.dumps({"id": p["id"], "result": "returned for rewording", "returned": ref, "note": note},
                          ensure_ascii=False, indent=1))
         return
     c = p.get("compute")

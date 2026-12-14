@@ -1910,6 +1910,21 @@ def test_point_reword_review_saw_and_number_note(e):
     assert "--saw" in e.run("points.py", "review", "--help")[1]
 
 
+def test_returning_a_checked_point_unchecks_it(e):
+    e.add_verified()
+    point(e, text="The threshold is 42 percent.")
+    e.run("points.py", "review", "p001", "--status", "checked", "--by", "reader-b", "--log", "notes/v.md")
+    assert '"checked_by"' in e.read("data/points.jsonl")
+    e.run("facts.py", "add", "--section", "S", "--fact", "The threshold is 42 percent.", "--as-of", "2026", "--source", "one", "--point", "p001")
+    code, out = e.run("points.py", "review", "p001", "--status", "returned", "--by", "reader-c", "--log", "notes/v.md",
+                      "--result", "the copy says percent of hosts")
+    j = first_json(out)
+    assert code == 0 and j["result"] == "returned for rewording" and "unchecked again" in j["note"] and "f001 rests on it" in j["note"], out
+    pts = e.read("data/points.jsonl")
+    assert '"status": "extracted"' in pts and '"checked_by"' not in pts and '"returned"' in pts, pts
+    assert e.run("facts.py", "check")[0] != 0                   # a fact cannot rest on a point that is unchecked again
+
+
 def test_text_grep_phrase_context_headings_and_no_match(e):
     e.page("g.html", "<html><body><main><h2>Divergences from the standard</h2><p>First paragraph about storage rules for a cache.</p>"
            "<p>A cache MUST NOT store a response to a request.</p><p>It MUST NOT use that stored response later.</p>"
