@@ -1856,6 +1856,12 @@ def test_quote_matches_across_a_line_end_hyphen(e):
         assert code == 0, out
     assert point(e, quote="superseded in its entirety by NIST SP 900-63B-4.", text="Wrong number.", sid="hy")[0] != 0
     assert "POINT PROBLEMS: 0" in e.run("points.py", "check")[1]
+    e.page("two.txt", "The board met on Monday about jam.\n\nIt costs the library about 16 dollars a loan.\n")
+    e.add("two.txt", "tw")
+    assert point(e, quote="about jam. It costs the library", text="Statement about jam.", sid="tw")[0] == 0
+    words = re.search(r'--grep "([^"]+)"', e.run("q", "points", "--blind", "p003")[1]).group(1)
+    assert words == "about jam", words                                       # a quote across two paragraphs: words from the first
+    assert "about jam" in e.run("q", "text", "tw", "--grep", words)[1]
     e.page("t.html", "<html><body><main><table><tr><td>200, 206, 301</td><td>120m</td></tr></table>" + "<p>Padding sentence.</p>" * 150 + "</main></body></html>")
     e.add("t.html", "tb")
     assert point(e, quote="200, 206, 301 120m", text="Cached for 120m.", sid="tb")[0] == 0     # with or without the cell bar

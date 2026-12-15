@@ -452,6 +452,24 @@ def edits(a):
     print(text)
 
 
+def grep_words(p):
+    """Up to six of the quote's first plain words, as many as one paragraph of the saved text holds: a quote that runs
+    across two paragraphs finds nothing with --grep when given words from both."""
+    words = re.findall(r"\w+", p["quote"])[:6]           # plain words: punctuation in a quote may sit differently in the text
+    try:
+        db = connect()
+        paras = [t.lower() for (t,) in db.execute(
+            "SELECT f.text FROM docs d JOIN docs_fts f ON f.rowid = d.id WHERE d.kind = 'source-copy' "
+            "AND d.path IN (SELECT path FROM captures WHERE source_id = ?)", (p["source_id"],))
+            for t in t.split("\n\n")]
+    except (sqlite3.Error, SystemExit):
+        return words
+    for k in range(len(words), 1, -1):
+        if any(all(re.search(r"(?<!\w)" + re.escape(w.lower()), t) for w in words[:k]) for t in paras):
+            return words[:k]
+    return words
+
+
 def blind(pid):
     """What a checker of a computed point may see before writing their own query."""
     p = next((x for x in L.read_jsonl(L.POINTS) if x["id"] == pid), None)
@@ -459,7 +477,7 @@ def blind(pid):
         sys.exit(f"no point {pid!r}")
     log = f"notes/verification-{L.TODAY[:7]}.md"
     if not p.get("compute"):                # a quoted point: the checker reads the words in their place
-        words = " ".join(re.findall(r"\w+", p["quote"])[:6])     # plain words: punctuation in a quote may sit differently in the text
+        words = " ".join(grep_words(p))
         return print("\n".join([
             f"Point {pid} ({p['status']}), source {p['source_id']}, extracted by {p.get('extracted_by', 'unnamed')}.",
             f"Statement: {p['point']}" + (f" (date of what it describes: {p['date']})" if p.get("date") else ""),
