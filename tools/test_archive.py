@@ -2165,7 +2165,8 @@ def test_pdf_running_headers_are_dropped_and_versions_in_names_pass_the_report_c
     alike = X.pages_text("\x0c".join(f"Slide {n}\n\nSlide {n}" for n in range(1, 9)))
     assert "# Page 8\n\nSlide 8" in alike, alike[-60:]                     # a page is never emptied
     t = X.pages_text(raw)
-    assert "Drucksache" not in t and "Wahlperiode" not in t and "– 3 –" not in t, t[:300]
+    assert t.count("Drucksache") == 1 and "Wahlperiode" not in t and "– 3 –" not in t, t[:300]   # page 1 keeps its header
+    assert t.index("Drucksache") < t.index("Apple is the subject") and "Footer note 1" not in t, t[:300]
     assert "# Page 3\n\nQuince is the subject of page 3.\nQuince keeps well." in t and "Footer note 3" not in t, t[:300]
     fruit = ["Quince", "Medlar", "Damson", "Sloe", "Rowan", "Bullace"]
     foot = X.pages_text("\x0c".join(f"{fruit[n % 6]} keeps well.\n\n{fruit[(n + 2) % 6]} is the subject of a longer line, different on each side of the sheet {n * 37}.\n\n"

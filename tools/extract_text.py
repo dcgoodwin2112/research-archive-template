@@ -32,7 +32,7 @@ from html.parser import HTMLParser
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lib as L
 
-VERSION = 22
+VERSION = 23
 CACHE = L.P("data", "cache", "text")
 TEXT_EXT = {".html": "html", ".htm": "html", ".xml": "html", ".pdf": "pdf", ".txt": "text", ".md": "text", ".rst": "text",
             ".json": "text", ".csv": "text", ".patch": "text", ".diff": "text",
@@ -482,7 +482,8 @@ def pdf_tool():
 
 def strip_running(pages):
     """Drop running headers and footers: short lines among a page's first or last three that recur, digits aside,
-    on at least two pages in five (left and right pages often alternate)."""
+    on at least two pages in five (left and right pages often alternate). The first page keeps its header: there it
+    names the document (a bill number, a report title) and may be the only place that does."""
     full = [p for p in pages if p]
     if len(full) < 5:
         return pages
@@ -494,10 +495,10 @@ def strip_running(pages):
         for k in {key(l) for l in lines[:3] + lines[-3:] if short(l)}:
             seen[k] = seen.get(k, 0) + 1
     common = {k for k, n in seen.items() if n >= 0.4 * len(full)}
-    out = []
-    for p in pages:
+    out, first = [], pages.index(full[0])
+    for i, p in enumerate(pages):
         lines = p.split("\n")
-        for end in (0, -1):
+        for end in ((-1,) if i == first else (0, -1)):
             for _ in range(3):
                 while lines and not lines[end].strip():
                     lines.pop(end)
