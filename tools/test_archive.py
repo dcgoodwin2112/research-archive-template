@@ -1880,6 +1880,7 @@ def test_point_reword_review_saw_and_number_note(e):
     buf = io.StringIO()
     with contextlib.redirect_stderr(buf):                       # a table row: two figures side by side, not one grouped number
         PT.figure_note({"point": "The vote was 308 to 117 under 15 U.S.C. 260a.", "quote": "Totals 308 117 0 6"})
+        PT.figure_note({"point": "Public Act 25-9 (SB 1234), like Pub. L. 118-5 and HB 77, set it.", "quote": "It was set."})
     assert buf.getvalue() == "", buf.getvalue()
     assert PT.where("Second post", "# Feed\n\n## First post\n\nBody one.\n\n## Second post\n\nBody two.") .endswith("Second post")
     e.run("points.py", "review", "p001", "--status", "checked", "--by", "reader-b", "--log", "notes/v.md",
