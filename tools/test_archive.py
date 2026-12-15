@@ -1896,8 +1896,8 @@ def test_point_reword_review_saw_and_number_note(e):
     code, out = e.run("points.py", "review", "p001", "--status", "returned", "--by", "reader-b")
     assert code != 0 and "needs --log and --result" in out, out                              # a return says why, in the log
     code, out = e.run("points.py", "review", "p001", "--status", "returned", "--by", "reader-b", "--log", "notes/v.md", "--result", "the copy says percent of hosts")
-    assert code == 0 and first_json(out)["result"] == "returned for rewording", out          # logged, not decided
-    assert "returned for rewording: the copy says percent of hosts (point p001, checked by reader-b)" in e.read("notes/v.md")
+    assert code == 0 and first_json(out)["result"] == "returned for rewording" and first_json(out)["status"] == "extracted", out   # logged, not decided
+    assert "returned for rewording: the copy says percent of hosts (point p001, returned by reader-b)" in e.read("notes/v.md")
     before = e.read("notes/v.md")                                                # the same return, sent again, writes no second row
     code, out = e.run("points.py", "review", "p001", "--status", "returned", "--by", "reader-b", "--log", "notes/v.md", "--result", "the copy says percent of hosts")
     assert code == 0 and "already_recorded" in out and e.read("notes/v.md") == before, out

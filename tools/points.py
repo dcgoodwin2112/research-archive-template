@@ -959,7 +959,7 @@ def log_row(path, p, result, saw=None):
     seen = esc(saw) if saw else f"\"{esc(p['quote'])}\""          # the stored quote is verbatim; what a checker adds is their account
     with open(full, "a", encoding="utf-8") as f:
         f.write(("" if text.endswith("\n") else "\n") + f"| {n} | {esc(p['point'])} | {p['source_id']} | {seen} | "
-                f"{esc(result)} (point {p['id']}, checked by {esc(p.get('checked_by', ''))}) |\n")
+                f"{esc(result)} (point {p['id']}, {'returned' if result.startswith('returned') else 'checked'} by {esc(p.get('checked_by', ''))}) |\n")
     return f"{rel} #{n}"
 
 
@@ -1020,7 +1020,7 @@ def cmd_review(a):
             note = "logged; the point was checked before and is unchecked again until its extractor rewords it and it is checked again"
         if facts:
             note += f". {', '.join(facts)} rest{'s' if len(facts) == 1 else ''} on it: add a corrected point, have it checked and put it in the fact"
-        print(json.dumps({"id": p["id"], "result": "returned for rewording", "returned": ref, "note": note},
+        print(json.dumps({"id": p["id"], "status": p["status"], "result": "returned for rewording", "returned": ref, "note": note},
                          ensure_ascii=False, indent=1))
         return
     c = p.get("compute")
