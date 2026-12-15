@@ -123,7 +123,7 @@ def check_page(path, ev):
                 warn.append(f"{rel}: {i} is not checked yet")
             if PT.is_stale(p):
                 warn.append(f"{rel}: {i} is stale (its quotation is gone from the newest copy)")
-            if i in disputed:
+            if i in disputed and not all(set(disputed[i]) & set(cited(b)) for b in said[i]):   # a paragraph citing the conflict reports it
                 warn.append(f"{rel}: {i} is in open conflict {', '.join(disputed[i])}")
         elif i[0] == "f":
             f = facts[i]

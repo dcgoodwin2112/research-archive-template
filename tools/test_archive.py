@@ -1083,6 +1083,15 @@ def test_topic_page_rejects_unknown_ids_and_warns_when_evidence_shifts(e):
     assert code == 1 and "cites p002, a rejected point" in out, out
 
 
+def test_topic_paragraph_citing_the_conflict_itself_is_not_warned(e):
+    topic_setup(e)
+    e.run("points.py", "conflict", "p001", "p002", "--about", "which figure")
+    e.write("topics/t.md", "# T\n\nOne reading [p001].\n")
+    assert "p001 is in open conflict c001" in e.run("topics.py", "check")[1]
+    e.write("topics/t.md", "# T\n\nThe sources disagree [p001, p002, c001].\n")
+    assert "open conflict" not in e.run("topics.py", "check")[1]
+
+
 def test_topic_draft_show_and_brief(e):
     topic_setup(e)
     e.run("points.py", "review", "p002", "--status", "checked", "--by", "reader-b")
