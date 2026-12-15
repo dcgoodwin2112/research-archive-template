@@ -23,6 +23,8 @@ Rules (the commands refuse, check reports):
   there is no mark), and are never stored.
 - revise corrects a record: the old text is kept in "was", and a dropped party's mark moves to "history". A duty
   that changed (a new deadline in a new memo) is a new record; close the old one with the reason.
+- Party names (--applies-to, --set-by, mark) are codes from archive.json "parties" and "party_groups" once it lists
+  any; before that, any name without a comma.
 - A due date worked out from the text ("within 90 days") is recorded as computed, with the working in --due-note.
 """
 import argparse, calendar, copy, datetime, json, os, re, sys
@@ -261,7 +263,8 @@ def main():
     s.add_argument("--kind", required=True, choices=KINDS); s.add_argument("--text", required=True)
     s.add_argument("--point", action="append", required=True)
     s.add_argument("--applies-to", action="append", required=True, help="party codes or group names, comma-separated")
-    s.add_argument("--set-by"); s.add_argument("--theme")
+    s.add_argument("--set-by", help="the party that set the duty; a party code once archive.json lists parties")
+    s.add_argument("--theme")
     s.add_argument("--due"); s.add_argument("--due-basis", choices=BASIS); s.add_argument("--due-note")
     s = sub.add_parser("mark"); s.add_argument("id"); s.add_argument("party")
     s.add_argument("--state", required=True, choices=STATES); s.add_argument("--point"); s.add_argument("--searched")

@@ -61,6 +61,8 @@ Record and fact fields: `METHOD.md`.
 python3 -I tools/add_source.py <url> --theme "<theme name>" --type <type> --batch <name>
 ```
 
+Quote the address (`'https://example.org/page?id=7'`): an unquoted `?` or `&` is read by the shell. An address already held is refused before any request.
+
 1. The tool saves one copy, appends a record marked `unreviewed` and updates the manifest. A 404, a 410 or a request that fails outright writes no record: check the address (`--keep` records it anyway). The output gives `text_chars`, the amount of readable text; a warning there means the page is built by scripts or is not a text format, so ask the person for a browser-saved copy or read the file another way.
 2. Read the copy with `tools/q text <id>`.
 3. Record what you read:
@@ -108,6 +110,7 @@ tools/q data <id> --sql "SELECT count(*) AS n FROM t"
 python3 -I tools/points.py compute <id> --point "One statement." --sql "SELECT ..." --by <your name or role>
 ```
 
+- Save the dataset's own column definitions (a data dictionary, a codebook, the publisher's field list) as a source too, and quote what a column means from it: the checker is told to take a column's meaning from that documentation, not from its name.
 - The query is one read-only `SELECT` over the source's own files. One file is table `t`; `--file <part of its name>` picks one of several; `--at` names the rows inside a JSON file or the sheet of a workbook, with `--header-row N` when its column names are not on row 1; `--table name=<file>` (repeatable) joins several, and `--table name=@other-source-id/<file>` brings in a file of another source (an earlier run of the same measurement kept as its own dataset). `tools/q data`, `compute` and the checker's `review` take the same options.
 - Every number in the statement must be in the result, in a filter of the query (`status = 403`) or be `--date`: round in the query, select each count you state, and name every column (`AS share`). Say what a figure is a share or count of, as the data defines it, and read the warnings about text written like numbers. Rules and limits: `METHOD.md`, "Computed points".
 - The checker runs `tools/q points --blind <point-id>` (it works for quoted points too), writes their own query and confirms with `python3 -I tools/points.py review <point-id> --status checked --by <name> --sql "SELECT ..." --log notes/verification-<round>.md`. Give a checking agent the point ids, that command and the log file's name, nothing else.
@@ -161,7 +164,7 @@ tools/q grid --md
 ```
 
 - `--point` is the key point that states the duty; record it from the source first. `--kind commitment` is one party's own promise: quote words that say it will or intends to do the thing, not a request, a proposal or an option, and word the text no more strongly ("says it intends to").
-- `--applies-to` takes party codes and group names from `archive.json` (`parties`, `party_groups`), separated by commas. A date you worked out from the text ("within 90 days of issue") is `--due-basis computed --due-note "the working"` and prints with `~`.
+- `--applies-to` takes party codes and group names from `archive.json` (`parties`, `party_groups`), separated by commas; `--set-by` (who set the duty) is a party code too, so list the body that set it as a party. A date you worked out from the text ("within 90 days of issue") is `--due-basis computed --due-note "the working"` and prints with `~`.
 - States: `met` (you hold or measured the thing itself), `claimed` (the party says so), `not-met` (evidence that it has not), `not-found` (you looked; say where). The first three need a key point about that party; until it is checked the cell shows `?` and is a lead. Never mark from memory, and never mark `met` on the party's word.
 - A closed record takes no marks (`reopen` first) and leaves `tools/q grid` (`--all` shows it).
 - "Overdue" and "no evidence" are worked out when read, never stored: `tools/q requirements --overdue`, `tools/q changes`.
