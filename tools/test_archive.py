@@ -3239,6 +3239,10 @@ def test_search_log_records_what_was_looked_for_and_supports_an_absence(e):
                       "--results", "0", "--relevant", "0", "--url", e.base + "small.html", "--fetch")
     assert code == 0 and "results page not saved: HTTP 200 with a page under 2 KB" in first_json(out)["row"]["note"], out   # recorded, not retried
     assert os.path.isfile(e.path("sources/own--search-permits/searches.csv"))
+    e.run("search_log.py", "new", "hops", "--question", "q")
+    code, out = e.run("search_log.py", "add", "hops", "--where", "w", "--query", "q", "--results", "0", "--relevant", "0",
+                      "--url", e.base + "status/307", "--fetch")
+    assert code == 0 and "HTTP 307" in out and "no Location header" in out, out                          # a redirect curl could not follow
     assert e.run("search_log.py", "add", "permits", "--where", "w", "--query", "q", "--results", "1", "--relevant", "2")[0] != 0
     e.write("saved.html", "<html><title>Results</title><body>No results for permit.</body></html>")
     code, out = e.run("search_log.py", "add", "permits", "--where", "a search engine, in a browser", "--query", "board marmalade permit",

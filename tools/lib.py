@@ -185,6 +185,8 @@ def fetch(url, dest_dir, stem="page"):
     reason = None
     if p.returncode != 0:
         reason = f"request failed on {TODAY} ({p.stderr.strip()[:120]})"
+    elif status.startswith("3"):                         # -L follows any redirect that names its address
+        reason = f"HTTP {status} on {TODAY} to curl's own User-Agent: a redirect with no address to follow (no Location header)"
     elif status != "200":
         reason = f"HTTP {status} on {TODAY} to curl's own User-Agent"
     elif os.path.getsize(body) == 0:
