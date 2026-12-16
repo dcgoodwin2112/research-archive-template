@@ -278,7 +278,7 @@ Each coder works from `coding.py sheet` alone. `coding.py check` (part of `tools
 
 ## Facts audits
 
-An audit (`tools/audit.py`; `sources/own--audit-<name>/`) rereads facts against the saved copies. `facts.csv` holds each audited fact as worded that day; `verdicts.csv` holds one row per fact and auditor: `verdict` (`ok`, `minor`, `major`), `finding`, `saw`, `date`. An auditor may not be the extractor or checker of a point the fact rests on, and works from `audit.py sheet`, which withholds the points' wording and the earlier checks. A finding is a lead until the fact's author confirms it against the copy. Counts from `verdicts.csv` are computed points. `audit.py check` is part of `tools/check.sh`.
+An audit (`tools/audit.py`; `sources/own--audit-<name>/`) rereads facts against the saved copies. `facts.csv` holds each audited fact as worded that day; `verdicts.csv` holds one row per fact and auditor: `verdict` (`ok`, `minor`, `major`), `finding`, `saw`, `note`, `date`. An auditor may not be the extractor or checker of a point the fact rests on, and works from `audit.py sheet`, which withholds the points' wording and the earlier checks. A finding is a lead until the fact's author confirms it against the copy. Counts from `verdicts.csv` are computed points. `audit.py check` is part of `tools/check.sh`.
 
 ## Absences
 

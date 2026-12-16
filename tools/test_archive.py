@@ -3455,11 +3455,11 @@ def test_facts_audit_briefs_a_new_reader_and_keeps_the_verdicts(e):
     assert au("verdict", "r1", "f002", "--auditor", "reader-c", "--verdict", "minor")[0] != 0                      # a finding is needed
     assert au("verdict", "r1", "f009", "--auditor", "reader-c", "--verdict", "ok")[0] != 0
     assert au("register", "r1", "--theme", "Alpha theme", "--type", "government")[0] != 0                          # not all judged
-    assert first_json(au("verdict", "r1", "f001", "--auditor", "reader-c", "--verdict", "ok")[1])["judged"] == 1
+    assert first_json(au("verdict", "r1", "f001", "--auditor", "reader-c", "--verdict", "ok", "--note", "Clear.")[1])["your_verdicts"] == 1
     code, out = au("verdict", "r1", "f002", "--auditor", "reader-c", "--verdict", "major", "--finding", "x")
     code, out = au("verdict", "r1", "f002", "--auditor", "reader-c", "--verdict", "minor", "--finding", "The page gives 42 percent, not about 42.",
                    "--saw", "The marmalade threshold is 42 percent.")
-    assert code == 0 and first_json(out)["judged"] == 2 and e.read("sources/own--audit-r1/verdicts.csv").count("\n") == 3, out   # replaced, not doubled
+    assert code == 0 and first_json(out)["your_verdicts"] == 2 and e.read("sources/own--audit-r1/verdicts.csv").count("\n") == 3, out   # replaced, not doubled
     assert "Facts to audit (0)" in au("sheet", "r1", "--auditor", "reader-c")[1]
     out = au("show", "r1")[1]
     assert "f002 MINOR (reader-c" in out and "fact unchanged" in out and "judged 2, ok 1, minor 1, major 0 | findings not yet acted on: 1" in out, out
