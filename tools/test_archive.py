@@ -682,6 +682,91 @@ def test_html_text_furniture_classes_tables_and_heading_links(e):
     assert "## Limits\n" in t and "Date | Value\n" in t and "2016-12-31 | 37" in t and "Kept: the class only resembles" in t, t
 
 
+PROSE = "<p>" + "The board set the quince levy at four cents a crate after hearing growers in March. " * 16 + "</p>"
+HEADS = ["Board extends the medlar season by two weeks", "Growers ask for a second inspection station",
+         "New rules for cider presses take effect in June", "Survey finds orchard acreage steady this year"]
+
+
+def heads(n=4, href="/news/"):
+    return "".join(f"<li><a href='{href}{i}'>{HEADS[i % 4]}</a></li>" for i in range(n))
+
+
+def test_html_text_drops_link_lists_its_class_names_beside_running_text(e):
+    page = ("<html><body><main><h1>Levy</h1>" + PROSE +
+            f"<h2>Recent</h2><div class='recent-posts'>" + "".join(f"<h4><a href='/p{i}'>{h}</a></h4><span>May {i + 1}</span>" for i, h in enumerate(HEADS)) + "</div>"
+            f"<div class='featured-news'><h2>Featured News</h2><ul>{heads()}</ul></div>"
+            "<ul class='social-icons'><li><a href='/fb'>Facebook</a></li><li><a href='/x'>X</a></li><li><a href='/m'>Email</a></li></ul>"
+            "<ul class='menu nav'>" + "".join(f"<li><a href='/s{i}'>Section {i}</a></li>" for i in range(6)) + "</ul>"
+            "<div class='related-links'><h2>Previous versions</h2><ul>" + "".join(f"<li><a href='/v{i}'>Levy rule 202{i}: effective March 1 (replaced)</a></li>" for i in range(4)) + "</ul></div>"
+            "<div class='related'><ul>" + "".join(f"<li><a href='/tag/t{i}'>Orchard policy topic {i} for growers</a></li>" for i in range(4)) + "</ul></div>"
+            "<div class='post-tags'><a href='/x/a'>Quince</a> <a href='/x/b'>Medlar</a> <a href='/x/c'>Levy</a></div>"
+            "<ol class='related'>" + "".join(f"<li>Report {i}. <a href='https://example.org/r{i}'>https://example.org/r{i}</a></li>" for i in range(4)) + "</ol>"
+            "<ul class='toc nav'><li><a href='#a'>Levy</a></li><li><a href='#b'>Rates</a></li><li><a href='#c'>Appeals</a></li></ul>"
+            "</main></body></html>")
+    t = X.html_text(page.encode())
+    for gone in ("## Recent", "May 1", "Featured News", "Facebook", "Section 3"):
+        assert gone not in t, (gone, t)
+    assert HEADS[0] not in t, t                                                          # headlines under recent and featured lists
+    for kept in ("Previous versions", "effective March 1", "Orchard policy topic", "Medlar",   # a heading of its own; tags; topics
+                 "https://example.org/r2", "Rates", "four cents a crate"):                     # addresses written out; an in-page contents list
+        assert kept in t, (kept, t)
+    hub = ("<html><body><main><h1>Services</h1><p>Pick a service.</p><ul class='menu'>"
+           + "".join(f"<li><a href='/s{i}'>Service {i}</a></li>" for i in range(30)) + "</ul></main></body></html>")
+    assert "Service 29" in X.html_text(hub.encode())                                     # a page whose content is links keeps them
+    short = f"<html><body><main><h1>Levy</h1><p>The levy is four cents.</p><div class='related'><ul>{heads()}</ul></div></main></body></html>"
+    assert HEADS[2] in X.html_text(short.encode())                                       # no running text beside it: kept
+
+
+def test_html_text_drops_link_lists_beside_the_article_but_not_tables(e):
+    cards = "".join(f"<a href='/c{i}'><p>{'A summary of another story about the orchard board and its levy. ' * 4}</p></a>" for i in range(14))
+    page = (f"<html><body><main><article><h1>Levy</h1>{PROSE * 4}</article><div class='top-stories'><ul>{heads()}</ul></div>"
+            f"<div class='wrap'>{cards}</div>"
+            "<table><tr><th>File</th><th>Changed</th></tr>" + "".join(f"<tr><td><a href='/f{i}'>file{i}.txt</a></td><td><a href='/c{i}'>fix</a></td></tr>" for i in range(4)) + "</table>"
+            "</main></body></html>")
+    t = X.html_text(page.encode())
+    assert HEADS[1] not in t and "A summary of another story" not in t and "four cents" in t, t[-400:]
+    assert "file3.txt" in t, t[-300:]                                                    # a table with header cells is data
+    assert X.html_left_out(page.encode()) == 0                                           # a dropped block is not text left out
+    listing = ("<html><body><main><h1>News</h1>" + "".join(f"<article><h2>{h}</h2><p>{'Story text. ' * 20}</p></article>" for h in HEADS)
+               + "<div class='count'><a href='/a'>Newest</a> <a href='/b'>Oldest</a> <a href='/c'>A-Z</a> Showing 35 results sorted</div></main></body></html>")
+    assert "Showing 35 results" in X.html_text(listing.encode())                         # teasers, none the page's article: nothing beside it goes
+
+
+def test_html_text_drops_sign_up_boxes_and_hidden_paywalls(e):
+    page = ("<html><body><main><h1>Levy</h1><div class='paywall-gate'><p>Lede: the board met on Tuesday.</p></div>" + PROSE +
+            "<div class='newsletter-signup'><p>Get the orchard newsletter.</p><input type='email' name='email' placeholder='Email'/><button>Sign up</button></div>"
+            "<form class='x'><label>Comment</label><textarea></textarea><input type='text' name='your-email'></form>"
+            "<div class='d-none' id='paywall'><p>You've read 3 of 3 free articles.</p></div>"
+            "<div class='paywall'><p>Continue reading this post with a paid plan.</p><button>Upgrade</button></div>"
+            "<div class='subscribe-box'><p>Already have access? Log in.</p><input type='email' name='email'><input type='password' name='pw'></div>"
+            "</main></body></html>")
+    t = X.html_text(page.encode())
+    for gone in ("orchard newsletter", "Comment", "free articles"):
+        assert gone not in t, (gone, t)
+    for kept in ("Lede: the board met", "Continue reading this post", "Already have access"):    # a visible paywall or sign-in says the copy is cut
+        assert kept in t, (kept, t)
+
+
+def test_html_text_drops_a_footer_of_links_on_a_page_without_main(e):
+    body = "<div class='content'><h1>Levy</h1>" + PROSE * 2 + "<div class='box-footer'>Editorial note: see the list of sections <a href='/l'>affected</a>.</div></div>"
+    page = f"<html><body>{body}<div id='footer'><a href='/a'>About</a> <a href='/p'>Privacy</a> <a href='/c'>Contact</a> Copyright the orchard board</div></body></html>"
+    t = X.html_text(page.encode())
+    assert "Privacy" not in t and "Copyright the orchard board" not in t and "Editorial note" in t, t[-300:]
+    block = ("<html><body><h1>Access denied</h1><p>The site owner has blocked your request.</p><div class='cf-footer'>Ray ID: 8f1 "
+             "<a href='/1'>Your IP</a> <a href='/2'>Performance</a> <a href='/3'>security</a> by the provider</div></body></html>")
+    assert "Ray ID: 8f1" in X.html_text(block.encode())                                  # a short page keeps its footer
+
+
+def test_html_text_drop_ends_where_its_block_ends(e):
+    menu = "<header><nav><div class='mega-menu'>" + "".join(f"<a href='/m{i}'>Topic {i}</a>" for i in range(20)) + "</nav></header>"   # div never closed
+    page = f"<html><body>{menu}<main><h1>Levy</h1>{PROSE}<div class='related'><ul>{heads()}</ul></div><p>After the list.</p></main></body></html>"
+    t = X.html_text(page.encode())
+    assert "four cents a crate" in t and "After the list." in t and HEADS[0] not in t and "Topic 3" not in t, t[:300]
+    plan = X._Plan()
+    plan.feed(page)
+    assert not any(r["tag"] == "div" and "mega" in r["words"] for r in plan.regions if r["n"] in plan.drops())   # extent unknown: kept back
+
+
 def test_more_text_formats_are_searchable(e):
     e.page("data.json", json.dumps({"note": "the kumquat allowance is listed here", "pad": "x" * 3000}))
     e.page("spec.rst", "Quince specification\n====================\n\nThe quince limit applies.\n" + "pad " * 800)

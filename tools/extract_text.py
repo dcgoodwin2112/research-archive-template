@@ -9,7 +9,14 @@ chosen text leaves out 3,000 or more characters of long paragraphs found elsewhe
 half its own length, the next wider version is used instead. A note, warning, example or
 methodology box inside the content is kept, whether an <aside> or a section with role=complementary. An alert or
 notice box outside the main content (role=alert or status, or a class such as usa-alert or notice: "This document
-has been archived") is put before it when it holds 40 or more characters the text lacks. Headings become Markdown heading lines, so text
+has been archived") is put before it when it holds 40 or more characters the text lacks. A first pass (_Plan) also
+drops blocks that two structural signals mark as furniture, wherever they sit: a list of links whose class names it a
+menu, share row or related/featured list (short links for a menu, headline-length ones for a list), set beside running
+text; a list of links beside the one <article> that holds most of <main>; a sign-up box (newsletter class with a form
+control, or a form with an e-mail field); a paywall box that is hidden; a footer-classed block of links at the end of a
+page with no main region; and a short heading just before a dropped block. A block that holds the <h1>, <main> or a
+table with header cells, half or more of its region's text, a heading that shares no word with its class ("Previous
+versions" in a related-links box), tags, topics or authors, or a sign-in form is kept. Headings become Markdown heading lines, so text
 can be split and cited by section. If the result is nearly empty the furniture is kept after all. Two sections may
 follow the text (page_data): "Page metadata", the dates in <meta> tags and JSON-LD and the JSON-LD author and publisher;
 and, on a page with little text of its own, "Page data", the text values held in its inline scripts.
@@ -32,7 +39,7 @@ from html.parser import HTMLParser
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lib as L
 
-VERSION = 23
+VERSION = 24
 CACHE = L.P("data", "cache", "text")
 TEXT_EXT = {".html": "html", ".htm": "html", ".xml": "html", ".pdf": "pdf", ".txt": "text", ".md": "text", ".rst": "text",
             ".json": "text", ".csv": "text", ".patch": "text", ".diff": "text",
@@ -72,14 +79,225 @@ def _names(mark):
     return {mark, mark.split("-module--")[0], mark.split("__")[0].split("_")[0]}
 
 
+# Blocks dropped by a first pass over the page (_Plan). Each rule needs two signals; a word in a class, id or
+# aria-label is weak evidence and is never enough alone.
+RULES = {"links", "beside-article", "signup", "footer"}
+_REGION = {"div", "section", "ul", "ol", "dl", "table", "p", "header", "footer", "form", "span"}
+_NAVS = {"nav", "navbar", "navigation", "menu", "menus", "submenu", "breadcrumb", "breadcrumbs", "toolbar", "pagination",
+         "pager", "quicklinks", "footer", "share", "sharing", "social", "follow"}
+_LINKLIST = {"widget", "widgets", "related", "recent", "featured", "popular", "trending", "latest", "promo", "promos",
+             "promotion", "sponsor", "sponsored", "ad", "ads", "advert", "advertisement", "masthead", "more",
+             "newsletter", "cta", "recommended", "recommendations", "explore"}
+_TEASERS = {"related", "recommended", "recommendations", "popular", "trending"}   # titles linked, summaries not
+_FOOTER = {"footer", "colophon"}
+_SIGNUP = {"newsletter", "newsletters", "subscribe", "subscription", "subscriptions", "signup"}
+_PAYWALL = {"paywall", "regwall"}       # dropped only when hidden: a visible one says the copy is cut short
+_HIDDEN_CLASS = {"d-none", "hidden", "is-hidden", "hide"}
+_TAGS = {"tag", "tags", "topic", "topics", "category", "categories", "keyword", "keywords", "taxonomy", "byline", "author", "authors"}
+_TAG_HREF = re.compile(r"[/?&](tags?|topics?|categor(y|ies)|keywords?|subjects?|authors?|people)[/=]", re.I)
+_URLISH = re.compile(r"\s*(https?://|www\.)\S+\s*$")
+
+
+def _words(a, whole=False):
+    """Words of an element's class, id and aria-label, camelCase split: "WidgetRelatedStories" gives widget, related,
+    stories. Of a class name written block__element--modifier only the block counts unless whole:
+    "card-carousel__wrap--dark-nav" is a carousel, not a nav."""
+    s = " ".join([c if whole else re.split(r"__|--", c)[0] for c in (a.get("class") or "").split()]
+                 + [a.get("id") or "", a.get("aria-label") or ""])
+    return set(re.split(r"[^a-z0-9]+", re.sub(r"([a-z])([A-Z])", r"\1 \2", s).lower())) - {""}
+
+
+def _titled(r):
+    """False when a block has a heading of its own that shares no word with its class and id: "Previous versions"
+    in a block classed related-links is content; "Featured News" in one classed featured-news is a list of links."""
+    if not r["title"]:
+        return True
+    said = {w[:4] for w in re.findall(r"\w+", r["title"].lower()) if len(w) >= 3}
+    return bool(said & {w[:4] for w in r["all"] if len(w) >= 3})
+
+
+class _Plan(HTMLParser):
+    """First pass: measures each block (text, text inside links, links, what it holds) and picks blocks to drop, by
+    the ordinal of their start tag; _Text skips those like furniture. A block's extent is counted as _Text counts it
+    (its own tag's nesting), and a block never closed is never dropped."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.n, self.e, self.regions, self.open, self.link, self.hard, self.total, self.linked = 0, 0, [], [], 0, 0, 0, 0
+        self.inh, self.hcur = 0, None   # open h2 to h6 elements; [text, blocks waiting for their first heading]
+
+    def handle_startendtag(self, tag, attrs):           # as in _Text: <x/> opens nothing and is not counted
+        self.controls(tag, dict(attrs))
+
+    def controls(self, tag, a):
+        """Mark the open blocks as holding a form control, and an e-mail field."""
+        if tag == "input" and (a.get("type") or "").lower() == "password":
+            for i in self.open:
+                self.regions[i]["login"] = True         # a sign-in form says the copy may be cut short: kept
+        if tag in ("input", "button", "select", "textarea") and (a.get("type") or "").lower() != "hidden":
+            email = tag == "input" and ((a.get("type") or "").lower() == "email" or "email" in (a.get("name") or "").lower())
+            for i in self.open:
+                self.regions[i]["controls"] = True
+                self.regions[i]["email"] = self.regions[i]["email"] or email
+
+    def handle_starttag(self, tag, attrs):
+        self.n += 1
+        a = dict(attrs)
+        self.controls(tag, a)
+        for i in self.open:
+            if self.regions[i]["tag"] == tag:
+                self.regions[i]["depth"] += 1
+        if tag in _HARD:
+            self.hard += 1
+        if tag in _H and tag != "h1":
+            self.inh += 1
+            if self.inh == 1:
+                self.hcur = [[], [i for i in self.open if self.regions[i]["title"] is None], False]
+        if tag == "a" and not (a.get("href") or "#").startswith("#"):
+            self.link += 1
+            waiting = self.hcur[1] if self.hcur else ()
+            tax = bool(_TAG_HREF.search(a.get("href") or ""))
+            for i in self.open:
+                self.regions[i]["links"] += 1
+                self.regions[i]["tax"] += tax
+                if self.regions[i]["title"] is None and i not in waiting:
+                    self.regions[i]["title"] = False    # a link before any heading: the block has no title of its own
+        role = (a.get("role") or "").lower()
+        content = tag in _MAIN or role == "main"
+        if tag in ("main", "h1", "th") or role == "main":   # a block holding these (a data table) is content, not beside it
+            for i in self.open:
+                self.regions[i]["h1"] = True
+        if tag in _VOID:
+            return
+        style = re.sub(r"\s+", "", (a.get("style") or "").lower())
+        self.regions.append({"tag": tag, "depth": 1, "n": self.n, "up": self.open[-1] if self.open else None,
+                             "content": content, "article": tag == "article", "words": _words(a), "all": _words(a, True), "chars": 0, "linked": 0,
+                             "links": 0, "tax": 0, "login": False, "h1": False, "email": False, "controls": False, "closed": 0,
+                             "start": self.total, "end": -1, "heading": 0, "title": None,
+                             "block": tag in _REGION,
+                             "hidden": "hidden" in a or (a.get("aria-hidden") or "").lower() == "true"
+                             or "display:none" in style or "visibility:hidden" in style
+                             or bool(_HIDDEN_CLASS & set((a.get("class") or "").lower().split()))})
+        self.open.append(len(self.regions) - 1)
+
+    def handle_endtag(self, tag):
+        self.e += 1
+        if tag in _HARD:
+            self.hard = max(0, self.hard - 1)
+        if tag in _H and tag != "h1":
+            self.inh = max(0, self.inh - 1)
+            if not self.inh and self.hcur:
+                for i in self.hcur[1]:                  # a linked heading is an item's headline, not the block's title
+                    self.regions[i]["title"] = False if self.hcur[2] else "".join(self.hcur[0])
+                self.hcur = None
+        if tag == "a":
+            self.link = max(0, self.link - 1)
+        for k, i in enumerate(self.open):               # each open element counts its own tag's nesting, as _Text does
+            r = self.regions[i]
+            if r["tag"] == tag:
+                r["depth"] -= 1
+                if r["depth"] == 0:
+                    r["closed"], r["end"] = self.e, self.total     # the ordinal of the end tag that closes it
+                    for j in self.open[k + 1:]:
+                        self.regions[j]["closed"] = -1  # opened inside it and still open: its extent is unknown
+                    del self.open[k:]
+                    break
+
+    def handle_data(self, data):
+        if self.hard:
+            return
+        n = len("".join(data.split()))
+        if not n:
+            return
+        self.total += n
+        if self.inh and self.hcur:
+            self.hcur[0].append(data)
+            self.hcur[2] = self.hcur[2] or bool(self.link)
+        linked = n if self.link and not _URLISH.match(data) else 0    # an address written out is content, not a menu
+        self.linked += linked
+        for i in self.open:
+            self.regions[i]["chars"] += n
+            self.regions[i]["linked"] += linked
+            self.regions[i]["heading"] += n if self.inh else 0
+
+    def drops(self, rules=None):
+        """{start-tag ordinal: (rule, end-tag ordinal)} for the blocks to drop."""
+        rules, R, out = RULES if rules is None else rules, self.regions, {}
+
+        def ups(r):
+            while r["up"] is not None:
+                r = R[r["up"]]
+                yield r
+        held = {}                                       # a content region with an <article> that holds half its text or more
+        for r in R:
+            if r["article"]:
+                box = next((u for u in ups(r) if u["content"]), None)
+                if box is not None and not box["article"]:
+                    held.setdefault(id(box), []).append(r["chars"])
+        for m in R:
+            arts = held.get(id(m), [])
+            m["core"] = m["content"] and max(arts, default=0) >= 0.5 * m["chars"] > 0
+        for r in R:
+            if r["closed"] <= 0 or not r["block"] or r["content"] or r["h1"] or not r["chars"]:
+                continue
+            anc = list(ups(r))
+            box = next((u for u in anc if u["content"]), None)
+            size = box["chars"] if box else self.total
+            if r["chars"] >= 0.5 * size or size - r["chars"] < 500:
+                continue                                # the block is the page's content, or the page is mostly this block
+            tags = r["words"] & _TAGS or r["tax"] >= 0.5 * r["links"] > 0   # tags, topics, authors: the publisher's
+            dense = r["linked"] / r["chars"]                                 # description of the page, kept
+            free = (box["chars"] - box["linked"]) if box else self.total - self.linked
+            prose = free - (r["chars"] - r["linked"]) >= max(1000, r["chars"])    # unlinked text beside it: an article
+            why = None
+            if "signup" in rules and r["chars"] < 800 and not r["login"] and (
+                    (r["all"] & _SIGNUP and (r["controls"] or r["hidden"] or dense >= 0.3))
+                    or (r["all"] & _PAYWALL and r["hidden"])
+                    or (r["tag"] == "form" and r["email"])):
+                why = "signup"
+            elif "links" in rules and r["links"] >= 3 and prose and not tags and _titled(r) and (
+                    (r["linked"] >= 25 * r["links"] and ((dense >= 0.6 and r["words"] & _LINKLIST)       # headlines are long,
+                                                         or (dense >= 0.3 and r["words"] & _TEASERS)))   # tags short
+                    or (dense >= 0.6 and r["words"] & _NAVS and r["linked"] <= 40 * r["links"])):   # a menu's links are short
+                why = "links"
+            elif ("footer" in rules and r["words"] & _FOOTER and r["links"] >= 3 and r["start"] >= 0.5 * self.total
+                  and self.total - r["end"] < 300 and self.total - r["chars"] >= 2000 and not box):
+                why = "footer"                          # at the end of a page with no main region, nothing much after it
+            elif ("beside-article" in rules and r["links"] >= 3 and dense >= 0.75 and r["chars"] >= 150 and box
+                  and box["core"] and not any(u["article"] for u in anc)):
+                why = "beside-article"
+            if why:
+                out[r["n"]] = (why, r["closed"])
+        at = {r["n"]: r for r in R}
+        out = {n: w for n, w in out.items() if not any(u["n"] in out for u in ups(at[n]))}
+        kids = {}
+        for r in R:
+            kids.setdefault(r["up"], []).append(r)
+        for n in list(out):                             # a heading just before a dropped block, with nothing between, is
+            r = at[n]                                   # that block's title: "Related", "Recent posts"
+            for _ in range(3):
+                before = [s for s in kids.get(r["up"], []) if s["n"] < r["n"] and s["chars"] and s["end"] == r["start"]]
+                h = before[-1] if before else None
+                if h and h["closed"] > 0 and h["heading"] == h["chars"] <= 80 and not h["h1"]:
+                    out[h["n"]] = ("heading", h["closed"])
+                    break
+                up = R[r["up"]] if r["up"] is not None else None
+                if before or up is None or up["start"] != r["start"] or up["content"]:
+                    break
+                r = up                                  # the block opens its parent: look before the parent
+        return out
+
+
 class _Text(HTMLParser):
     """Collects four versions of the text: legacy (everything but scripts), body (furniture dropped), main (only
     what sits inside <main>/<article>/role=main) and strong (inside <main> or role=main only: <article> also marks
     comments, author cards and teasers). html_text picks the narrowest one that holds the content."""
 
-    def __init__(self):
+    def __init__(self, drop=None):
         super().__init__(convert_charrefs=True)
-        self.legacy, self.body, self.main, self.strong = [], [], [], []
+        self.drop, self.n, self.e = drop or {}, 0, 0    # blocks _Plan chose to drop, by start-tag ordinal; end tags seen
+        self.legacy, self.wide, self.body, self.main, self.strong = [], [], [], [], []
+        self.full = [[], [], []]    # body, main and strong with the blocks _Plan dropped
         self.notices, self.note = [], []    # text of alert boxes outside the main content; the open ones: [tag, depth]
         self.skip = []          # open regions being dropped: [tag, nesting depth, hard?]
         self.mains = []         # open main-content regions: [tag, nesting depth, <main> or role=main?]
@@ -102,6 +320,14 @@ class _Text(HTMLParser):
         if hard:
             return
         self.legacy.append(s)
+        if not any(len(x) > 3 for x in self.skip):
+            self.wide.append(s)                         # everything but scripts and the blocks _Plan dropped
+        if all(len(x) > 3 for x in self.skip):         # the versions as they would be without _Plan's drops: the choice
+            self.full[0].append(s)                      # among them is made on these, as before
+            if self.mains:
+                self.full[1].append(s)
+                if any(x[2] for x in self.mains):
+                    self.full[2].append(s)
         if not self.skip:
             self.body.append(s)
             if self.note and not self.mains:
@@ -112,6 +338,7 @@ class _Text(HTMLParser):
                     self.strong.append(s)
 
     def handle_starttag(self, tag, attrs):
+        self.n += 1
         a = dict(attrs)
         role = (a.get("role") or "").lower()
         marks = (a.get("class") or "") + " " + (a.get("id") or "")
@@ -145,6 +372,8 @@ class _Text(HTMLParser):
         elif tag in _CHROME or role in _ROLES or (tag in _OUTER and not self.mains) or (
                 tag not in ("html", "body") and any(_FURNITURE.fullmatch(n) for m in marks.split() for n in _names(m))):
             self.skip.append([tag, 1, False])
+        elif self.n in self.drop:                       # a block _Plan dropped; closed by its own end tag (handle_endtag)
+            self.skip.append([tag, 1, False, *self.drop[self.n]])
         elif tag in _MAIN or role == "main":
             self.mains.append([tag, 1, tag == "main" or role == "main"])
         if tag == "pre":
@@ -197,7 +426,14 @@ class _Text(HTMLParser):
             if tag in ("tr", "table"):
                 self.cell, self.row = 0, False
             self.put(" " if self.cell else "\n")
+        self.e += 1
+        planned = next((i for i, x in enumerate(self.skip) if len(x) > 3 and x[4] == self.e), None)
+        if planned is not None:                         # a block _Plan dropped ends at the end tag it counted, with
+            del self.skip[planned:]                     # whatever opened inside it
+            return
         for stack in (self.note, self.skip, self.mains):
+            if stack is self.skip and stack and len(stack[-1]) > 3:
+                continue                                # closed only by its own end tag, above
             if stack and stack[-1][0] == tag:
                 stack[-1][1] -= 1
                 if stack[-1][1] == 0:
@@ -209,7 +445,7 @@ class _Text(HTMLParser):
         elif self.in_title:
             self.title += data
         elif self.h and sum(map(len, self.hbuf)) <= 600:
-            if not self.skip:
+            if all(len(x) > 3 for x in self.skip):     # put() routes a heading inside a block _Plan dropped
                 self.hbuf.append(data)
         else:
             self.end_heading()                          # longer than any heading: it was never closed; the rest is text
@@ -305,7 +541,7 @@ def page_data(p, pick):
         if not same and len(line) <= (200 if dated else 100) and (dated or _squash(line.split(": ", 1)[1]) not in have):
             lines.append(line)
     out = "\n\n# Page metadata\n\n" + "\n".join(lines[:12]) if lines else ""
-    if len(pick) < 3000:
+    if max(len(pick), getattr(p, "size", 0)) < 3000:   # blocks _Plan dropped still count as the page's own text
         data = [l for is_ld, body in p.scripts if not is_ld and len(body) >= 20000 for l in script_data(body)]
         data = [l for l in data if not l or len(l) < 40 or _squash(l.split(": ", 1)[1]) not in have]     # a short value is kept: "Infor" is inside "information"
         if sum(l.count(" ") >= 6 for l in data) >= 150:
@@ -370,8 +606,9 @@ def html_text(raw, path=""):
 
 
 def html_left_out(raw, path=""):
-    """Characters of long paragraphs on the page that are not in its extracted text (see left_out). Above about
-    1,000 the page probably holds text the furniture rules dropped: read the file itself before relying on a search."""
+    """Characters of long paragraphs on the page that are not in its extracted text (see left_out), blocks _Plan
+    dropped aside. Above about 1,000 the page probably holds text the furniture rules dropped: read the file itself
+    before relying on a search."""
     return left_out(*_html(raw, path))
 
 
@@ -390,28 +627,36 @@ def _feed(text):
     return head + tail
 
 
-def _html(raw, path=""):
-    """(extracted text, the page's whole text with only scripts dropped)."""
+def _html(raw, path="", rules=None):
+    """(extracted text, the page's whole text but scripts and the blocks _Plan dropped). rules: the _Plan rules to apply (all)."""
     text = decode(raw, path)
     if "<![CDATA[" in text:                             # the parser discards a CDATA section; a feed keeps each post's text in one
         text = re.sub(r"(?s)<!\[CDATA\[(.*?)\]\]>", r"\1", text)
     text = _feed(text)
-    p = _Text()
+    plan = _Plan()
+    try:
+        plan.feed(text)
+        plan.close()
+        drop = plan.drops(rules)
+    except Exception:
+        drop = {}
+    p = _Text(drop)
     try:
         p.feed(text)
         p.close()
     except Exception:
         pass
-    strong, main, body, legacy = (tidy("".join(x)) for x in (p.strong, p.main, p.body, p.legacy))
-    if len(strong) >= 200 and len(strong) >= 0.3 * len(main):     # a <main> holding little of the article text is a
-        pick = strong                                             # mislabelled wrapper: the article is elsewhere
-    elif len(main) >= 200 and len(main) >= 0.7 * len(body):     # <article> alone: trusted only when it is most of the page,
-        pick = main                                             # not a set of comments or cards beside the real text
+    strong, main, body, legacy, wide = (tidy("".join(x)) for x in (p.strong, p.main, p.body, p.legacy, p.wide))
+    nb, nm, ns = (len(tidy("".join(x))) for x in p.full)
+    if ns >= 200 and ns >= 0.3 * nm:                    # a <main> holding little of the article text is a
+        pick, p.size = strong, ns                       # mislabelled wrapper: the article is elsewhere
+    elif nm >= 200 and nm >= 0.7 * nb:                  # <article> alone: trusted only when it is most of the page,
+        pick, p.size = main, nm                         # not a set of comments or cards beside the real text
     else:
-        pick = body
+        pick, p.size = body, nb
     for wider in (body, legacy):                        # a furniture rule that misfires (a <header> around the whole post,
         if len(wider) > len(pick):                      # a layout class named like a sidebar) leaves out the text itself
-            lost = left_out(pick, legacy)
+            lost = left_out(pick, wide)                 # a block _Plan dropped as furniture is not text left out
             if lost >= 3000 and lost > len(pick) / 2:
                 pick = wider
     if len(pick) < 200 and len(legacy) > len(pick):     # furniture-only or oddly marked-up page: keep everything
@@ -430,7 +675,7 @@ def _html(raw, path=""):
     pick = re.sub(r" ?¶", "", pick)                     # permalink marks beside headings and paragraphs
     title = re.sub(r"\s+", " ", p.title).strip()
     pick = tidy(pick + page_data(p, pick))
-    return (tidy(title + "\n\n" + pick) if title else pick), legacy
+    return (tidy(title + "\n\n" + pick) if title else pick), wide
 
 
 def plain_text(raw, path=""):
