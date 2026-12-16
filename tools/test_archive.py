@@ -2961,6 +2961,16 @@ def test_computed_point_is_checked_by_a_second_query(e):
     assert "check_sql" in e.read("data/points.jsonl")
 
 
+def test_checker_may_list_names_in_another_order(e):
+    data_setup(e)
+    code, out = compute(e, "2 hosts answered 200: a.example and c.example.",
+                        "SELECT count(*) AS hosts, group_concat(host) AS names FROM t WHERE status = 200")
+    assert code == 0, out
+    code, out = e.run("points.py", "review", "p001", "--status", "checked", "--by", "reader-b", "--sql",
+                      "SELECT count(*) AS n, group_concat(host, ', ') AS which FROM (SELECT host FROM t WHERE status = 200 ORDER BY host DESC)")
+    assert code == 0 and first_json(out)["status"] == "checked", out
+
+
 def test_computed_point_fails_the_check_when_the_data_changes(e):
     data_setup(e)
     compute(e)

@@ -788,7 +788,12 @@ def covers(theirs, mine):
     checker's rows may hold further columns, in any order; the number of rows must be the same."""
     if len(theirs) != len(mine):
         return False
-    count = lambda r: collections.Counter(json.dumps(T.tidy(v), ensure_ascii=False) for v in r)
+    def key(v):                             # a list of names in one cell ("A, B") is the same list in another order or spacing
+        v = T.tidy(v)
+        if isinstance(v, str) and "," in v:
+            v = ["list"] + sorted(x.strip() for x in v.split(",") if x.strip())
+        return json.dumps(v, ensure_ascii=False)
+    count = lambda r: collections.Counter(key(v) for v in r)
     have, need = [count(r) for r in theirs], [count(r) for r in mine]
     fits = [[i for i in range(len(have)) if not need[k] - have[i]] for k in range(len(need))]
     taken = {}                              # checker row -> point row, grown one augmenting path at a time
