@@ -244,6 +244,7 @@ While a conflict is open, briefs mark its points `DISPUTED` and no fact may be p
 | `check` | Verification-log row, as `notes/<file>.md #<n>` |
 | `added` | Date recorded; set by `tools/facts.py add`. Feeds `tools/q changes` |
 | `point_ids` | Optional: the checked points this fact was promoted from; none may be in an open conflict |
+| `superseded_by` | The fact that gives the later state of the same thing; set by `tools/facts.py supersede`. The fact still holds for its date. Pages that cite it without the newer fact are listed as warnings |
 | `was` | Earlier wordings (`fact`, `caveat`, `as_of` as they were) with the day each was `replaced`; set by `tools/facts.py revise` |
 | `fast_changing`, `recheck_by` | `true` and a date for facts that go stale |
 
@@ -274,6 +275,10 @@ A count of readings ("12 of 40 texts prohibit X") rests on someone's reading of 
 | `coded.csv` | The result: one row per item, with `basis` `agreed`, `settled` or `single` |
 
 Each coder works from `coding.py sheet` alone. `coding.py check` (part of `tools/check.sh`) fails when a code is not in the codebook, or when `agreement.csv`, `disagreements.csv` or `coded.csv` is not what the coders' files give. Counts and agreement figures enter the archive as computed points over these files. Two agents of the same model are two coders only in a weak sense: say who coded in the README, and report the agreement beside any count.
+
+## Facts audits
+
+An audit (`tools/audit.py`; `sources/own--audit-<name>/`) rereads facts against the saved copies. `facts.csv` holds each audited fact as worded that day; `verdicts.csv` holds one row per fact and auditor: `verdict` (`ok`, `minor`, `major`), `finding`, `saw`, `date`. An auditor may not be the extractor or checker of a point the fact rests on, and works from `audit.py sheet`, which withholds the points' wording and the earlier checks. A finding is a lead until the fact's author confirms it against the copy. Counts from `verdicts.csv` are computed points. `audit.py check` is part of `tools/check.sh`.
 
 ## Absences
 

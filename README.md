@@ -96,6 +96,8 @@ Without `--dry-run` it replaces the archive's `tools/`, shipped queries, skeleto
 | `python3 -I tools/build_site.py` | Writes a static website to `dist/site/` (no saved copies, no JavaScript) |
 | `python3 -I tools/mcp_server.py` | Read-only MCP server over stdio, for agents without a shell |
 | `python3 -I tools/update.py /path/to/archive` | From a newer template checkout: replaces an archive's tools and method documents, leaves its content |
+| `python3 -I tools/audit.py new <name>`, then `sheet`, `verdict`, `show`, `register` | Audits facts against the saved copies with a reader new to them; verdicts are kept as data |
+| `python3 -I tools/facts.py revise <id> ...`, `supersede <id> --by <newer>` | Corrects a fact, keeping the old wording; marks a fact a newer one has overtaken |
 | `tools/check.sh` | Runs every check; commit only on `check.sh: OK` |
 
 ## Use it from an MCP client

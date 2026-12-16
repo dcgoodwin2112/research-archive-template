@@ -146,6 +146,18 @@ def check(path, by, facts_text):
     return bad, n_num, n_quote
 
 
+def superseded(path):
+    """Warnings: a paragraph that cites a fact a newer one has overtaken, without citing the newer one."""
+    newer = {f["id"]: f["superseded_by"] for f in L.read_jsonl(L.FACTS) if f.get("superseded_by")}
+    rel, out = os.path.relpath(path, L.ROOT), []
+    with open(path, encoding="utf-8") as f:
+        for line, para in paragraphs(f.read()):
+            ids = [i.strip() for m in CITE.finditer(para) for i in m.group(1).split(",")]
+            out += [f"warning: {rel}:{line}: {i} is superseded by {newer[i]}; give the newer state, or cite both"
+                    for i in dict.fromkeys(ids) if i in newer and newer[i] not in ids]
+    return out
+
+
 def main():
     files = sys.argv[1:]
     if not files:
@@ -158,8 +170,12 @@ def main():
     for p in files:
         b, n, q = check(p, by, facts_text)
         bad, nums, qs = bad + b, nums + n, qs + q
-    for b in bad:
+    reports = files if sys.argv[1:] else [p for p in sorted(glob.glob(L.P("reports", "*.md")))     # the ones lint_skip leaves out too
+                                          if os.path.abspath(p) != os.path.abspath(L.SHEET) and os.path.basename(p) != "README.md"]
+    warn = [w for p in reports if not os.path.relpath(p, L.ROOT).startswith("topics" + os.sep) for w in superseded(p)]   # topics.py covers topic pages
+    for b in bad + warn:
         print(b)
+    print(f"REPORT WARNINGS: {len(warn)}")
     print("checked: " + (", ".join(os.path.relpath(p, L.ROOT) for p in files) or "no files"))
     print(f"REPORT PROBLEMS: {len(bad)} (files {len(files)}, numbers checked {nums}, quotations checked {qs})")
     sys.exit(1 if bad else 0)

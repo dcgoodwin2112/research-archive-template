@@ -16,9 +16,13 @@ Usage: python3 -I tools/facts.py build      write the sheet
                                      [--drop-point p004] [--recheck-by YYYY-MM-DD|none]
                                             correct a fact: the old wording is kept in "was" with the day it was
                                             replaced; refused if the result breaks a rule; rebuilds the sheet
+       python3 -I tools/facts.py supersede <id> --by <newer-id>|none
+                                            mark a fact that still holds for its date but that a newer fact has
+                                            overtaken (a later count of the same thing); pages citing it without the
+                                            newer one are listed as warnings by topics.py check and check_reports.py
 
 Fact fields: id, section, fact, as_of, source_ids (record ids), caveat, check, added, and optional fast_changing
-(true) with recheck_by (YYYY-MM-DD), and was (earlier wordings, each with the day it was replaced; set by revise). Rules checked:
+(true) with recheck_by (YYYY-MM-DD), superseded_by (the fact that gives the newer state), and was (earlier wordings, each with the day it was replaced; set by revise). Rules checked:
 - ids are unique; every source id is a record; at least one of them has verification "verified" and a type
   that is not in archive.json "weak_types" (for example an encyclopedia: fine for leads, not as sole support);
 - `check` names at least one verification-log row as "notes/<file>.md #<n>", and that file has a table row
@@ -48,7 +52,8 @@ def render(facts, recs):
     for f in facts:
         src = f.get("source_text") or "; ".join("[{}]({})".format(esc(by[s]["title"]).replace("[", "(").replace("]", ")"), L.href(by[s], "../"))
                         if s in by else f"unknown source {s}" for s in f.get("source_ids", []))
-        row = [("⟳ " if f.get("fast_changing") else "") + ("(secondary) " if f.get("secondary") else "") + esc(f["fact"]), esc(f["as_of"]), src,
+        row = [("⟳ " if f.get("fast_changing") else "") + ("(secondary) " if f.get("secondary") else "")
+               + (f"(superseded by {f['superseded_by']}) " if f.get("superseded_by") else "") + esc(f["fact"]), esc(f["as_of"]), src,
                esc(f.get("caveat", "")), esc(f["check"]), f.get("recheck_by") or ""]
         sections.setdefault(f["section"], []).append("| " + " | ".join(row) + " |")
     head = "| Fact | As of | Source | Caveat | Check | Recheck by |\n|---|---|---|---|---|---|\n"
@@ -124,6 +129,8 @@ def problems(facts, recs):
                            + ": name it among the fact's sources (--source), so that its verification counts too")
             elif pid in disputed:
                 bad.append(f"{fid}: point {pid} is in open conflict {', '.join(disputed[pid])}; resolve it first")
+        if f.get("superseded_by") and (f["superseded_by"] == fid or f["superseded_by"] not in {x.get("id") for x in facts}):
+            bad.append(f"{fid}: superseded_by must name another fact")
         if f.get("fast_changing") and not L.DATE.match(f.get("recheck_by") or ""):
             bad.append(f"{fid}: a fast-changing fact needs recheck_by (YYYY-MM-DD)")
     return bad
@@ -255,8 +262,38 @@ def revise(argv):
         print(f"note: the quotation \"{q[:60]}\" is in none of its points: quote a point's own words.", file=sys.stderr)
 
 
+def supersede(argv):
+    import argparse, json
+    ap = argparse.ArgumentParser(prog="facts.py supersede")
+    ap.add_argument("id")
+    ap.add_argument("--by", required=True, help="the newer fact's id, or none to remove the mark")
+    a = ap.parse_args(argv)
+    L.lock("facts")
+    facts, recs = L.read_jsonl(L.FACTS), L.read_jsonl(L.RECORDS)
+    f = next((x for x in facts if x.get("id") == a.id), None)
+    if not f:
+        sys.exit(f"no fact {a.id!r}")
+    f.pop("superseded_by", None)
+    if a.by != "none":
+        f["superseded_by"] = a.by
+        if next((x for x in facts if x.get("id") == a.by), {}).get("superseded_by"):
+            sys.exit(f"{a.by} is itself superseded: name the newest fact")
+    bad = [b for b in problems(facts, recs) if b.startswith(f["id"] + ":")]
+    if bad:
+        sys.exit("not saved: " + "; ".join(bad))
+    for x in facts:                                     # facts that pointed at this one now point at the newest
+        if a.by != "none" and x.get("superseded_by") == a.id:
+            x["superseded_by"] = a.by
+    L.write_jsonl(L.FACTS, facts)
+    with open(L.SHEET, "w", encoding="utf-8") as fh:
+        fh.write(render(facts, recs))
+    print(json.dumps(f, ensure_ascii=False, indent=1))
+
+
 def main():
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
+    if cmd == "supersede":
+        return supersede(sys.argv[2:])
     if cmd == "add":
         return add(sys.argv[2:])
     if cmd == "revise":

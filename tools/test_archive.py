@@ -3435,6 +3435,71 @@ def test_coding_sample_and_single_coded_items(e):
     assert c("check")[0] == 0
 
 
+def test_facts_audit_briefs_a_new_reader_and_keeps_the_verdicts(e):
+    e.add_verified()
+    point(e)
+    e.run("points.py", "review", "p001", "--status", "checked", "--by", "reader-b", "--log", "notes/verification.md")
+    e.run("facts.py", "add", "--section", "S", "--fact", "The threshold is 42 percent.", "--as-of", "2026", "--source", "one", "--point", "p001")
+    e.run("facts.py", "add", "--section", "T", "--fact", "The threshold is about 42 percent.", "--as-of", "2026", "--source", "one", "--point", "p001")
+    au = lambda *args: e.run("audit.py", *args)
+    assert au("new", "r1", "--n", "3", "--seed", "1")[0] != 0 and au("new", "r1", "--ids", "f009")[0] != 0 and au("new", "r1", "--n", "1")[0] != 0
+    code, out = au("new", "r1")
+    assert code == 0 and first_json(out)["facts"] == 2 and "Scope: all 2 facts" in e.read("sources/own--audit-r1/README.md"), out
+    sheet = au("sheet", "r1", "--auditor", "reader-c")[1]
+    assert "### f001" in sheet and "Statement: The threshold is 42 percent." in sheet and "tools/q text one --section" in sheet, sheet
+    assert "The marmalade threshold is 42 percent." not in sheet and "notes/verification.md" not in sheet        # no quotation, no earlier check
+    own = au("sheet", "r1", "--auditor", "reader-a")[1]
+    assert "Facts to audit (0)" in own and "extracted or checked their points: f001, f002" in own, own
+    assert "Facts to audit (1)" in au("sheet", "r1", "--auditor", "reader-c", "--part", "2/2")[1]
+    assert au("verdict", "r1", "f001", "--auditor", "reader-b", "--verdict", "ok")[0] != 0                         # checked its point
+    assert au("verdict", "r1", "f002", "--auditor", "reader-c", "--verdict", "minor")[0] != 0                      # a finding is needed
+    assert au("verdict", "r1", "f009", "--auditor", "reader-c", "--verdict", "ok")[0] != 0
+    assert au("register", "r1", "--theme", "Alpha theme", "--type", "government")[0] != 0                          # not all judged
+    assert first_json(au("verdict", "r1", "f001", "--auditor", "reader-c", "--verdict", "ok")[1])["judged"] == 1
+    code, out = au("verdict", "r1", "f002", "--auditor", "reader-c", "--verdict", "major", "--finding", "x")
+    code, out = au("verdict", "r1", "f002", "--auditor", "reader-c", "--verdict", "minor", "--finding", "The page gives 42 percent, not about 42.",
+                   "--saw", "The marmalade threshold is 42 percent.")
+    assert code == 0 and first_json(out)["judged"] == 2 and e.read("sources/own--audit-r1/verdicts.csv").count("\n") == 3, out   # replaced, not doubled
+    assert "Facts to audit (0)" in au("sheet", "r1", "--auditor", "reader-c")[1]
+    out = au("show", "r1")[1]
+    assert "f002 MINOR (reader-c" in out and "fact unchanged" in out and "judged 2, ok 1, minor 1, major 0 | findings not yet acted on: 1" in out, out
+    assert e.run("facts.py", "revise", "f002", "--fact", "The threshold is 42 percent, as the page gives it.")[0] == 0
+    out = au("show", "r1")[1]
+    assert "fact reworded since" in out and "findings not yet acted on: 0" in out and "f002" not in au("show", "r1", "--open")[1].split("AUDIT")[0], out
+    code, out = au("register", "r1", "--theme", "Alpha theme", "--type", "government")
+    assert code == 0 and any(r["id"] == "own-audit-r1" for r in e.records()), out
+    code, out = e.run("points.py", "compute", "own-audit-r1", "--file", "verdicts.csv", "--by", "reader-a", "--point", "Of 2 facts audited, 1 was supported as worded and 1 needed a minor correction.",
+                      "--sql", "SELECT count(*) AS facts, sum(verdict = 'ok') AS ok, sum(verdict = 'minor') AS minor FROM t")
+    assert code == 0 and au("check")[0] == 0 and "AUDIT PROBLEMS: 0 (audits 1)" in au("check")[1], out
+    e.write("sources/own--audit-r1/verdicts.csv", e.read("sources/own--audit-r1/verdicts.csv").replace(",minor,", ",fine,"))
+    assert au("check")[0] == 1
+
+
+def test_superseded_fact_is_marked_and_pages_citing_only_it_are_listed(e):
+    e.add_verified()
+    point(e)
+    e.run("points.py", "review", "p001", "--status", "checked", "--by", "reader-b", "--log", "notes/verification.md")
+    for text in ("The threshold was 42 percent in March.", "The threshold is 42 percent now.", "The threshold stays 42 percent."):
+        e.run("facts.py", "add", "--section", "S", "--fact", text, "--as-of", "2026", "--source", "one", "--point", "p001")
+    assert e.run("facts.py", "supersede", "f001", "--by", "f001")[0] != 0 and e.run("facts.py", "supersede", "f001", "--by", "f009")[0] != 0
+    code, out = e.run("facts.py", "supersede", "f001", "--by", "f002")
+    assert code == 0 and first_json(out)["superseded_by"] == "f002" and "(superseded by f002) The threshold was" in e.read("reports/facts-sheet.md"), out
+    assert e.run("facts.py", "supersede", "f003", "--by", "f001")[0] != 0                            # name the newest
+    e.run("facts.py", "supersede", "f002", "--by", "f003")
+    facts = [json.loads(l) for l in e.read("data/facts.jsonl").splitlines()]
+    assert [f.get("superseded_by") for f in facts] == ["f003", "f003", None], facts                  # the chain follows the newest
+    e.write("reports/old.md", "# Old\n\nThe threshold was 42 percent in March. [f001]\n\nIt was 42 percent, and still is. [f001, f003]\n")
+    e.write("topics/threshold.md", "# Threshold\n\nThe threshold was 42 percent in March. [f001]\n")
+    e.write("archive.json", json.dumps(dict(CONFIG, lint_skip=["reports/old.md"])))
+    code, out = e.run("check_reports.py")
+    assert code == 0 and "warning: reports/old.md:3: f001 is superseded by f003" in out and "REPORT WARNINGS: 1" in out, out   # skipped reports too
+    code, out = e.run("topics.py", "check")
+    assert code == 0 and "topics/threshold.md: f001 is superseded by f003" in out, out
+    assert "SUPERSEDED BY f003" in e.run("q", "brief", "threshold March")[1]
+    assert e.run("facts.py", "supersede", "f001", "--by", "none")[0] == 0 and "REPORT WARNINGS: 0" in e.run("check_reports.py")[1]
+    assert e.run("facts.py", "check")[0] == 0
+
+
 def main():
     only = sys.argv[1] if len(sys.argv) > 1 else ""
     tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_") and only in n]

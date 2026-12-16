@@ -1099,13 +1099,16 @@ def brief(db, a):
     for r in db.execute("SELECT fact_id, point_id FROM fact_points"):
         promoted.setdefault(r[0], set()).add(r[1])
 
+    newer = {x["id"]: x["superseded_by"] for x in L.read_jsonl(L.FACTS) if x.get("superseded_by")}
+
     def fact_line(f):
         r = all_facts[f]
         gone = [p for p in promoted.get(f, ()) if p in all_points and all_points[p]["stale"]]
         return (f"- {f}: {r['fact']} (as of {r['as_of']}" + (f"; recheck by {r['recheck_by']}" if r["recheck_by"] else "") + ")"
                 + (f" Caveat: {r['caveat'].rstrip('. ')}." if r["caveat"] else "") + f" [{', '.join(fact_src.get(f, []))}]"
                 + (f" SECONDARY: {r['secondary']}" if r["secondary"] else "")
-                + (f" RECHECK BEFORE QUOTING: {', '.join(gone)} is no longer in the current page." if gone else ""))
+                + (f" RECHECK BEFORE QUOTING: {', '.join(gone)} is no longer in the current page." if gone else "")
+                + (f" SUPERSEDED BY {newer[f]}: quote that one for the current state." if f in newer else ""))
 
     def point_line(p):
         r = all_points[p]

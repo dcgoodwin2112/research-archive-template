@@ -17,8 +17,8 @@ check fails (TOPIC PROBLEMS) when:
   paragraph that contains <!-- nocite -->, for navigation or a note to the reader);
 - a cited id does not exist, or is a rejected point.
 check warns (TOPIC WARNINGS, does not fail) when the evidence under a page has shifted and the prose may need
-revising: a cited point is unchecked, stale or in an open conflict, or a cited fact rests on a stale point or is
-past its recheck date. Warnings name the page and the id.
+revising: a cited point is unchecked, stale or in an open conflict, or a cited fact rests on a stale point, is
+past its recheck date, or is superseded by a newer fact the paragraph does not also cite. Warnings name the page and the id.
 
 draft writes a new page with a title and, inside an HTML comment, the facts and checked points available for
 the theme or query, so the writer starts from evidence. show prints a page followed by the text of everything
@@ -132,6 +132,8 @@ def check_page(path, ev):
                 warn.append(f"{rel}: {i} rests on stale point {', '.join(gone)}")
             if f.get("recheck_by") and f["recheck_by"] <= L.TODAY:
                 warn.append(f"{rel}: {i} is past its recheck date ({f['recheck_by']})")
+            if f.get("superseded_by") and not all(f["superseded_by"] in cited(b) for b in said[i]):   # citing both shows the change
+                warn.append(f"{rel}: {i} is superseded by {f['superseded_by']}; give the newer state, or cite both")
         elif i[0] == "r":
             loose = [x for x in rs[i]["point_ids"] if points.get(x, {}).get("status") != "checked"]
             if loose:
