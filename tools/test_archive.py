@@ -1765,10 +1765,10 @@ def test_conflict_links_points_and_blocks_facts_until_resolved(e):
     e.run("facts.py", "build")
     code, out = e.run("facts.py", "check")
     assert code == 1 and "point p001 is in open conflict c001" in out, out
-    code, out = e.run("points.py", "resolve", "c001", "--resolution", "Source two is a draft; 42 is the adopted figure.")
+    code, out = e.run("points.py", "resolve", "c001", "--resolution", "Source two is a draft; 42 is the adopted figure.", "--by", "reader-c")
     assert code == 0 and first_json(out)["status"] == "resolved", out
     assert e.run("facts.py", "check")[0] == 0 and "conflicts 1, open 0" in e.run("points.py", "check")[1]
-    assert first_json(e.run("points.py", "resolve", "c001", "--resolution", "Different years.", "--not-a-conflict")[1])["status"] == "not-a-conflict"
+    assert first_json(e.run("points.py", "resolve", "c001", "--resolution", "Different years.", "--not-a-conflict", "--by", "reader-c")[1])["status"] == "not-a-conflict"
 
 
 def test_brief_shows_disputes_and_open_questions(e):
@@ -1783,7 +1783,7 @@ def test_brief_shows_disputes_and_open_questions(e):
     assert "## Open conflicts (1)" in out and "- c001: p001 vs p002: The threshold: 42 or 40 percent" in out
     assert "## Open questions (1 shown of 1 matching)" in out and "- q001: Which marmalade threshold is in force? Would settle it: The adopted rule text." in out
     assert "q002" not in out
-    e.run("points.py", "resolve", "c001", "--resolution", "42 adopted.")
+    e.run("points.py", "resolve", "c001", "--resolution", "42 adopted.", "--by", "reader-c")
     out = e.run("q", "brief", "marmalade threshold")[1]
     assert "DISPUTED" not in out and "Open conflicts" not in out, out
     assert "- q001" in e.run("q", "brief", "--theme", "Alpha")[1] and "- q001" not in e.run("q", "brief", "--theme", "Beta")[1]
@@ -3278,6 +3278,76 @@ def test_search_log_records_what_was_looked_for_and_supports_an_absence(e):
     code, out = e.run("search_log.py", "add", "permits", "--where", "the board's news page", "--query", "permit", "--results", "2", "--relevant", "1")
     assert code == 0 and "already recorded" in first_json(out)["note"], out      # a later find shows up when the point is recomputed
     assert e.run("check_records.py")[0] == 0
+
+
+def test_requery_replaces_the_query_of_an_unchecked_computed_point(e):
+    data_setup(e)
+    compute(e)
+    count = "SELECT count(*) AS hosts FROM t WHERE status = 403"
+    code, out = e.run("points.py", "requery", "p001", "--sql", count)
+    assert code != 0 and "33.3" in out and "--point" in out, out                    # the old statement is not in the new result
+    code, out = e.run("points.py", "requery", "p001", "--sql", count, "--point", "1 host returned status 403.")
+    p = first_json(out)
+    assert code == 0 and p["quote"] == "hosts = 1" and p["compute"]["sql"] == count and p["status"] == "extracted", out
+    assert e.run("points.py", "check")[0] == 0
+    code, out = e.run("points.py", "review", "p001", "--status", "checked", "--by", "reader-b", "--sql", "SELECT sum(status = 403) AS hosts FROM t")
+    assert code == 0, out
+    code, out = e.run("points.py", "requery", "p001", "--sql", SHARE, "--point", "33.3% of hosts refused the request.")
+    assert code != 0 and "p001 is checked" in out, out
+    point_code = e.run("points.py", "requery", "p009", "--sql", count)[0]
+    assert point_code != 0
+
+
+def test_search_log_counts_follow_the_saved_page(e):
+    e.run("search_log.py", "new", "forms", "--question", "Is there a form?")
+    add = lambda *args: e.run("search_log.py", "add", "forms", "--where", "the board's site search", "--query", "form", *args)
+    assert add()[0] != 0 and add("--results", "2")[0] != 0                           # counts without a page: both, or a page
+    code, out = add("--url", e.base + "small.html", "--fetch")
+    assert code != 0 and "nothing recorded" in out and "SEARCHES: 0" in e.run("search_log.py", "show", "forms")[1], out   # nothing was seen
+    code, out = add("--url", e.base + "page.html", "--fetch")
+    res = first_json(out)
+    assert code == 0 and res["row"]["results"] == "" and res["row"]["saved_file"] == "search-01.html" and "set forms 1" in res["next"], out
+    assert "counts missing for 1" in e.run("search_log.py", "show", "forms")[1]
+    code, out = e.run("search_log.py", "register", "forms", "--theme", "Alpha theme", "--type", "government")
+    assert code != 0 and "search 1 has no counts" in out, out
+    assert e.run("search_log.py", "set", "forms", "1", "--results", "1", "--relevant", "2")[0] != 0
+    assert e.run("search_log.py", "set", "forms", "4", "--results", "1", "--relevant", "0")[0] != 0
+    code, out = e.run("search_log.py", "set", "forms", "1", "--results", "3", "--relevant", "0")
+    assert code == 0 and first_json(out)["row"]["results"] == 3, out
+    assert "results 3, relevant 0" in e.run("search_log.py", "show", "forms")[1]
+    assert e.run("search_log.py", "register", "forms", "--theme", "Alpha theme", "--type", "government")[0] == 0
+
+
+def test_conflict_closed_by_its_points_extractor_is_listed_until_a_second_reader_closes_it(e):
+    two_disagreeing_points(e)                                                       # both points by reader-a
+    e.run("points.py", "conflict", "p001", "p002", "--about", "The threshold: 42 or 40 percent")
+    assert e.run("points.py", "resolve", "c001", "--resolution", "42 adopted.")[0] != 0             # who decided is required
+    code, out = e.run("points.py", "resolve", "c001", "--resolution", "42 adopted.", "--by", "reader-a")
+    assert code == 0 and first_json(out)["resolved_by"] == "reader-a" and "who extracted p001, p002" in out, out
+    code, out = e.run("points.py", "check")
+    assert code == 0 and "warn c001: closed by reader-a" in out, out                # a warning, not a failure
+    e.run("points.py", "resolve", "c001", "--resolution", "42 adopted; the other is a draft.", "--by", "reader-c")
+    assert "warn" not in e.run("points.py", "check")[1]
+
+
+def test_fact_revise_keeps_the_old_wording(e):
+    e.add_verified()
+    point(e)
+    e.run("points.py", "review", "p001", "--status", "checked", "--by", "reader-b", "--log", "notes/verification.md")
+    e.run("facts.py", "add", "--section", "S", "--fact", "The threshold is about 42 percent or more.", "--as-of", "2026", "--source", "one", "--point", "p001")
+    assert e.run("facts.py", "revise", "f009", "--fact", "x")[0] != 0
+    code, out = e.run("facts.py", "revise", "f001")
+    assert code != 0 and "nothing to revise" in out, out
+    code, out = e.run("facts.py", "revise", "f001", "--fact", "The threshold is 42 percent.", "--caveat", "As the page states it.")
+    f = first_json(out)
+    assert code == 0 and f["fact"] == "The threshold is 42 percent." and f["was"][0]["fact"].startswith("The threshold is about") \
+        and f["was"][0]["caveat"] == "" and f["was"][0]["replaced"], out
+    assert "The threshold is 42 percent. |" in e.read("reports/facts-sheet.md") and e.run("facts.py", "check")[0] == 0
+    code, out = e.run("facts.py", "revise", "f001", "--add-point", "p007")
+    assert code != 0 and "unknown point p007" in out and "p007" not in e.read("data/facts.jsonl"), out
+    assert e.run("facts.py", "revise", "f001", "--drop-point", "p004")[0] != 0
+    code, out = e.run("facts.py", "revise", "f001", "--recheck-by", "2027-01-31")
+    assert code == 0 and first_json(out)["recheck_by"] == "2027-01-31" and len(first_json(out)["was"]) == 1, out
 
 
 def main():

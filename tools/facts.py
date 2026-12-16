@@ -12,9 +12,13 @@ Usage: python3 -I tools/facts.py build      write the sheet
                                             append a fact (refused if it breaks a rule) and rebuild the sheet;
                                             --check defaults to the checks logged for the --point items;
                                             --recheck-by marks it fast-changing
+       python3 -I tools/facts.py revise <id> [--fact "..."] [--caveat "..."] [--as-of "..."] [--add-point p012]
+                                     [--drop-point p004] [--recheck-by YYYY-MM-DD|none]
+                                            correct a fact: the old wording is kept in "was" with the day it was
+                                            replaced; refused if the result breaks a rule; rebuilds the sheet
 
 Fact fields: id, section, fact, as_of, source_ids (record ids), caveat, check, added, and optional fast_changing
-(true) with recheck_by (YYYY-MM-DD). Rules checked:
+(true) with recheck_by (YYYY-MM-DD), and was (earlier wordings, each with the day it was replaced; set by revise). Rules checked:
 - ids are unique; every source id is a record; at least one of them has verification "verified" and a type
   that is not in archive.json "weak_types" (for example an encyclopedia: fine for leads, not as sole support);
 - `check` names at least one verification-log row as "notes/<file>.md #<n>", and that file has a table row
@@ -195,10 +199,68 @@ def add(argv):
         print(f"note: the quotation \"{q[:60]}\" is in none of its points: quote a point's own words.", file=sys.stderr)
 
 
+def revise(argv):
+    import argparse, json
+    ap = argparse.ArgumentParser(prog="facts.py revise")
+    ap.add_argument("id")
+    for k in ("fact", "caveat", "as-of", "recheck-by"):
+        ap.add_argument("--" + k)
+    ap.add_argument("--add-point", action="append", default=[])
+    ap.add_argument("--drop-point", action="append", default=[])
+    a = ap.parse_args(argv)
+    L.lock("facts")
+    facts, recs = L.read_jsonl(L.FACTS), L.read_jsonl(L.RECORDS)
+    f = next((x for x in facts if x.get("id") == a.id), None)
+    if not f:
+        sys.exit(f"no fact {a.id!r}")
+    before = json.dumps(f, sort_keys=True)
+    old = {k: f.get(k, "") for k, v in (("fact", a.fact), ("caveat", a.caveat), ("as_of", a.as_of)) if v is not None and v.strip() != f.get(k, "")}
+    for k, v in (("fact", a.fact), ("caveat", a.caveat), ("as_of", a.as_of)):
+        if v is not None:
+            f[k] = v.strip()
+    missing = [i for i in a.drop_point if i not in f.get("point_ids", [])]
+    if missing:
+        sys.exit(f"{a.id} does not rest on {', '.join(missing)}")
+    pts = {p["id"]: p for p in L.read_jsonl(L.POINTS)}
+    ids = [i for i in f.get("point_ids", []) if i not in a.drop_point] + [i for i in a.add_point if i not in f.get("point_ids", [])]
+    if a.add_point or a.drop_point:
+        f["point_ids"] = ids
+        if not ids:
+            del f["point_ids"]
+        for i in a.add_point:                           # a new point brings its source and its logged check with it
+            pt = pts.get(i, {})
+            if pt.get("source_id") and pt["source_id"] not in f["source_ids"]:
+                f["source_ids"].append(pt["source_id"])
+            if pt.get("check") and pt["check"] not in f["check"]:
+                f["check"] = "; ".join(x for x in (f["check"], pt["check"]) if x)
+    if a.recheck_by == "none":
+        f.pop("fast_changing", None), f.pop("recheck_by", None)
+    elif a.recheck_by:
+        f.update(fast_changing=True, recheck_by=a.recheck_by)
+    if json.dumps(f, sort_keys=True) == before:
+        sys.exit("nothing to revise: give --fact, --caveat, --as-of, --add-point, --drop-point or --recheck-by with a new value")
+    if old:
+        f.setdefault("was", []).append(old | {"replaced": L.TODAY})
+    bad = [b for b in problems(facts, recs) if b.startswith(f["id"] + ":")]
+    if bad:
+        sys.exit("not saved: " + "; ".join(bad))
+    L.write_jsonl(L.FACTS, facts)
+    with open(L.SHEET, "w", encoding="utf-8") as fh:
+        fh.write(render(facts, recs))
+    print(json.dumps(f, ensure_ascii=False, indent=1))
+    figs, quotes = beyond_points(f, pts)
+    if figs:
+        print(f"note: {', '.join(figs)} in the fact is in none of its points ({', '.join(f.get('point_ids', []))}).", file=sys.stderr)
+    for q in quotes:
+        print(f"note: the quotation \"{q[:60]}\" is in none of its points: quote a point's own words.", file=sys.stderr)
+
+
 def main():
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
     if cmd == "add":
         return add(sys.argv[2:])
+    if cmd == "revise":
+        return revise(sys.argv[2:])
     if cmd not in ("build", "check"):
         sys.exit(__doc__)
     facts, recs = L.read_jsonl(L.FACTS), L.read_jsonl(L.RECORDS)

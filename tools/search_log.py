@@ -4,10 +4,14 @@
 Usage: python3 -I tools/search_log.py new <name> --question "What was looked for."
            start a log: sources/own--search-<name>/ with README.md (method, limits: edit it) and searches.csv
        python3 -I tools/search_log.py add <name> --where "the agency's site search" --query "words used"
-                                      --results N --relevant N [--url URL [--fetch]] [--saved FILE] [--note "..."]
+                                      [--results N --relevant N] [--url URL [--fetch]] [--saved FILE] [--note "..."]
            append one search. --results is how many hits it listed, --relevant how many were what the question asks
-           for (0 for a search that found nothing). --fetch saves the results page at --url with one request, curl's
-           own User-Agent; --saved copies in a page a person saved by hand. A refusal is recorded in the row.
+           for (0 for a search that found nothing): give them for what you saw. --fetch saves the results page at
+           --url with one request, curl's own User-Agent; --saved copies in a page a person saved by hand. With
+           either, the counts may be left out until the saved page is read (then: set). A fetch that is refused
+           writes no row unless the counts are given, because nothing was seen; with counts, the row says so.
+       python3 -I tools/search_log.py set <name> <n> --results N --relevant N [--note "..."]
+           fill in or correct the counts of search n after reading its saved page
        python3 -I tools/search_log.py show <name>
        python3 -I tools/search_log.py register <name> --theme "<theme name>" --type <type> [--title "..."]
            record the log as an own dataset (tools/add_source.py --own); do this once it holds the searches
@@ -74,11 +78,16 @@ def cmd_add(a):
     L.lock("search-" + a.name)
     d = folder(a.name)
     data = rows(d)
-    if a.relevant > a.results:
+    seen = a.results is not None and a.relevant is not None
+    if (a.results is None) != (a.relevant is None):
+        sys.exit("give both --results and --relevant, or neither")
+    if not seen and not (a.fetch or a.saved):
+        sys.exit("give --results and --relevant: they may be left out only with --fetch or --saved, until the saved page is read")
+    if seen and a.relevant > a.results:
         sys.exit("--relevant cannot be more than --results")
     n = len(data) + 1
-    row = dict(n=n, date=L.TODAY, where=a.where.strip(), query=a.query.strip(), url=a.url or "", results=a.results,
-               relevant=a.relevant, saved_file="", note=(a.note or "").strip())
+    row = dict(n=n, date=L.TODAY, where=a.where.strip(), query=a.query.strip(), url=a.url or "", results=a.results if seen else "",
+               relevant=a.relevant if seen else "", saved_file="", note=(a.note or "").strip())
     if a.fetch and a.saved:
         sys.exit("give --fetch or --saved, not both")
     if a.fetch:
@@ -88,6 +97,10 @@ def cmd_add(a):
         os.makedirs(d, exist_ok=True)                    # fetch removes a folder it leaves empty; this one holds the log
         if path:
             row["saved_file"] = os.path.basename(path)
+        elif not seen:
+            sys.exit(f"nothing recorded: results page not saved: {reason}. Nothing was seen, so this is not a search that found "
+                     "nothing. If the results were seen another way, add the row with --results and --relevant and a --note "
+                     "saying how, or with --saved FILE")
         else:
             row["note"] = "; ".join(x for x in (row["note"], "results page not saved: " + reason) if x)
     elif a.saved:
@@ -98,9 +111,36 @@ def cmd_add(a):
         shutil.copyfile(a.saved, os.path.join(d, row["saved_file"]))
         row["note"] = "; ".join(x for x in (row["note"], "results page saved by hand") if x)
     write(d, data + [row])
-    out = {"row": row, "searches": n, "relevant_in_all": sum(int(r["relevant"]) for r in data) + a.relevant}
+    out = {"row": row, "searches": n, "relevant_in_all": sum(int(r["relevant"] or 0) for r in data) + (a.relevant or 0)}
+    if not seen:
+        out["next"] = (f"read {row['saved_file']}, then: search_log.py set {a.name} {n} --results N --relevant N "
+                       "(register refuses a log with counts missing)")
     rid = "own-search-" + a.name
     if any(r["id"] == rid for r in L.read_jsonl(L.RECORDS)):
+        out["note"] = ("this log is already recorded: run python3 -I tools/captures.py update --accept-changes, "
+                       "and recompute any point over it (tools/points.py recompute)")
+    print(json.dumps(out, ensure_ascii=False, indent=1))
+
+
+def uncounted(data):
+    return [r["n"] for r in data if r["results"] == "" or r["relevant"] == ""]
+
+
+def cmd_set(a):
+    L.lock("search-" + a.name)
+    d = folder(a.name)
+    data = rows(d)
+    row = next((r for r in data if r["n"] == str(a.n)), None)
+    if not row:
+        sys.exit(f"no search {a.n} in this log")
+    if a.relevant > a.results:
+        sys.exit("--relevant cannot be more than --results")
+    row.update(results=a.results, relevant=a.relevant)
+    if a.note:
+        row["note"] = "; ".join(x for x in (row["note"], a.note.strip()) if x)
+    write(d, data)
+    out = {"row": row}
+    if any(r["id"] == "own-search-" + a.name for r in L.read_jsonl(L.RECORDS)):
         out["note"] = ("this log is already recorded: run python3 -I tools/captures.py update --accept-changes, "
                        "and recompute any point over it (tools/points.py recompute)")
     print(json.dumps(out, ensure_ascii=False, indent=1))
@@ -109,9 +149,11 @@ def cmd_add(a):
 def cmd_show(a):
     data = rows(folder(a.name))
     for r in data:
-        print(f"{r['n']}. {r['date']} | {r['where']} | {r['query']} | results {r['results']}, relevant {r['relevant']}"
+        counts = f"results {r['results']}, relevant {r['relevant']}" if r["n"] not in uncounted(data) else "counts not filled in"
+        print(f"{r['n']}. {r['date']} | {r['where']} | {r['query']} | {counts}"
               + (f" | {r['saved_file']}" if r["saved_file"] else "") + (f" | {r['note']}" if r["note"] else ""))
-    print(f"SEARCHES: {len(data)} (relevant results {sum(int(r['relevant']) for r in data)})")
+    print(f"SEARCHES: {len(data)} (relevant results {sum(int(r['relevant'] or 0) for r in data)})"
+          + (f"; counts missing for {', '.join(uncounted(data))}" if uncounted(data) else ""))
 
 
 def cmd_register(a):
@@ -119,6 +161,9 @@ def cmd_register(a):
     data = rows(d)
     if not data:
         sys.exit("the log holds no search yet")
+    if uncounted(data):
+        sys.exit(f"search {', '.join(uncounted(data))} has no counts: read its saved page, then "
+                 f"search_log.py set {a.name} <n> --results N --relevant N")
     title = a.title or "Search log: " + open(os.path.join(d, "README.md"), encoding="utf-8").readline().split(":", 1)[-1].strip()
     cmd = [sys.executable, "-I", os.path.join(L.TOOLS, "add_source.py"), "--own", os.path.relpath(d, L.ROOT) + "/",
            "--title", title, "--theme", a.theme, "--type", a.type, "--date", max(r["date"] for r in data)]
@@ -138,11 +183,17 @@ def main():
     s.add_argument("name")
     s.add_argument("--where", required=True)
     s.add_argument("--query", required=True)
-    s.add_argument("--results", type=int, required=True)
-    s.add_argument("--relevant", type=int, required=True)
+    s.add_argument("--results", type=int)
+    s.add_argument("--relevant", type=int)
     s.add_argument("--url")
     s.add_argument("--fetch", action="store_true")
     s.add_argument("--saved")
+    s.add_argument("--note")
+    s = sub.add_parser("set")
+    s.add_argument("name")
+    s.add_argument("n", type=int)
+    s.add_argument("--results", type=int, required=True)
+    s.add_argument("--relevant", type=int, required=True)
     s.add_argument("--note")
     s = sub.add_parser("show")
     s.add_argument("name")
@@ -152,7 +203,7 @@ def main():
     s.add_argument("--type", required=True)
     s.add_argument("--title")
     a = ap.parse_args()
-    {"new": cmd_new, "add": cmd_add, "show": cmd_show, "register": cmd_register}[a.cmd](a)
+    {"new": cmd_new, "add": cmd_add, "set": cmd_set, "show": cmd_show, "register": cmd_register}[a.cmd](a)
 
 
 if __name__ == "__main__":

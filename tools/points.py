@@ -18,9 +18,12 @@ Usage: python3 -I tools/points.py add <source-id> --point "One statement." --quo
        python3 -I tools/points.py recheck [<source-id> ...]
        python3 -I tools/points.py requote <point-id> --quote "the words in the newest copy"
        python3 -I tools/points.py recompute <point-id> [--point "The corrected statement."]   (a computed point; needs a new check)
+       python3 -I tools/points.py requery <point-id> --sql "SELECT ..." [--point "..."] [--file/--at/--header-row/--table]
+                                          replace the query of a computed point that is not checked and that no fact
+                                          rests on (one a checker returned, usually); it stays for a check
        python3 -I tools/points.py keep <point-id> --reason "why the point still stands as history"
        python3 -I tools/points.py conflict <point-id> <point-id> [...] --about "what the sources disagree on"
-       python3 -I tools/points.py resolve <conflict-id> --resolution "which reading holds, and why"
+       python3 -I tools/points.py resolve <conflict-id> --resolution "which reading holds, and why" --by <name>
                                           [--not-a-conflict]
        python3 -I tools/points.py check
 
@@ -44,7 +47,8 @@ Rules (add refuses, check reports):
 - A conflict (data/conflicts.jsonl) links two or more points that cannot all be right, or that give different
   figures for the same thing. It is open until resolved with a stated resolution; --not-a-conflict records that
   the points only looked contradictory (different dates, scopes or definitions). A fact may not rest on a
-  point in an open conflict (tools/facts.py check).
+  point in an open conflict (tools/facts.py check). --by names who decided; check lists as a warning a conflict
+  closed by the extractor of one of its points, until a second reader closes it again under their own name.
 Because the quote is tested against the saved copy on every check, a copy that is replaced or edited shows up as
 a point whose quote is gone.
 
@@ -367,6 +371,46 @@ def cmd_recompute(a):
         print(f"note: {', '.join(facts)} rests on this point: it needs a new check, and the fact's wording may need the new figure.", file=sys.stderr)
 
 
+def cmd_requery(a):
+    """Replace the query of a computed point that is not checked and that no fact rests on (a returned point, usually)."""
+    recs, points = {r["id"]: r for r in L.read_jsonl(L.RECORDS)}, L.read_jsonl(L.POINTS)
+    p = next((x for x in points if x["id"] == a.id), None)
+    if not p or not p.get("compute"):
+        sys.exit(f"no point {a.id!r}" if not p else f"{a.id} is quoted, not computed; use requote")
+    facts = [f["id"] for f in L.read_jsonl(L.FACTS) if a.id in f.get("point_ids", [])]
+    if p["status"] != "extracted" or facts:
+        sys.exit(f"{a.id} is {p['status']}" + (f" and behind {', '.join(facts)}" if facts else "") + ": a query is replaced only on a point "
+                 "that is not checked and that no fact rests on. Compute a new point, have it checked, and reject this one")
+    if is_stale(p):
+        sys.exit(f"{a.id} is stale: settle it first (points.py recompute, keep or review --status rejected)")
+    r, c = recs[p["source_id"]], p["compute"]
+    try:
+        inputs = (T.inputs_for(r, L.Saved(), a.file, a.table, a.at, a.header_row) if a.file or a.table else
+                  [{k: v for k, v in i.items() if k in ("table", "path", "at", "header_row", "source")} for i in c["inputs"]])
+    except T.Refused as x:
+        sys.exit(str(x))
+    cols, rows = run_or_exit(inputs, a.sql)
+    if not T.solid(rows):
+        sys.exit(f"the result is {T.render(cols, rows)}: a computed point needs at least one row and no NULL")
+    unnamed = [x for x in cols if not re.fullmatch(r"[A-Za-z_]\w*", x)]
+    if unnamed:
+        sys.exit(f"name every column with AS (for example ... AS share): {unnamed[0]!r} is an expression")
+    for i in inputs:
+        info = T.info_of(i)
+        i.update(sha256=info["sha256"], rows=info["rows"])
+    new = {"inputs": inputs, "sql": a.sql.strip(), "columns": cols, "result": rows}
+    statement = (a.point or p["point"]).strip()
+    extra = unsupported_numbers(statement, new, p.get("date", ""), fetched_dates(new, r))
+    if extra:
+        sys.exit(f"the new query gives {T.render(cols, rows)}, and {', '.join(extra)} in the statement is not in it, the query or the "
+                 "point's date: give the corrected statement with --point \"...\"")
+    p.update(point=statement, quote=T.render(cols, rows), compute=new, path=own_path(inputs))
+    for k in ("checked_by", "check", "returned"):
+        p.pop(k, None)
+    save(points)
+    print(json.dumps({k: p[k] for k in ORDER if k in p}, ensure_ascii=False, indent=1))
+
+
 def cmd_requote(a):
     recs, points = {r["id"]: r for r in L.read_jsonl(L.RECORDS)}, L.read_jsonl(L.POINTS)
     p = next((x for x in points if x["id"] == a.id), None)
@@ -456,7 +500,7 @@ def problems(points, recs):
     return bad, verified, unchecked
 
 
-C_ORDER = ("id", "point_ids", "about", "status", "resolution", "added", "closed")
+C_ORDER = ("id", "point_ids", "about", "status", "resolution", "resolved_by", "added", "closed")
 C_STATUS = ("open", "resolved", "not-a-conflict")
 
 
@@ -485,6 +529,18 @@ def conflict_problems(conflicts, points):
         if c["status"] != "open" and not c.get("resolution"):
             bad.append(f"{cid}: a closed conflict needs its resolution")
     return bad
+
+
+def own_resolutions(conflicts, points):
+    """Warnings: a closed conflict whose resolver extracted one of its points. Nobody else has read the decision."""
+    by = {p["id"]: p for p in points}
+    out = []
+    for c in conflicts:
+        mine = [i for i in c.get("point_ids", []) if c.get("resolved_by") and by.get(i, {}).get("extracted_by") == c["resolved_by"]]
+        if c.get("status") != "open" and mine:
+            out.append(f"warn {c['id']}: closed by {c['resolved_by']}, who extracted {', '.join(mine)}; a second reader confirms it "
+                       f"with points.py resolve {c['id']} --by <name> --resolution \"...\"")
+    return out
 
 
 def open_conflicts(conflicts=None):
@@ -516,9 +572,12 @@ def cmd_resolve(a):
     c = next((x for x in conflicts if x["id"] == a.id), None)
     if not c:
         sys.exit(f"no conflict {a.id!r}")
-    c.update(status="not-a-conflict" if a.not_a_conflict else "resolved", resolution=a.resolution.strip(), closed=L.TODAY)
+    c.update(status="not-a-conflict" if a.not_a_conflict else "resolved", resolution=a.resolution.strip(), resolved_by=a.by.strip(),
+             closed=L.TODAY)
     L.write_jsonl(L.CONFLICTS, [{k: x[k] for k in C_ORDER if k in x} for x in conflicts])
     print(json.dumps(c, ensure_ascii=False, indent=1))
+    for w in own_resolutions([c], L.read_jsonl(L.POINTS)):
+        print("note: " + w[5:], file=sys.stderr)
 
 
 def cmd_add(a):
@@ -1114,7 +1173,13 @@ def main():
     s = sub.add_parser("keep"); s.add_argument("id"); s.add_argument("--reason", required=True)
     s = sub.add_parser("conflict"); s.add_argument("ids", nargs="+"); s.add_argument("--about", required=True)
     s = sub.add_parser("resolve"); s.add_argument("id"); s.add_argument("--resolution", required=True)
+    s.add_argument("--by", required=True, help="who decided; a conflict closed by the extractor of one of its points is listed by check "
+                   "until a second reader closes it again under their own name")
     s.add_argument("--not-a-conflict", action="store_true")
+    s = sub.add_parser("requery"); s.add_argument("id"); s.add_argument("--sql", required=True)
+    s.add_argument("--point", help="the corrected statement, when the new result no longer carries the old one's numbers")
+    s.add_argument("--file"); s.add_argument("--at"); s.add_argument("--header-row")
+    s.add_argument("--table", action="append", metavar="name=PART[::json.path or sheet]")
     sub.add_parser("check")
     a = ap.parse_args()
     if a.cmd != "check":
@@ -1153,11 +1218,13 @@ def main():
         cmd_conflict(a)
     elif a.cmd == "resolve":
         cmd_resolve(a)
+    elif a.cmd == "requery":
+        cmd_requery(a)
     else:
         points, conflicts = L.read_jsonl(L.POINTS), L.read_jsonl(L.CONFLICTS)
         bad, verified, unchecked = problems(points, L.read_jsonl(L.RECORDS))
         bad += conflict_problems(conflicts, points)
-        for b in bad:
+        for b in bad + own_resolutions(conflicts, points):
             print(b)
         print(f"POINT PROBLEMS: {len(bad)} (points {len(points)}, quotes found {verified}, not checkable {unchecked}, "
               f"conflicts {len(conflicts)}, open {sum(c.get('status') == 'open' for c in conflicts)})")

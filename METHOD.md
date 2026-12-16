@@ -89,6 +89,7 @@ Pages change. `tools/recapture.py` keeps a new copy when a page's text differs f
 | Situation | Command | Effect |
 |---|---|---|
 | The page says it in other words | `points.py requote <id> --quote "..."` | New quote, tested against the newest copy; status returns to `extracted` |
+| A computed point's query was wrong (a checker returned it) | `points.py requery <id> --sql "..." [--point "..."]` | New query and result; only while unchecked and with no fact resting on it |
 | A computed point's query gives another result on the newer copy | `points.py recompute <id> [--point "..."]` | New result; status returns to `extracted` |
 | The page dropped it; the point records what it used to say | `points.py keep <id> --reason "..."` | Marked `historical`; no longer counted as stale |
 | It is no longer true or useful | `points.py review <id> --status rejected --by <name>` | Leaves briefs and search |
@@ -224,6 +225,7 @@ Two or more key points that cannot all be right, or that give different figures 
 | `point_ids`, `about` | The points; what they disagree on |
 | `status` | `open`, `resolved`, or `not-a-conflict` (the points differ only in date, scope, definition or wording) |
 | `resolution` | Which reading holds and why; required once closed |
+| `resolved_by` | Who decided (`resolve --by`). `points.py check` lists as a warning a conflict closed by the extractor of one of its points, until a second reader closes it again |
 
 While a conflict is open, briefs mark its points `DISPUTED` and no fact may be promoted from them. Look for conflicts whenever two sources give a number, date or definition for the same thing.
 
@@ -242,6 +244,7 @@ While a conflict is open, briefs mark its points `DISPUTED` and no fact may be p
 | `check` | Verification-log row, as `notes/<file>.md #<n>` |
 | `added` | Date recorded; set by `tools/facts.py add`. Feeds `tools/q changes` |
 | `point_ids` | Optional: the checked points this fact was promoted from; none may be in an open conflict |
+| `was` | Earlier wordings (`fact`, `caveat`, `as_of` as they were) with the day each was `replaced`; set by `tools/facts.py revise` |
 | `fast_changing`, `recheck_by` | `true` and a date for facts that go stale |
 
 ## Verification logs (`notes/verification-<round>.md`)
@@ -258,7 +261,7 @@ Results: `confirmed`, `corrected` (say how), `not supported`, and `returned for 
 
 ## Absences
 
-"None found" is evidence only of a search. A search log (`tools/search_log.py`; `sources/own--search-<name>/`) holds one row per search: `date`, `where`, `query`, `url`, `results` (hits listed), `relevant` (hits that were what the question asks for), `saved_file` (the results page, fetched once or saved by hand) and `note`. Recorded as an own dataset, it supports a computed point such as "3 searches listed 0 relevant results", which a second reader checks with their own query. The point names the places and words; it never says the thing does not exist. A requirement's `not-found` mark (`searched`) is the same idea for one party and one duty.
+"None found" is evidence only of a search. A search log (`tools/search_log.py`; `sources/own--search-<name>/`) holds one row per search: `date`, `where`, `query`, `url`, `results` (hits listed), `relevant` (hits that were what the question asks for), `saved_file` (the results page, fetched once or saved by hand) and `note`. The counts are what a reader saw: for a fetched or saved page they are filled in after reading it (`search_log.py set`), and a log with counts missing cannot be recorded. A fetch that was refused writes no row unless the counts were seen another way, since a page nobody saw is not a search that found nothing. Recorded as an own dataset, it supports a computed point such as "3 searches listed 0 relevant results", which a second reader checks with their own query. The point names the places and words; it never says the thing does not exist. A requirement's `not-found` mark (`searched`) is the same idea for one party and one duty.
 
 ## Text extraction and search
 
