@@ -3350,6 +3350,91 @@ def test_fact_revise_keeps_the_old_wording(e):
     assert code == 0 and first_json(out)["recheck_by"] == "2027-01-31" and len(first_json(out)["was"]) == 1, out
 
 
+def test_coding_dataset_is_double_coded_compared_settled_and_checked(e):
+    e.add_verified()
+    c = lambda *args: e.run("coding.py", *args)
+    assert c("new", "terms", "--question", "q", "--columns", "access,item")[0] != 0                 # a reserved column name
+    code, out = c("new", "terms", "--question", "What do the terms say about automated access?", "--columns", "access,sharing")
+    assert code == 0 and "Question: What do the terms say" in e.read("sources/own--coding-terms/README.md"), out
+    for col, codes in (("access", ("prohibited", "silent")), ("sharing", ("prohibited", "silent"))):
+        for k in codes:
+            assert c("define", "terms", "--column", col, "--code", k, "--means", f"The text is {k} on {col}.")[0] == 0
+    assert c("define", "terms", "--column", "nope", "--code", "x", "--means", "y")[0] != 0
+    assert c("item", "terms", "t1", "--source", "missing")[0] != 0
+    e.write("items.csv", "item,label,source_id,where\n" + "".join(f"t{n},Text {n},one,\n" for n in range(1, 5)))
+    assert first_json(c("items", "terms", "--from-file", e.path("items.csv"))[1])["items"] == 4
+    assert c("item", "terms", "t1")[0] != 0                                                         # already an item
+    sheet = c("sheet", "terms", "--coder", "a")[1]
+    assert "`silent`: The text is silent on access." in sheet and "- `t1`: Text 1 | read: `tools/q text one`" in sheet and "Items to code (4)" in sheet
+    code, out = c("code", "terms", "t1", "--coder", "a", "--set", "access=allowed", "--set", "sharing=silent")
+    assert code != 0 and "access = 'allowed' (codes: prohibited, silent)" in out, out
+    assert c("code", "terms", "t1", "--coder", "a", "--set", "access=silent")[0] != 0               # every column needs a code
+    stored = first_json(c("code", "terms", "t1", "--coder", "a", "--set", "access=silent", "--set", "sharing=silent", "--note", "close")[1])["stored"]
+    assert stored == {"item": "t1", "note": "close", "access": "silent", "sharing": "silent"}, stored
+    assert "- `t1`: access=silent, sharing=silent | close" in c("sheet", "terms", "--coder", "a", "--mine")[1]       # recorded again below
+    a_codes = {"t1": "prohibited,silent", "t2": "prohibited,silent", "t3": "silent,silent", "t4": "silent,prohibited"}
+    b_codes = {"t1": "prohibited,silent", "t2": "silent,silent", "t3": "silent,silent", "t4": "silent,prohibited"}
+    for item, v in a_codes.items():
+        assert c("code", "terms", item, "--coder", "a", "--set", "access=" + v.split(",")[0], "--set", "sharing=" + v.split(",")[1])[0] == 0
+    e.write("b.csv", "item,access,sharing,note\n" + "".join(f"{i},{v},\n" for i, v in b_codes.items()))
+    assert first_json(c("codes", "terms", "--coder", "b", "--from-file", e.path("b.csv"))[1])["coded"] == 4
+    assert "Items to code (0)" in c("sheet", "terms", "--coder", "b")[1] and "prohibited,silent" not in c("sheet", "terms", "--coder", "c")[1]
+    assert c("final", "terms")[0] == 0 and c("check")[0] == 0                                       # before a comparison: nothing disputed yet
+    os.remove(e.path("sources/own--coding-terms/coded.csv"))
+    code, out = c("compare", "terms")
+    res = first_json(out)
+    assert code == 0 and res["agreement"][0] == {"column": "access", "items": 4, "agree": 3, "percent": "75.0", "kappa": "0.500"}, out
+    assert res["agreement"][1]["kappa"] == "1.000" and res["disagreements"] == 1 and res["not_settled"] == 1, out
+    assert c("code", "terms", "t2", "--coder", "b", "--set", "access=prohibited", "--set", "sharing=silent")[0] != 0   # no change after seeing
+    code, out = c("final", "terms")
+    assert code != 0 and "1 disagreement(s) not settled (t2 access)" in out, out
+    assert c("register", "terms", "--theme", "Alpha theme", "--type", "government")[0] != 0
+    assert c("settle", "terms", "t2", "--column", "access", "--code", "allowed", "--by", "reader-c", "--reason", "x")[0] != 0
+    assert c("settle", "terms", "t1", "--column", "access", "--code", "silent", "--by", "reader-c", "--reason", "x")[0] != 0   # not disputed
+    code, out = c("settle", "terms", "t2", "--column", "access", "--code", "prohibited", "--by", "reader-c", "--reason", "Section 4 bars scripts.")
+    assert code == 0 and first_json(out)["left"] == 0, out
+    assert first_json(c("final", "terms")[1])["basis"] == {"agreed": 3, "settled": 1, "single": 0}
+    assert "t2,Text 2,one,prohibited,silent,settled" in e.read("sources/own--coding-terms/coded.csv")
+    assert "t2 access: a prohibited, b silent -> prohibited (reader-c: Section 4 bars scripts.)" in c("show", "terms")[1]
+    code, out = c("check")
+    assert code == 0 and "CODING PROBLEMS: 0 (datasets 1)" in out, out
+    assert first_json(c("compare", "terms")[1])["not_settled"] == 0                                  # a second compare keeps the settlement
+    code, out = c("register", "terms", "--theme", "Alpha theme", "--type", "government")
+    assert code == 0 and any(r["id"] == "own-coding-terms" for r in e.records()) and "points.py compute own-coding-terms" in out, out
+    code, out = e.run("points.py", "compute", "own-coding-terms", "--file", "agreement.csv", "--by", "reader-a",
+                      "--point", "Two coders gave the same access code to 3 of 4 texts (kappa 0.5).",
+                      "--sql", "SELECT agree, items, kappa FROM t WHERE \"column\" = 'access'")
+    assert code == 0 and first_json(out)["quote"] == "agree = 3, items = 4, kappa = 0.5", out
+    code, out = e.run("points.py", "compute", "own-coding-terms", "--file", "coded.csv", "--by", "reader-a",
+                      "--point", "2 of 4 texts prohibit automated access.", "--sql", "SELECT sum(access = 'prohibited') AS n, count(*) AS texts FROM t")
+    assert code == 0, out
+    e.write("sources/own--coding-terms/codes-b.csv", e.read("sources/own--coding-terms/codes-b.csv").replace("t3,silent,silent", "t3,prohibited,silent"))
+    code, out = c("check")
+    assert code == 1 and "agreement.csv is not what the coders' files give" in out and "coded.csv is not what" not in out.split("agreement.csv")[0], out
+
+
+def test_coding_sample_and_single_coded_items(e):
+    c = lambda *args: e.run("coding.py", *args)
+    c("new", "rows", "--question", "q", "--columns", "kind")
+    for k in ("x", "y"):
+        c("define", "rows", "--column", "kind", "--code", k, "--means", "Kind " + k + ".")
+    e.write("items.csv", "item\n" + "".join(f"r{n}\n" for n in range(1, 11)))
+    c("items", "rows", "--from-file", e.path("items.csv"))
+    assert c("sample", "rows", "--n", "11", "--seed", "3")[0] != 0
+    assert c("sheet", "rows", "--coder", "b", "--sample")[0] != 0                                    # no sample yet
+    assert first_json(c("sample", "rows", "--n", "4", "--seed", "3")[1])["sample"] == 4 and c("sample", "rows", "--n", "4", "--seed", "3")[0] != 0
+    picked = [l for l in e.read("sources/own--coding-rows/sample.csv").split()[1:]]
+    assert len(picked) == 4 and "Items to code (4)" in c("sheet", "rows", "--coder", "b", "--sample")[1]
+    e.write("a.csv", "item,kind\n" + "".join(f"r{n},x\n" for n in range(1, 11)))
+    c("codes", "rows", "--coder", "a", "--from-file", e.path("a.csv"))
+    e.write("b.csv", "item,kind\n" + "".join(f"{i},x\n" for i in picked))
+    c("codes", "rows", "--coder", "b", "--from-file", e.path("b.csv"))
+    res = first_json(c("compare", "rows")[1])
+    assert res["agreement"] == [{"column": "kind", "items": 4, "agree": 4, "percent": "100.0", "kappa": ""}] and res["items_one_coder_only"] == 6, res
+    assert first_json(c("final", "rows")[1])["basis"] == {"agreed": 4, "settled": 0, "single": 6}
+    assert c("check")[0] == 0
+
+
 def main():
     only = sys.argv[1] if len(sys.argv) > 1 else ""
     tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_") and only in n]

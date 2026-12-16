@@ -259,6 +259,22 @@ One table; the first column is the row number that `check` cites. `tools/points.
 
 Results: `confirmed`, `corrected` (say how), `not supported`, and `returned for rewording: <why>` (written by `review --status returned`; the recheck after the rewording is a later row for the same point). For a computed point the fourth column holds the result and the checker's query.
 
+## Coded datasets
+
+A count of readings ("12 of 40 texts prohibit X") rests on someone's reading of each text. A coded dataset (`tools/coding.py`; `sources/own--coding-<name>/`) makes the readings checkable:
+
+| File | Content |
+|---|---|
+| `codebook.csv` | `column`, `code`, `definition`: every code a coder may give, written before coding and fixed once it begins |
+| `items.csv` | `item`, `label`, `source_id`, `where`: what is coded and how a coder reads it |
+| `codes-<coder>.csv` | One coder's code for each item and column, with a `note`; fixed once the coders are compared |
+| `sample.csv` | The items drawn for the second coder, when not all are coded twice |
+| `agreement.csv` | Per column: `items` both coded, `agree`, `percent`, `kappa` (Cohen's; empty when both coders gave one code throughout) |
+| `disagreements.csv` | Each difference, with `settled`, `settled_by` and `reason` |
+| `coded.csv` | The result: one row per item, with `basis` `agreed`, `settled` or `single` |
+
+Each coder works from `coding.py sheet` alone. `coding.py check` (part of `tools/check.sh`) fails when a code is not in the codebook, or when `agreement.csv`, `disagreements.csv` or `coded.csv` is not what the coders' files give. Counts and agreement figures enter the archive as computed points over these files. Two agents of the same model are two coders only in a weak sense: say who coded in the README, and report the agreement beside any count.
+
 ## Absences
 
 "None found" is evidence only of a search. A search log (`tools/search_log.py`; `sources/own--search-<name>/`) holds one row per search: `date`, `where`, `query`, `url`, `results` (hits listed), `relevant` (hits that were what the question asks for), `saved_file` (the results page, fetched once or saved by hand) and `note`. The counts are what a reader saw: for a fetched or saved page they are filled in after reading it (`search_log.py set`), and a log with counts missing cannot be recorded. A fetch that was refused writes no row unless the counts were seen another way, since a page nobody saw is not a search that found nothing. Recorded as an own dataset, it supports a computed point such as "3 searches listed 0 relevant results", which a second reader checks with their own query. The point names the places and words; it never says the thing does not exist. A requirement's `not-found` mark (`searched`) is the same idea for one party and one duty.

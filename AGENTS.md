@@ -153,6 +153,28 @@ python3 -I tools/points.py compute own-search-<name> --file searches.csv --point
 - **A rule that changed between versions:** date each version's point, link them as a conflict, and resolve it naming the version in force and from when. Both points can then support facts. A consolidated text does not date its sentences: leave such a point undated and add a separate dated point quoting the text's "as amended" line.
 - At the start of a round, read `tools/q questions --status open`: these are the round's candidates.
 
+## Code a set of texts
+
+When a claim is a count of readings ("12 of 40 terms prohibit scripts"), the readings are a coded dataset: a codebook, two coders who do not see each other's codes, and the agreement between them in the data.
+
+```bash
+python3 -I tools/coding.py new <name> --question "What is being coded." --columns access,sharing
+python3 -I tools/coding.py define <name> --column access --code silent --means "The text says nothing about automated tools."
+python3 -I tools/coding.py item <name> <item> --source <id> [--where "tools/q text <id> --section Terms"]
+python3 -I tools/coding.py sheet <name> --coder a
+python3 -I tools/coding.py compare <name>
+python3 -I tools/coding.py settle <name> <item> --column access --code restricted --by <name> --reason "..."
+python3 -I tools/coding.py final <name>
+python3 -I tools/coding.py register <name> --theme "<theme name>" --type <type>
+```
+
+- Write the whole codebook first: every code with a definition a stranger could apply, and a code for "says nothing". Say in the definitions how to treat what coders will otherwise each decide alone: words the text quotes from others, a passing mention, a text that takes a side on a neighbouring matter, and which amounts or dates count. A definition does not change once coding has begun, so try the codebook on two or three items yourself first.
+- An item is a source, a part of one, or a row of a data file; `--where` is how a coder reads it. Many items: `items <name> --from-file FILE.csv`.
+- Give each coder the output of `sheet` and nothing else: a different person, or a fresh agent each. A coder records with `coding.py code` (the sheet gives the line) and opens no file in the dataset's folder. Coding many rows from a script: `codes <name> --coder a --from-file FILE.csv`.
+- When the set is too large to code twice, `sample <name> --n N --seed S` draws the items the second coder reads (`sheet --coder b --sample`); the rest are marked `single` in the result, and the README says so.
+- `compare` writes `agreement.csv` (per column: items both coded, how many alike, percent, Cohen's kappa) and `disagreements.csv`. After it, a coder's file no longer changes. Someone other than the two coders settles each disagreement where possible, with the reason.
+- `final` writes `coded.csv`; `register` records the dataset. Counts from `coded.csv` and the agreement from `agreement.csv` are computed points, checked by someone else; `register` prints both lines. State the agreement wherever a count from the dataset is reported.
+
 ## Requirements and commitments
 
 When a source places a duty on named parties (a law, a memo, a standard), or a party promises something in its own words, record it once and mark what the evidence shows for each party:
