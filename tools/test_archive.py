@@ -2988,6 +2988,11 @@ def test_json_served_under_a_structured_media_type_is_kept_as_json(e):
     rec = e.records()[-1]
     assert rec["local"][0]["path"].endswith("page.json"), rec["local"]
     assert "token-based procurement" in e.run("q", "text", rec["id"])[1]
+    old = e.path(rec["local"][0]["path"])                                # a copy saved before this was fixed: .bin beside its headers
+    os.replace(old, old[:-5] + ".bin")
+    e.write("data/sources.jsonl", e.read("data/sources.jsonl").replace("page.json", "page.bin"))
+    e.write("data/captures.jsonl", e.read("data/captures.jsonl").replace("page.json", "page.bin"))
+    assert "token-based procurement" in e.run("q", "text", rec["id"])[1]
 
 
 def test_computed_point_fails_the_check_when_the_data_changes(e):

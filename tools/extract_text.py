@@ -39,7 +39,7 @@ from html.parser import HTMLParser
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lib as L
 
-VERSION = 24
+VERSION = 25
 CACHE = L.P("data", "cache", "text")
 TEXT_EXT = {".html": "html", ".htm": "html", ".xml": "html", ".pdf": "pdf", ".txt": "text", ".md": "text", ".rst": "text",
             ".json": "text", ".csv": "text", ".patch": "text", ".diff": "text",
@@ -683,7 +683,7 @@ def plain_text(raw, path=""):
     text = decode(raw, path)
     if path.lower().endswith(".txt") and len(re.findall(r"</?(p|a|div|span|br|li|td|h[1-6])\b", text[:20000], re.I)) > 20:
         return html_text(raw, path)                          # HTML saved under a .txt name
-    if path.lower().endswith(".json"):
+    if path.lower().endswith(".json") or served_as_json(path):
         try:
             import json
             text = json.dumps(json.loads(text), ensure_ascii=False, indent=1)
@@ -713,8 +713,21 @@ def md_sections(text):
         yield " > ".join(p for p in path if p), "\n".join(buf).strip()
 
 
+def served_as_json(path):
+    """A copy kept as .bin whose saved response headers call it JSON (application/hal+json and the like)."""
+    if not path.lower().endswith(".bin"):
+        return False
+    hdr = os.path.splitext(path if os.path.isabs(path) else L.P(path))[0] + ".hdr"
+    try:
+        with open(hdr, "rb") as f:
+            types = re.findall(rb"(?im)^content-type:\s*([^;\r\n]+)", f.read(20000))
+    except OSError:
+        return False
+    return bool(types) and re.fullmatch(rb"application/([\w.-]+\+)?json", types[-1].strip().lower()) is not None
+
+
 def kind(path):
-    return TEXT_EXT.get(os.path.splitext(path)[1].lower())
+    return TEXT_EXT.get(os.path.splitext(path)[1].lower()) or ("text" if served_as_json(path) else None)
 
 
 def pdf_tool():
