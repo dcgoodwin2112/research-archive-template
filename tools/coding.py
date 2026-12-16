@@ -349,6 +349,12 @@ def cmd_sheet(a):
     if not NAME.fullmatch(a.coder):
         sys.exit("a coder's name is lower-case letters, digits and hyphens")
     cols, left = columns(d), todo(d, items, a.coder, a.sample)
+    if a.part:
+        m = re.fullmatch(r"(\d+)/(\d+)", a.part)
+        if not m or not 1 <= int(m[1]) <= int(m[2]):
+            sys.exit("--part is K/N, as in 2/5")
+        mine_ids = {i["item"] for n, i in enumerate(items) if n % int(m[2]) == int(m[1]) - 1}
+        left = [i for i in left if i["item"] in mine_ids]
     q = open(os.path.join(d, "README.md"), encoding="utf-8").readline().split(":", 1)[-1].strip()
     print(f"# Coding sheet for coder {a.coder}: {q}\n")
     print("Read each item as its line says and give it one code per column, from the codebook only. Code what the text says, "
@@ -371,6 +377,9 @@ def cmd_sheet(a):
         for r in mine.values():
             print(f"- `{r['item']}`: " + ", ".join(f"{c}={r[c]}" for c in cols) + (f" | {r['note']}" if r["note"] else ""))
         print()
+    if a.part:
+        print(f"This sheet is part {a.part} of the items: other readers code the rest under the same coder name. Code only the "
+              "items listed here.\n")
     print(f"## Items to code ({len(left)})\n")
     for i in left:
         how = i["where"] or (f"tools/q text {i['source_id']}" if i["source_id"] else "")
@@ -514,6 +523,7 @@ def main():
     s = sub.add_parser("sample"); s.add_argument("name"); s.add_argument("--n", type=int, required=True); s.add_argument("--seed", type=int, required=True)
     s = sub.add_parser("sheet"); s.add_argument("name"); s.add_argument("--coder", required=True); s.add_argument("--sample", action="store_true")
     s.add_argument("--mine", action="store_true", help="also list this coder's own codes so far")
+    s.add_argument("--part", help="K/N: every Nth item, so that several readers share one coder's sheet")
     s = sub.add_parser("code"); s.add_argument("name"); s.add_argument("item"); s.add_argument("--coder", required=True)
     s.add_argument("--set", action="append", default=[], metavar="column=code"); s.add_argument("--note")
     s = sub.add_parser("codes"); s.add_argument("name"); s.add_argument("--coder", required=True); s.add_argument("--from-file", required=True)

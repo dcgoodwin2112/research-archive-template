@@ -3450,6 +3450,9 @@ def test_coding_dataset_is_double_coded_compared_settled_and_checked(e):
     assert first_json(c("items", "terms", "--from-file", e.path("items.csv"))[1])["items"] == 4
     assert c("item", "terms", "t1")[0] != 0                                                         # already an item
     sheet = c("sheet", "terms", "--coder", "a")[1]
+    part = c("sheet", "terms", "--coder", "a", "--part", "2/2")[1]
+    assert "Items to code (2)" in part and "`t2`" in part and "`t1`" not in part and "part 2/2" in part, part
+    assert c("sheet", "terms", "--coder", "a", "--part", "3/2")[0] != 0
     assert "`silent`: The text is silent on access." in sheet and "- `t1`: Text 1 | read: `tools/q text one`" in sheet and "Items to code (4)" in sheet
     code, out = c("code", "terms", "t1", "--coder", "a", "--set", "access=allowed", "--set", "sharing=silent")
     assert code != 0 and "access = 'allowed' (codes: prohibited, silent)" in out, out
@@ -3531,7 +3534,7 @@ def test_facts_audit_briefs_a_new_reader_and_keeps_the_verdicts(e):
     code, out = au("new", "r1")
     assert code == 0 and first_json(out)["facts"] == 2 and "Scope: all 2 facts" in e.read("sources/own--audit-r1/README.md"), out
     sheet = au("sheet", "r1", "--auditor", "reader-c")[1]
-    assert "Commands you may use" in sheet and "No other `tools/q` command" in sheet, sheet
+    assert "Commands you may use" in sheet and "No other `tools/q` command" in sheet and "not `audit.py show`" in sheet, sheet
     assert "### f001" in sheet and "Statement: The threshold is 42 percent." in sheet and "tools/q text one --section" in sheet, sheet
     assert "The marmalade threshold is 42 percent." not in sheet and "notes/verification.md" not in sheet        # no quotation, no earlier check
     own = au("sheet", "r1", "--auditor", "reader-a")[1]
