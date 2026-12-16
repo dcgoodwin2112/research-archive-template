@@ -203,6 +203,8 @@ def fetch(url, dest_dir, stem="page"):
             os.rmdir(dest_dir)
         return None, reason
     ext = EXT.get(ctype)
+    if not ext and re.fullmatch(r"application/[\w.-]+\+(json|xml)", ctype):     # application/hal+json, application/atom+xml
+        ext = "." + ctype.rsplit("+", 1)[1]
     if not ext:
         e = os.path.splitext(urlparse(url).path)[1].lower()
         ext = e if re.fullmatch(r"\.[a-z0-9]{1,5}", e) else ".bin"

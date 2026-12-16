@@ -67,6 +67,7 @@ RAW = {"latin1": (("<html><head><title>Caf\xe9 r\xe8gles</title></head><body><ma
        "latin1-meta": (("<html><head><meta charset='windows-1252'><title>Caf\xe9</title></head><body><main><p>Le seuil est fix\xe9 "
                         "\xe0 42 pour cent.</p>" + "<p>texte de remplissage</p>" * 150 + "</main></body></html>").encode("latin-1"), "text/html"),
        "empty": (b"", "text/plain"),
+       "hal": (json.dumps({"title": "Notice", "description": "A token-based procurement approach. " * 40}).encode(), "application/hal+json"),
        "binary": (bytes(range(256)) * 40, "application/octet-stream"),
        "big": (b"<html><body><main>" + b"<p>A long page sentence number one two three.</p>" * 100000 + b"<p>needle-at-the-end</p></main></body></html>", "text/html")}
 
@@ -2979,6 +2980,14 @@ def test_checker_may_list_names_in_another_order(e):
     code, out = e.run("points.py", "review", "p001", "--status", "checked", "--by", "reader-b", "--sql",
                       "SELECT count(*) AS n, group_concat(host, ', ') AS which FROM (SELECT host FROM t WHERE status = 200 ORDER BY host DESC)")
     assert code == 0 and first_json(out)["status"] == "checked", out
+
+
+def test_json_served_under_a_structured_media_type_is_kept_as_json(e):
+    code, out = e.run("add_source.py", e.base + "raw/hal", "--theme", "Alpha theme", "--type", "press")
+    assert code == 0, out
+    rec = e.records()[-1]
+    assert rec["local"][0]["path"].endswith("page.json"), rec["local"]
+    assert "token-based procurement" in e.run("q", "text", rec["id"])[1]
 
 
 def test_computed_point_fails_the_check_when_the_data_changes(e):
