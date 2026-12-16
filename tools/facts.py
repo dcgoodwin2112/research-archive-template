@@ -198,6 +198,9 @@ def add(argv):
     with open(L.SHEET, "w", encoding="utf-8") as fh:
         fh.write(render(facts + [f], recs))
     print(json.dumps(f, ensure_ascii=False, indent=1))
+    have = sorted({x["section"] for x in facts})
+    if have and a.section not in have:
+        print(f"note: {a.section!r} is a new section of the facts sheet. Sections so far: {'; '.join(have)}", file=sys.stderr)
     figs, quotes = beyond_points(f, {p["id"]: p for p in L.read_jsonl(L.POINTS)})   # a fact should say no more than its points
     if figs:
         print(f"note: {', '.join(figs)} in the fact is in none of its points ({', '.join(a.point)}). "

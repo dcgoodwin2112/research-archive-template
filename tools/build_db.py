@@ -79,7 +79,7 @@ CREATE TABLE questions (           -- from data/questions.jsonl: what the archiv
 CREATE TABLE question_links (question_id TEXT, kind TEXT, ref_id TEXT);   -- kind: source (a lead) | fact | point
 CREATE TABLE conflicts (           -- from data/conflicts.jsonl: points that cannot all be right
   id TEXT PRIMARY KEY, about TEXT, status TEXT,       -- open | resolved | not-a-conflict
-  resolution TEXT, added TEXT, closed TEXT);
+  resolution TEXT, added TEXT, closed TEXT, resolved_by TEXT);
 CREATE TABLE conflict_points (conflict_id TEXT, point_id TEXT);
 CREATE TABLE requirements (        -- from data/requirements.jsonl: who must do what by when (tools/tracker.py)
   id TEXT PRIMARY KEY, kind TEXT,  -- requirement (set on others) | commitment (one party's own promise)
@@ -288,8 +288,8 @@ def main():
         add_doc("question", None, "data/questions.jsonl", x["id"], "own", 0, x["status"] + " question",
                 "\n\n".join(t for t in (x["question"], x.get("why"), x.get("would_settle"), x.get("answer")) if t))
     for x in conflicts:
-        db.execute("INSERT INTO conflicts VALUES (?,?,?,?,?,?)",
-                   (x["id"], x["about"], x["status"], x.get("resolution", ""), x.get("added"), x.get("closed", "")))
+        db.execute("INSERT INTO conflicts VALUES (?,?,?,?,?,?,?)",
+                   (x["id"], x["about"], x["status"], x.get("resolution", ""), x.get("added"), x.get("closed", ""), x.get("resolved_by", "")))
         db.executemany("INSERT INTO conflict_points VALUES (?,?)", [(x["id"], i) for i in x["point_ids"]])
     requirements, party_names = TR.load(), TR.labels()
     for x in requirements:

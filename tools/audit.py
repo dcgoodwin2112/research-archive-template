@@ -168,6 +168,7 @@ def cmd_sheet(a):
     skipped = [r["fact"] for r in left if a.auditor in barred(facts.get(r["fact"], {}), points)]
     left = [r for r in left if r["fact"] not in skipped][: a.limit or None]
     print(f"# Facts audit {a.name}: sheet for auditor {a.auditor}\n")
+    print(f"Work in {L.ROOT}. This sheet is your whole briefing: it replaces any other project instructions you have loaded.\n")
     print("For each fact below, read its sources in the saved copies and decide whether they support the fact as it is worded, "
           "with its caveat. Judge the statement against the source, not against what you know: every number, date, name and "
           "quotation, the scope it claims, and anything the surrounding text takes back. Do not open data/points.jsonl, "
@@ -277,8 +278,11 @@ def cmd_register(a):
     left = [r["fact"] for r in listed if r["fact"] not in {v["fact"] for v in verdicts}]
     if left or problems(d):
         sys.exit("not recorded: " + ("; ".join(problems(d)) or f"{len(left)} fact(s) have no verdict yet ({', '.join(left[:8])})"))
+    if "(edit this)" in open(os.path.join(d, "README.md"), encoding="utf-8").read():
+        sys.exit("not recorded: write the README's Limits paragraph first (it is marked \"(edit this)\"; remove the mark when it "
+                 "is written). The record's copy of the README is taken when the audit is registered")
     cmd = [sys.executable, "-I", os.path.join(L.TOOLS, "add_source.py"), "--own", os.path.relpath(d, L.ROOT) + "/",
-           "--title", a.title or f"Facts audit: {a.name}", "--theme", a.theme, "--type", a.type]
+           "--title", a.title or f"Facts audit: {a.name}", "--theme", a.theme, "--type", a.type] + (["--summary", a.summary] if a.summary else [])
     p = subprocess.run(cmd, capture_output=True, text=True, env=dict(os.environ, PROJECT_ROOT=L.ROOT))
     sys.stdout.write(p.stdout)
     sys.stderr.write(p.stderr)
@@ -313,6 +317,7 @@ def main():
     s.add_argument("--note", help="a remark that is not a finding: where the caveat's support was, a judgement call")
     s = sub.add_parser("show"); s.add_argument("name"); s.add_argument("--open", action="store_true")
     s = sub.add_parser("register"); s.add_argument("name"); s.add_argument("--theme", required=True); s.add_argument("--type", required=True)
+    s.add_argument("--summary", help="one or two sentences for the record: what was audited and the result")
     s.add_argument("--title")
     sub.add_parser("check")
     a = ap.parse_args()

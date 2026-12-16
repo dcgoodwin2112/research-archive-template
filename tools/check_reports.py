@@ -41,7 +41,7 @@ DOCNUM = re.compile(r"\b[A-Za-z]+(?:\.[A-Za-z]+)*\.?-\d[\w-]*|\b\d+[A-Za-z]\w*" 
                     r"|\b[A-Z][A-Za-z]*[A-Z]\w*[ \u00a0]\d+\.\d+\b")                   # a version in a name: OZG 2.0, TLS 1.3
 # a number that names a document or a provision: EO 14409, Section 280, § 3501, H.R. 9643, S. 5051, RIN 0955-AA10,
 # Bulletin 2026-54, Public Law 111-274, issue #4585, NSF 26-512
-REF = re.compile(r"(?:§+\s*|\b(?:EO|E\.O\.|Executive Order|Section|Sec\.|H\.\s?R\.|(?<!U\.)S\.|RIN|Bulletin|Public Law|Pub\. ?L\.|[Ii]ssue)\s+(?:No\.\s*)?#?)\d[\w.-]*"
+REF = re.compile(r"(?:§+\s*|\b(?:EO|E\.O\.|Executive Order|Section|Sec\.|H\.\s?R\.|(?<!U\.)S\.|RIN|Bulletin|Public Law|Public Act|Pub\. ?L\.|[Ii]ssue)\s+(?:No\.\s*)?#?)\d[\w.-]*"
                  r"|(?<![\w&])#\d+\b|\b[A-Z]{2,}\s\d+(?:-\d+)+\b")
 
 

@@ -484,6 +484,9 @@ def test_fact_sheet_out_of_step_and_fast_changing_rule(e):
 
 def test_fact_needs_a_source_that_is_not_a_weak_type(e):
     e.write("archive.json", json.dumps(dict(CONFIG, weak_types=["press"])))
+    e.write("sources/own--x/README.md", "# X\n\nMethod.\n")
+    code, out = e.run("add_source.py", "--own", "sources/own--x/", "--title", "X", "--theme", "Alpha theme", "--type", "press")
+    assert code != 0 and "weak type" in out, out
     e.add_verified()
     e.run("review.py", "one", "--type", "press")
     e.write("notes/verification.md", LOG)
@@ -1304,7 +1307,7 @@ def test_quotation_of_a_fact_with_inner_marks_code_and_a_leading_sign(e):
 
 def test_numbers_that_name_a_document_are_not_figures(e):
     e.write("reports/r.md", "# R\n\nUnder EO 14409, Executive Order 14434 and Section 280, H.R. 9643 and S. 5051 (issue #4585, NSF 26-512, "
-            "OCC Bulletin 2026-54, RIN 0955-AA10, § 3501, Public Law 111-274) the count in the U.S. was 77 of 105 hosts.\n")
+            "OCC Bulletin 2026-54, RIN 0955-AA10, § 3501, Public Law 111-274, Public Act 25-9) the count in the U.S. was 77 of 105 hosts.\n")
     out = e.run("check_reports.py")[1]
     assert "number 77 is not in any fact" in out and "number 105 is not in any fact" in out, out
     assert "REPORT PROBLEMS: 2 " in out, out
@@ -1850,8 +1853,15 @@ def test_conflict_links_points_and_blocks_facts_until_resolved(e):
     e.run("facts.py", "build")
     code, out = e.run("facts.py", "check")
     assert code == 1 and "point p001 is in open conflict c001" in out, out
+    e.run("points.py", "resolve", "c001", "--resolution", "x", "--not-a-conflict", "--by", "reader-c")
+    data = e.read("data/conflicts.jsonl")
+    e.write("data/conflicts.jsonl", "")
+    code, out = e.run("points.py", "conflict", "p001", "p002", "--about", "The threshold again")    # a fact already rests on p001
+    assert code == 0 and "f001 rests on a point in this conflict" in out and "points.py resolve c001" in out, out
+    e.write("data/conflicts.jsonl", data.replace('"status": "not-a-conflict"', '"status": "open"'))
     code, out = e.run("points.py", "resolve", "c001", "--resolution", "Source two is a draft; 42 is the adopted figure.", "--by", "reader-c")
-    assert code == 0 and first_json(out)["status"] == "resolved", out
+    assert code == 0 and first_json(out)["status"] == "resolved" and "p002 is not checked" in out, out
+    assert '"resolved_by": "reader-c"' in e.run("q", "conflicts")[1]
     assert e.run("facts.py", "check")[0] == 0 and "conflicts 1, open 0" in e.run("points.py", "check")[1]
     assert first_json(e.run("points.py", "resolve", "c001", "--resolution", "Different years.", "--not-a-conflict", "--by", "reader-c")[1])["status"] == "not-a-conflict"
 
@@ -3360,6 +3370,8 @@ def test_search_log_records_what_was_looked_for_and_supports_an_absence(e):
                       "--results", "10", "--relevant", "0", "--saved", e.path("saved.html"))
     assert code == 0 and "saved by hand" in first_json(out)["row"]["note"] and first_json(out)["searches"] == 3, out
     assert "SEARCHES: 3 (relevant results 0)" in e.run("search_log.py", "show", "permits")[1]
+    assert "(edit this)" in e.run("search_log.py", "register", "permits", "--theme", "Alpha theme", "--type", "government")[1]
+    e.write("sources/own--search-permits/README.md", e.read("sources/own--search-permits/README.md").replace(" (edit this)", ""))
     code, out = e.run("search_log.py", "register", "permits", "--theme", "Alpha theme", "--type", "government")
     rec = next(r for r in e.records() if r["id"] == "own-search-permits")
     assert code == 0 and rec["flags"] == ["own-measurement"] and rec["title"].startswith("Search log: Has the board"), out
@@ -3410,6 +3422,8 @@ def test_search_log_counts_follow_the_saved_page(e):
     code, out = e.run("search_log.py", "set", "forms", "1", "--results", "3", "--relevant", "0")
     assert code == 0 and first_json(out)["row"]["results"] == 3, out
     assert "results 3, relevant 0" in e.run("search_log.py", "show", "forms")[1]
+    assert "(edit this)" in e.run("search_log.py", "register", "forms", "--theme", "Alpha theme", "--type", "government")[1]
+    e.write("sources/own--search-forms/README.md", e.read("sources/own--search-forms/README.md").replace(" (edit this)", ""))
     assert e.run("search_log.py", "register", "forms", "--theme", "Alpha theme", "--type", "government")[0] == 0
 
 
@@ -3498,7 +3512,10 @@ def test_coding_dataset_is_double_coded_compared_settled_and_checked(e):
     assert code == 0 and "CODING PROBLEMS: 0 (datasets 1)" in out, out
     assert first_json(c("compare", "terms")[1])["not_settled"] == 0                                  # a second compare keeps the settlement
     code, out = c("register", "terms", "--theme", "Alpha theme", "--type", "government")
-    assert code == 0 and any(r["id"] == "own-coding-terms" for r in e.records()) and "points.py compute own-coding-terms" in out, out
+    assert code != 0 and "(edit this)" in out, out                                                  # the README's own paragraphs first
+    e.write("sources/own--coding-terms/README.md", e.read("sources/own--coding-terms/README.md").replace(" (edit this)", ""))
+    code, out = c("register", "terms", "--theme", "Alpha theme", "--type", "government", "--summary", "Four texts coded twice.")
+    assert code == 0 and any(r["id"] == "own-coding-terms" and r["summary"] == "Four texts coded twice." for r in e.records()) and "points.py compute own-coding-terms" in out, out
     code, out = e.run("points.py", "compute", "own-coding-terms", "--file", "agreement.csv", "--by", "reader-a",
                       "--point", "Two coders gave the same access code to 3 of 4 texts (kappa 0.5).",
                       "--sql", "SELECT agree, items, kappa FROM t WHERE \"column\" = 'access'")
@@ -3565,6 +3582,8 @@ def test_facts_audit_briefs_a_new_reader_and_keeps_the_verdicts(e):
     assert e.run("facts.py", "revise", "f002", "--fact", "The threshold is 42 percent, as the page gives it.")[0] == 0
     out = au("show", "r1")[1]
     assert "fact reworded since" in out and "findings not yet acted on: 0" in out and "f002" not in au("show", "r1", "--open")[1].split("AUDIT")[0], out
+    assert "(edit this)" in au("register", "r1", "--theme", "Alpha theme", "--type", "government")[1]
+    e.write("sources/own--audit-r1/README.md", e.read("sources/own--audit-r1/README.md").replace(" (edit this)", ""))
     code, out = au("register", "r1", "--theme", "Alpha theme", "--type", "government")
     assert code == 0 and any(r["id"] == "own-audit-r1" for r in e.records()), out
     code, out = e.run("points.py", "compute", "own-audit-r1", "--file", "verdicts.csv", "--by", "reader-a", "--point", "Of 2 facts audited, 1 was supported as worded and 1 needed a minor correction.",

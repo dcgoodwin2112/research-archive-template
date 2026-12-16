@@ -164,9 +164,12 @@ def cmd_register(a):
     if uncounted(data):
         sys.exit(f"search {', '.join(uncounted(data))} has no counts: read its saved page, then "
                  f"search_log.py set {a.name} <n> --results N --relevant N")
+    if "(edit this)" in open(os.path.join(d, "README.md"), encoding="utf-8").read():
+        sys.exit("not recorded: read the README's Limits paragraph, add what this search did not cover, and remove the mark "
+                 "\"(edit this)\". The record's copy of the README is taken when the log is registered")
     title = a.title or "Search log: " + open(os.path.join(d, "README.md"), encoding="utf-8").readline().split(":", 1)[-1].strip()
     cmd = [sys.executable, "-I", os.path.join(L.TOOLS, "add_source.py"), "--own", os.path.relpath(d, L.ROOT) + "/",
-           "--title", title, "--theme", a.theme, "--type", a.type, "--date", max(r["date"] for r in data)]
+           "--title", title, "--theme", a.theme, "--type", a.type, "--date", max(r["date"] for r in data)] + (["--summary", a.summary] if a.summary else [])
     p = subprocess.run(cmd, capture_output=True, text=True, env=dict(os.environ, PROJECT_ROOT=L.ROOT))
     sys.stdout.write(p.stdout)
     sys.stderr.write(p.stderr)
@@ -201,6 +204,7 @@ def main():
     s.add_argument("name")
     s.add_argument("--theme", required=True)
     s.add_argument("--type", required=True)
+    s.add_argument("--summary", help="one or two sentences for the record: what was looked for, where, and the result")
     s.add_argument("--title")
     a = ap.parse_args()
     {"new": cmd_new, "add": cmd_add, "set": cmd_set, "show": cmd_show, "register": cmd_register}[a.cmd](a)

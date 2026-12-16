@@ -101,6 +101,9 @@ def main():
     ap.add_argument("--keep", action="store_true", help="record a 404 or 410 as link only instead of stopping")
     a = ap.parse_args()
     if a.own:
+        if a.type in cfg.get("weak_types", []):
+            sys.exit(f"type {a.type!r} is a weak type (archive.json weak_types): no fact could rest on this dataset's points. "
+                     "Give an own dataset the type of the sources it was made from")
         return add_own(a, cfg, themes)
     if not a.url:
         sys.exit("give a URL, or --own sources/own--<name>/")

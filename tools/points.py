@@ -565,6 +565,12 @@ def cmd_conflict(a):
     with open(L.CONFLICTS, "a", encoding="utf-8") as f:
         f.write(json.dumps(c, ensure_ascii=False) + "\n")
     print(json.dumps(c, ensure_ascii=False, indent=1))
+    rest = [f["id"] for f in L.read_jsonl(L.FACTS) if set(f.get("point_ids", [])) & set(a.ids)]
+    if rest:
+        print(f"note: {', '.join(rest)} rest{'s' if len(rest) == 1 else ''} on a point in this conflict, and a fact cannot rest on a point in an "
+              f"open conflict: facts.py check fails until it is closed. Have a second reader settle it now "
+              f"(points.py resolve {c['id']} --resolution \"...\" --by <name>; add --not-a-conflict when only dates, scope or wording differ)",
+              file=sys.stderr)
 
 
 def cmd_resolve(a):
@@ -576,6 +582,9 @@ def cmd_resolve(a):
              closed=L.TODAY)
     L.write_jsonl(L.CONFLICTS, [{k: x[k] for k in C_ORDER if k in x} for x in conflicts])
     print(json.dumps(c, ensure_ascii=False, indent=1))
+    loose = [p["id"] for p in L.read_jsonl(L.POINTS) if p["id"] in c.get("point_ids", []) and p.get("status") != "checked"]
+    if loose:
+        print(f"note: {', '.join(loose)} {'is' if len(loose) == 1 else 'are'} not checked: the resolution rests on a reading nobody has confirmed", file=sys.stderr)
     for w in own_resolutions([c], L.read_jsonl(L.POINTS)):
         print("note: " + w[5:], file=sys.stderr)
 
