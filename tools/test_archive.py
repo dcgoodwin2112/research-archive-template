@@ -3531,6 +3531,7 @@ def test_facts_audit_briefs_a_new_reader_and_keeps_the_verdicts(e):
     code, out = au("new", "r1")
     assert code == 0 and first_json(out)["facts"] == 2 and "Scope: all 2 facts" in e.read("sources/own--audit-r1/README.md"), out
     sheet = au("sheet", "r1", "--auditor", "reader-c")[1]
+    assert "Commands you may use" in sheet and "No other `tools/q` command" in sheet, sheet
     assert "### f001" in sheet and "Statement: The threshold is 42 percent." in sheet and "tools/q text one --section" in sheet, sheet
     assert "The marmalade threshold is 42 percent." not in sheet and "notes/verification.md" not in sheet        # no quotation, no earlier check
     own = au("sheet", "r1", "--auditor", "reader-a")[1]

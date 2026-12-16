@@ -176,6 +176,8 @@ def cmd_sheet(a):
           "The Read lines open the place the main evidence was recorded; a detail or the caveat may rest elsewhere in the same "
           "source, so read further when the named place does not carry it. Make no outside request: the audit is of the copy the "
           "archive holds.\n")
+    print("Commands you may use: `tools/q text` and `tools/q data` on the sources named below, and `audit.py verdict`. "
+          "No other `tools/q` command (`source`, `points`, `facts`, `brief`, `search`, `sql`): they show the points and earlier checks.\n")
     print("Verdicts:\n- `ok`: the copies support the fact as worded, with its caveat.\n- `minor`: they support it in substance, but a "
           "detail is wrong, missing or stronger than the source (a date, a rounding, a scope, a caveat a reader needs), or its caveat says something the copies do not, or it is true as worded but would mislead a reader without a caveat it lacks."
           "\n- `major`: "
