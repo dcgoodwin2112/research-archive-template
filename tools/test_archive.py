@@ -5,10 +5,11 @@ local web server on 127.0.0.1; nothing leaves the machine and the archive itself
 Usage: tools/test.sh   (python3 -I tools/test_archive.py [name-substring])
 Prints one line per failure and "TESTS: passed/total". Add a test_* function when you change a tool.
 """
-import datetime, functools, http.server, json, os, shutil, subprocess, sys, tempfile, threading, time
+import datetime, functools, html, http.server, json, os, shutil, subprocess, sys, tempfile, threading, time
 
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, TOOLS)
+import pdf_tables as PDF
 import extract_text as X        # pure functions only (html_text, pages_text, md_sections); no archive paths used
 import re
 PAGE = ("<html><head><title>Test page  one</title><script>var hidden = 'scriptword';</script></head><body>"
@@ -837,6 +838,89 @@ def test_pdf_pages_become_sections(e):
             assert open(cache, encoding="utf-8").read() == t and os.listdir(os.path.dirname(cache)) == ["x.v1.txt"]
     finally:
         X.pdf_tool = tool
+
+
+def _pdf_page(lines):
+    """(raw text, bbox XML) of one page as pdftotext gives them; lines: [(x, y, text)] in reading order, 6 points a letter."""
+    xml = "<page width=\"612\" height=\"792\">"
+    for x, y, text in lines:
+        for w in text.split():
+            xml += f'<word xMin="{x}" yMin="{y}" xMax="{x + 6 * len(w)}" yMax="{y + 12}">{html.escape(w)}</word>\n'
+            x += 6 * len(w) + 3
+    return "\n".join(t for _, _, t in lines), xml
+
+
+TIMING = [(72, 100, "Rules for the two kinds of tender are set out in the table below, by stage."),       # column by column, as pdftotext reads it
+          (72, 130, "Stage"), (72, 144.6, "Tenders issued before 1"), (72, 158.6, "May 2031 & still open"),
+          (72, 173.2, "Tenders issued later"), (72, 187.8, "Contracts with a term"), (72, 201.8, "of two years or more"),
+          (300, 130, "Approval"), (300, 144.6, "No later than 9 June 2032."),
+          (300, 173.2, "Before the tender is out."), (300, 187.8, "By 3 March 2033.")]
+
+
+def test_pdf_table_rows_are_read_across(e):
+    raw, xml = _pdf_page(TIMING)
+    got = PDF.tables(raw + "\x0c", xml)
+    assert got == {1: "Stage | Approval\nTenders issued before 1 May 2031 & still open | No later than 9 June 2032.\n"
+                      "Tenders issued later | Before the tender is out.\nContracts with a term of two years or more | By 3 March 2033."}, got
+    plain, t = X.pages_text(raw + "\x0cNext page."), X.pages_text(raw + "\x0cNext page.", got)
+    assert "# Page 1 tables, row by row\n\nStage | Approval\n" in t and X.TABLES.sub("", t) == plain, t      # the page keeps its own text
+    import points as PT
+    for quote in ("Stage Tenders issued before 1 May 2031", "By 3 March 2033. Next page.", "Tenders issued later Before the tender is"):
+        assert PT.norm(quote) in PT.norm(t), quote                 # down a column, across the page break past the table, and across a row
+    assert PT.where("Tenders issued later | Before the tender is out.", t) == "Page 1 tables, row by row"
+    figures, xml = _pdf_page([(72, 100 + 14 * i, n) for i, n in enumerate(["Orchard", "Apples", "Pears", "Quinces", "# Other"])]
+                             + [(260, 100 + 14 * i, n) for i, n in enumerate(["2030", "17", "4", "-", "3"])] + [(330, 100 + 14 * i, n) for i, n in enumerate(["2031", "19", "5", "N/A", "8"])])
+    got = PDF.tables(figures, xml)                                 # evenly spaced lines that do not wrap: each is a row
+    assert got == {1: "Orchard | 2030 | 2031\nApples | 17 | 19\nPears | 4 | 5\nQuinces | - | N/A\n# Other | 3 | 8"}, got
+    assert [h for h, _ in X.md_sections(X.pages_text(figures, got))][-1] == "Page 1 tables, row by row"      # "# Other" is a cell, not a heading
+
+
+def test_pdf_prose_lists_and_mismatched_positions_give_no_table(e):
+    left = ["The board met in spring", "and agreed that quinces", "ought to be weighed at", "harvest, not afterwards", "as growers had asked it", "to do for many years in"]
+    right = ["letters to its office. A", "second meeting was held", "when the frost came and", "only four members could", "travel, so the vote was", "put off until the summer"]
+    columns = [(72, 100 + 14 * i, t) for i, t in enumerate(left)] + [(300, 100 + 14 * i, t) for i, t in enumerate(right)]
+    assert PDF.tables(*_pdf_page(columns)) == {}
+    bullets = [l for i, t in enumerate(left) for l in ((72, 100 + 20 * i, "\u2022"), (100, 100 + 20 * i, t))]
+    assert PDF.tables(*_pdf_page(bullets)) == {}
+    signed = [(72, 100, "Ada Quill"), (72, 114, "Chair"), (300, 100, "Bo Reed"), (300, 114, "Member")]
+    assert PDF.tables(*_pdf_page(signed + [(72, 300, "Copies go to every grower on the list.")])) == {}
+    raw, xml = _pdf_page(TIMING)
+    assert PDF.tables(raw.replace("Stage", "Phase"), xml) == {} and PDF.tables(raw, "") == {}    # positions of another text, or none
+
+
+def test_pdf_table_from_a_real_file(e):
+    """A PDF written here and read by the installed pdftotext; without one that gives positions, the page's text alone."""
+    lines = [(72, 700, "Rules for the two kinds of tender are set out in the table below, by stage and by the date of approval."),
+             (72, 660, "Stage"), (72, 645, "Tenders for land issued before"), (72, 631, "or after May"), (72, 616, "Tenders issued later"), (72, 601, "Contracts in force"),
+             (300, 660, "Approval"), (300, 645, "No later than 9 June 2032."), (300, 616, "Before release."), (300, 601, "By 3 March 2033.")]
+    body = "BT /F1 12 Tf " + " ".join(f"1 0 0 1 {x} {y} Tm ({t}) Tj" for x, y, t in lines) + " ET"
+    out, at = "%PDF-1.4\n", []
+    for n, obj in enumerate(["<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Kids[3 0 R]/Count 1>>",
+                             "<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>",
+                             f"<</Length {len(body)}>>stream\n{body}\nendstream", "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>"], 1):
+        at.append(len(out))
+        out += f"{n} 0 obj{obj}endobj\n"
+    start = len(out)
+    out += "xref\n0 6\n0000000000 65535 f \n" + "".join(f"{a:010d} 00000 n \n" for a in at) + f"trailer<</Size 6/Root 1 0 R>>\nstartxref\n{start}\n%%EOF\n"
+    pdf = e.path("data/cache-test/t.pdf")
+    os.makedirs(os.path.dirname(pdf), exist_ok=True)
+    with open(pdf, "w", encoding="ascii") as f:
+        f.write(out)
+    if X.pdf_tool() != "pdftotext":
+        return
+    cache, find = pdf[:-4] + ".txt", X._pdf_tables
+    X._pdfs([(pdf, cache)])
+    with_rows = open(cache, encoding="utf-8").read()
+    X._pdf_tables = lambda path, raw: {}                          # as when pdftotext has no -bbox-layout
+    try:
+        X._pdfs([(pdf, cache)])
+    finally:
+        X._pdf_tables = find
+    plain = open(cache, encoding="utf-8").read()
+    assert plain.startswith("# Page 1\n\nRules for the two") and "tables" not in plain, plain
+    if subprocess.run(["pdftotext", "-bbox-layout", pdf, os.devnull], capture_output=True).returncode == 0:
+        assert with_rows == plain + ("\n\n# Page 1 tables, row by row\n\nStage | Approval\nTenders for land issued before or after May | No later than 9 June 2032.\n"
+                                     "Tenders issued later | Before release.\nContracts in force | By 3 March 2033."), with_rows
 
 
 def test_source_chunks_carry_section_heading_and_context(e):

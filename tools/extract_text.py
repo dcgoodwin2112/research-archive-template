@@ -27,7 +27,9 @@ most pages (a running header, a page number) is dropped, and so are the line num
 bill or draft (ten or more numbers rising by one down the page, on three or more pages and at least three pages
 in ten, or on two pages of a short bill whose count starts again on each; a single table of ranks or page of
 footnotes is left as it is), and the typesetter's margin lines in US Government Publishing Office PDFs. Words hyphenated across a line
-stay as printed ("authen-" / "tication"); quote matching ignores that hyphen and break. With neither tool, PDFs get no text and are listed by `tools/q stats`.
+stay as printed ("authen-" / "tication"); quote matching ignores that hyphen and break. When `pdftotext` can give
+word positions (-bbox-layout), a page with a table is followed by a section "# Page N tables, row by row"
+(pdf_tables.py): the same cells, one table row a line. The page's own text is not changed. With neither tool, PDFs get no text and are listed by `tools/q stats`.
 Text, Markdown, reStructuredText, CSV, patch and configuration files (TOML, YAML, INI): as is. JSON: re-indented, one value per line. Files are parsed as data only; nothing in them is run.
 Raise VERSION when extraction changes: cached text from an older version is ignored.
 """
@@ -38,8 +40,9 @@ from html.parser import HTMLParser
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lib as L
+import pdf_tables
 
-VERSION = 25
+VERSION = 26
 CACHE = L.P("data", "cache", "text")
 TEXT_EXT = {".html": "html", ".htm": "html", ".xml": "html", ".pdf": "pdf", ".txt": "text", ".md": "text", ".rst": "text",
             ".json": "text", ".csv": "text", ".patch": "text", ".diff": "text",
@@ -72,6 +75,7 @@ _JS_KEY = re.compile(r'(?:(?<![\w$.])([A-Za-z_$][\w$]{0,7})\.([A-Za-z_$][\w$]{0,
 _JS_JUNK = re.compile(r"https?:|^[/.#]|\.(js|css|png|jpe?g|svg|gif|webp|woff2?|json|ico)$|^[a-z0-9_.:/-]+$|^[A-Fa-f0-9-]{16,}$|[{}<>;=\\]|^\W*$")
 _H = {"h1": 1, "h2": 2, "h3": 3, "h4": 4, "h5": 5, "h6": 6}
 PAGE = re.compile(r"(^|\n)# Page \d+(\n|$)")
+TABLES = re.compile(r"\n\n# Page \d+ tables, row by row\n\n(.*?)(?=\n\n# Page \d+|\Z)", re.S)      # a section pages_text adds after a page
 
 
 def _names(mark):
@@ -770,7 +774,11 @@ def strip_running(pages):
 
 def joined_words(text):
     """Words split by a line-end hyphen, joined: "An-\\ntriebsfaktor" gives "Antriebsfaktor". For the search index."""
-    return " ".join(a + b for a, b in re.findall(r"(\w{2,})-\n(\w{2,})", text) if b[0].islower())
+    split = re.findall(r"(\w{2,})-\n(\w{2,})", text)
+    for line in text.split("\n"):
+        if " | " in line:                                         # a table row: its cells' lines are joined by spaces
+            split += re.findall(r"(\w{2,})- (\w{2,})", line)
+    return " ".join(a + b for a, b in split if b[0].islower())
 
 
 def line_number_runs(page, least=10):
@@ -810,8 +818,9 @@ _SLUG = re.compile(r"(?m)^(?:VerDate \w{3} \d{1,2} \d{4}|\d{2}:\d{2} \w{3} \d{1,
                    r"[A-Z]:\\[A-Z]+\\\S+|\w+ on DSK\w+ with \S+)[ \t]*(?:\n|$)")
 
 
-def pages_text(raw):
-    """PDF text with each page as a section. Both extractors end a page with a form feed."""
+def pages_text(raw, tables=None):
+    """PDF text with each page as a section. Both extractors end a page with a form feed. `tables` ({page number: rows},
+    from pdf_tables) go in a section of their own after the page, so that the page's words keep the order quotes rely on."""
     pages = [tidy(pg) for pg in raw.split("\x0c")]
     pages = [re.sub(r"\n{3,}", "\n\n", _SLUG.sub("", pg)).strip("\n") for pg in pages]
     runs = [line_number_runs(pg) for pg in pages]
@@ -824,7 +833,19 @@ def pages_text(raw):
         runs = [r or (s if s and s[0][2] <= 2 else []) for r, s in zip(runs, short)]
         pages = [strip_line_numbers(pg, r) if r else pg for pg, r in zip(pages, runs)]
     pages = strip_running(pages)
-    return "\n\n".join(f"# Page {n}\n\n{pg}" for n, pg in enumerate(pages, 1) if pg)
+    rows = {n: re.sub(r"(?m)^(?=#{1,6}\s)", r"\\", tidy(t)) for n, t in (tables or {}).items()}     # a "#" column is not a heading
+    return "\n\n".join(f"# Page {n}\n\n{pg}" + (f"\n\n# Page {n} tables, row by row\n\n{rows[n]}" if rows.get(n) else "")
+                       for n, pg in enumerate(pages, 1) if pg)
+
+
+def _pdf_tables(path, raw):
+    """The tables of a PDF whose text is `raw`; none when pdftotext is too old to give word positions, or fails."""
+    try:
+        done = subprocess.run(["pdftotext", "-enc", "UTF-8", "-bbox-layout", path, "-"], stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL, timeout=300)
+    except (OSError, subprocess.TimeoutExpired):
+        return {}
+    return pdf_tables.tables(raw, done.stdout.decode("utf-8", "replace")) if done.returncode == 0 else {}
 
 
 def _write(path, text):
@@ -857,10 +878,11 @@ def _pdfs(pairs):
                            stderr=subprocess.DEVNULL, timeout=1800)
         finally:
             os.unlink(t.name)
-    for (_, raw), c in zip(pairs, final):
+    for (p, raw), c in zip(pairs, final):
         if os.path.isfile(raw):
             with open(raw, encoding="utf-8", errors="replace") as f:
-                text = pages_text(f.read())
+                text = f.read()
+            text = pages_text(text, _pdf_tables(p, text) if tool == "pdftotext" and text.strip() else None)
             os.unlink(raw)
             _write(c, text)
 

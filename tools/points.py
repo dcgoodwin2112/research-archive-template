@@ -106,6 +106,9 @@ _MAP = str.maketrans({"\u2018": "'", "\u2019": "'", "\u201a": "'", "\u2039": "'"
 
 
 def norm(s):
+    rows = X.TABLES.findall(s)                           # a PDF's tables row by row, moved out of the way: a sentence can run
+    if rows:                                             # from one page to the next, past the section between them
+        s = "\n".join([X.TABLES.sub("", s)] + rows)
     s = X.PAGE.sub("\n", s)                              # "# Page N" lines are added by extraction, not by the source
     s = re.sub(r"(^|\n)\\?#{1,6} ", r"\1", s)             # so are the hashes in front of a heading (escaped in text files)
     s = re.sub(r"(?<=\s)\|(?=\s)|^\s*\||\|\s*$", " ", s)   # so is the bar between, before or after the cells of a table row
