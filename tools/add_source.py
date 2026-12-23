@@ -84,6 +84,7 @@ def add_own(a, cfg, themes):
 
 
 def main():
+    L.lock("sources")                                   # records and manifest: one writer at a time, from read to write
     cfg = L.config()
     themes = {t["name"]: t["slug"] for t in cfg["themes"]}
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)

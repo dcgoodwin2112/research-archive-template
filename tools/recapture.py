@@ -145,6 +145,7 @@ def jobs_for(rec, part, url):
 
 
 def main():
+    L.lock("sources")                                   # records and manifest: one writer at a time, from read to write
     want, dry, batch, part, url = sys.argv[1:], False, None, None, None
     anyfmt = "--any-format" in want
     want = [w for w in want if w != "--any-format"]

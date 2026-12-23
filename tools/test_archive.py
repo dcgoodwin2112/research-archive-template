@@ -3444,6 +3444,50 @@ def test_facts_added_side_by_side_get_one_id_each(e):
     assert e.run("facts.py", "check")[0] == 0
 
 
+def test_writers_of_one_file_wait_for_each_other(e):
+    """Each tool that rewrites a shared data file holds that file's lock from before it reads: with the lock held elsewhere it waits."""
+    import fcntl
+    e.add_verified()
+    point(e)
+    os.makedirs(e.path("data/cache"), exist_ok=True)
+
+    def waits(lock, tool, *args):
+        with open(e.path(f"data/cache/{lock}.lock"), "w") as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            p = subprocess.Popen([sys.executable, "-I", os.path.join(TOOLS, tool), *args], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                 text=True, env=dict(os.environ, PROJECT_ROOT=e.root))
+            try:
+                p.wait(timeout=1.5)
+                waited = False
+            except subprocess.TimeoutExpired:
+                waited = True
+            fcntl.flock(held, fcntl.LOCK_UN)
+        out = p.communicate(timeout=60)[0]
+        return waited, p.returncode, out
+
+    e.page("second.html", PAGE.replace("</body>", "<p>A second page.</p></body>"))
+    for lock, tool, args in (
+            ("sources", "add_source.py", (e.base + "second.html", "--theme", "Alpha theme", "--type", "government", "--id", "two")),
+            ("sources", "review.py", ("one", "--summary", "A new summary.")),
+            ("sources", "captures.py", ("update",)),
+            ("sources", "recapture.py", ("one",)),
+            ("questions", "questions.py", ("add", "--question", "Is it so?", "--would-settle", "a dated source")),
+            ("requirements", "tracker.py", ("add", "--kind", "requirement", "--text", "Publish it.", "--point", "p001", "--applies-to", "A"))):
+        waited, code, out = waits(lock, tool, *args)
+        assert waited, (tool, "did not wait for the lock", out)
+    assert sorted(r["id"] for r in e.records()) == ["one", "two"] and "Is it so?" in e.read("data/questions.jsonl")
+
+
+def test_database_is_dated_at_the_start_of_its_build(e):
+    e.add_verified()
+    before = time.time()
+    assert "rebuilding" in e.run("q", "stats")[1]
+    built = os.path.getmtime(e.path("data/archive.db"))
+    started = float(json.loads(e.run("q", "sql", "SELECT value FROM meta WHERE key = 'build_started'")[1])["rows"][0]["value"])
+    assert before <= started and abs(built - started) < 0.01, (before, started, built)   # an input written during the build is newer
+    assert "rebuilding" not in e.run("q", "stats")[1]               # and nothing the build wrote counts as a newer input
+
+
 def test_search_log_records_what_was_looked_for_and_supports_an_absence(e):
     assert e.run("search_log.py", "add", "permits", "--where", "x", "--query", "y", "--results", "0", "--relevant", "0")[0] != 0   # no log yet
     code, out = e.run("search_log.py", "new", "permits", "--question", "Has the board published a marmalade permit form?")

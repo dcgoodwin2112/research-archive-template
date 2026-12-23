@@ -52,6 +52,7 @@ def main():
     if cmd not in ("update", "verify"):
         sys.exit(__doc__)
     if cmd == "update":
+        L.lock("sources")
         man, new, (changed, missing) = update("--accept-changes" in sys.argv)
         if changed or missing:
             print(f"left as recorded: {len(changed)} changed, {len(missing)} missing "

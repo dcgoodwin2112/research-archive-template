@@ -257,6 +257,7 @@ def _unmark(r, party):
 
 
 def main():
+    L.lock("requirements")                              # the whole file is rewritten: one writer at a time
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("add")

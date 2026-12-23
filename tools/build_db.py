@@ -349,7 +349,7 @@ def main():
         "points_stale": one("SELECT count(*) FROM points WHERE stale = 1"),
         "questions_open": sum(x["status"] == "open" for x in questions),
         "requirements_open": sum(x["status"] == "open" for x in requirements),
-        "conflicts_open": sum(x["status"] == "open" for x in conflicts), "tables": json.dumps(tables),
+        "build_started": repr(t0), "conflicts_open": sum(x["status"] == "open" for x in conflicts), "tables": json.dumps(tables),
         "no_text_files": json.dumps(no_text), "little_text_files": json.dumps(little), "text_left_out_files": json.dumps(left),
     }
     db.executemany("INSERT INTO meta VALUES (?,?)", [(k, str(v)) for k, v in meta.items()])
@@ -358,7 +358,8 @@ def main():
     db.commit()
     db.close()
     os.replace(tmp, L.DB)
-    say(" | ".join(f"{k} {v}" for k, v in meta.items() if k not in ("no_text_files", "little_text_files", "text_left_out_files")))
+    os.utime(L.DB, (t0, t0))                            # dated at the start: an input written during the build is newer, so the next read rebuilds
+    say(" | ".join(f"{k} {v}" for k, v in meta.items() if k not in ("build_started", "no_text_files", "little_text_files", "text_left_out_files")))
     say(f"built data/archive.db in {time.time() - t0:.1f} s")
 
 
