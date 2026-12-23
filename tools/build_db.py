@@ -357,8 +357,8 @@ def main():
     db.execute("INSERT INTO docs_fts(docs_fts) VALUES ('optimize')")
     db.commit()
     db.close()
-    os.replace(tmp, L.DB)
-    os.utime(L.DB, (t0, t0))                            # dated at the start: an input written during the build is newer, so the next read rebuilds
+    os.utime(tmp, (t0, t0))                             # dated at the start, before it is published: an input written during the
+    os.replace(tmp, L.DB)                               # build is newer, so the next read rebuilds; so is an older build that lands last
     say(" | ".join(f"{k} {v}" for k, v in meta.items() if k not in ("build_started", "no_text_files", "little_text_files", "text_left_out_files")))
     say(f"built data/archive.db in {time.time() - t0:.1f} s")
 

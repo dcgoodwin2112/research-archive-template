@@ -3451,7 +3451,7 @@ def test_writers_of_one_file_wait_for_each_other(e):
     point(e)
     os.makedirs(e.path("data/cache"), exist_ok=True)
 
-    def waits(lock, tool, *args):
+    def waits(lock, tool, *args, during=None):
         with open(e.path(f"data/cache/{lock}.lock"), "w") as held:
             fcntl.flock(held, fcntl.LOCK_EX)
             p = subprocess.Popen([sys.executable, "-I", os.path.join(TOOLS, tool), *args], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -3461,6 +3461,8 @@ def test_writers_of_one_file_wait_for_each_other(e):
                 waited = False
             except subprocess.TimeoutExpired:
                 waited = True
+            if during:
+                during()                                    # another writer's change, made while this one waits
             fcntl.flock(held, fcntl.LOCK_UN)
         out = p.communicate(timeout=60)[0]
         return waited, p.returncode, out
@@ -3474,8 +3476,22 @@ def test_writers_of_one_file_wait_for_each_other(e):
             ("questions", "questions.py", ("add", "--question", "Is it so?", "--would-settle", "a dated source")),
             ("requirements", "tracker.py", ("add", "--kind", "requirement", "--text", "Publish it.", "--point", "p001", "--applies-to", "A"))):
         waited, code, out = waits(lock, tool, *args)
-        assert waited, (tool, "did not wait for the lock", out)
+        assert waited and code == 0, (tool, "did not wait for the lock" if not waited else "failed after waiting", out)
     assert sorted(r["id"] for r in e.records()) == ["one", "two"] and "Is it so?" in e.read("data/questions.jsonl")
+    assert "Publish it." in e.read("data/requirements.jsonl") and "A new summary." in e.read("data/sources.jsonl")
+
+    def another_record():                                           # the lock is taken before the file is read: a record that
+        e.set_records(e.records() + [dict(e.records()[0], id="three", url="https://example.org/three")])    # arrives meanwhile is kept
+    waited, code, out = waits("sources", "review.py", "one", "--summary", "A third summary.", during=another_record)
+    assert waited and code == 0 and sorted(r["id"] for r in e.records()) == ["one", "three", "two"], out
+    assert "A third summary." in e.read("data/sources.jsonl")
+
+    def another_question():
+        first = e.read("data/questions.jsonl").strip().split("\n")[0]
+        e.write("data/questions.jsonl", e.read("data/questions.jsonl") + first.replace('"q001"', '"q002"') + "\n")
+    waited, code, out = waits("questions", "questions.py", "add", "--question", "And this?", "--would-settle", "a dated source", during=another_question)
+    ids = [json.loads(l)["id"] for l in e.read("data/questions.jsonl").split("\n") if l.strip()]
+    assert waited and code == 0 and ids == ["q001", "q002", "q003"], (ids, out)
 
 
 def test_database_is_dated_at_the_start_of_its_build(e):
