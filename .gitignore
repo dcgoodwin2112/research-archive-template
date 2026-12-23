@@ -12,7 +12,7 @@
 # Build products
 /dist/
 /data/archive.db
-/data/archive.db.tmp
+/data/archive.db.*
 /data/cache/
 # Owner-only: term list and report of tools/privacy_scan.py
 /private/
