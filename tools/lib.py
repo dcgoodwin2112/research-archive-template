@@ -90,16 +90,21 @@ _LOCKS = {}
 
 def lock(name):
     """One writer at a time on a data file (data/cache/<name>.lock): several agents may add or review side by side.
-    A second writer waits; the lock is held until the process ends. Without fcntl (Windows) nothing is locked."""
+    A second writer waits; the lock is held until the process ends. Without fcntl (Windows) nothing is locked.
+    A lock that cannot be taken where fcntl exists stops the tool: writing without it could lose another writer's records."""
     if name not in _LOCKS:
         try:
             import fcntl
+        except ImportError:
+            _LOCKS[name] = None
+            return
+        try:
             os.makedirs(P("data", "cache"), exist_ok=True)
             f = open(P("data", "cache", name + ".lock"), "w")
             fcntl.flock(f, fcntl.LOCK_EX)
             _LOCKS[name] = f
-        except (ImportError, OSError):
-            _LOCKS[name] = None
+        except OSError as err:
+            sys.exit(f"cannot lock data/cache/{name}.lock ({err}); nothing was written")
 
 
 def ordered(rec):

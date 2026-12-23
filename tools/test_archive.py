@@ -3494,6 +3494,12 @@ def test_writers_of_one_file_wait_for_each_other(e):
     assert waited and code == 0 and ids == ["q001", "q002", "q003"], (ids, out)
 
 
+def test_a_lock_that_cannot_be_taken_stops_the_writer(e):
+    e.write("data/cache", "not a folder")                           # the lock file cannot be made
+    code, out = e.run("questions.py", "add", "--question", "Is it so?", "--would-settle", "a dated source")
+    assert code != 0 and "cannot lock" in out and e.read("data/questions.jsonl") == "", out
+
+
 def test_database_is_dated_at_the_start_of_its_build(e):
     e.add_verified()
     before = time.time()
