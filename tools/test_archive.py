@@ -3866,6 +3866,18 @@ def test_an_old_word_file_is_read_where_the_machine_has_a_converter(e):
     assert code == 0 and "Responses are due on the ninth of February." in out, out
 
 
+def test_instructions_may_name_only_options_the_tools_have(e):
+    e.write("AGENTS.md", "# Instructions\n\nRead a source with `tools/q text <id> --grep \"words\" --context 1`.\n\n"
+            "```bash\npython3 -I tools/points.py add <id> --point \"x\" --quote \"y\" --by me\n```\n")
+    code, out = e.run("check_docs.py")
+    assert code == 0 and "DOC PROBLEMS: 0" in out, out
+    e.write("AGENTS.md", "# Instructions\n\nRead a source with `tools/q text <id> --grep-all \"words\"`.\n\n"
+            "```bash\npython3 -I tools/points.py add <id> --quotation \"y\"\ngit log --oneline\n```\n\nAlso `--no-such-flag`.\n")
+    code, out = e.run("check_docs.py")
+    assert code != 0 and "option --grep-all is not one q has" in out and "option --quotation is not one points.py has" in out, out
+    assert "--no-such-flag is not one any tool has" in out and "--oneline" not in out and "DOC PROBLEMS: 3" in out, out
+
+
 def make_docx(body, part="word/document.xml", head=""):
     """The bytes of a small .docx whose main part holds `body` (WordprocessingML inside <w:body>)."""
     import io, zipfile

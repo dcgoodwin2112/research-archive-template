@@ -66,5 +66,54 @@ if not sys.argv[1:] and os.path.isfile(goal) and os.path.isfile(tpl):       # a 
     for l in left:
         total += 1
         print("PLACEHOLDER GOAL.md still has the template line:", l)
+
+
+OPT = re.compile(r"(?<![\w-])--[a-z][a-z0-9-]+")
+TOOL = re.compile(r"(?:tools/)?([a-z_]+\.(?:py|sh))|tools/(q)\b")
+INSTRUCTIONS = ("AGENTS.md", "METHOD.md", "README.md")
+NOT_OURS = {"--help", "--version"}          # every tool has them; git, curl and the like are not checked
+
+
+def tool_options():
+    """{tool file name: the options its source names}: an option is any "--name" string literal in the file."""
+    out = {}
+    for f in os.listdir(L.TOOLS):
+        full = os.path.join(L.TOOLS, f)
+        if os.path.isfile(full) and (f.endswith((".py", ".sh")) or f == "q") and not f.startswith("test_"):
+            with open(full, encoding="utf-8", errors="replace") as h:
+                out[f] = set(OPT.findall(h.read()))
+    return out
+
+
+def check_options(path, known):
+    """An option written beside a tool's name in a code span or command line must be one that tool has: instructions
+    drift from the tools one renamed flag at a time. Returns the number of problems."""
+    bad, everything = 0, set().union(*known.values())
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
+    spans = [(m.start(), m.group(1)) for m in re.finditer(r"`([^`\n]+)`", re.sub(r"```.*?```", lambda m: " " * len(m.group(0)), text, flags=re.S))]
+    spans += [(m.start(1), line) for m in re.finditer(r"```[a-z]*\n(.*?)```", text, re.S) for line in m.group(1).split("\n")]
+    for at, span in spans:
+        opts = [o for o in OPT.findall(span) if o not in NOT_OURS]
+        if not opts:
+            continue
+        tools = {t for a, b in TOOL.findall(span) for t in (a, b) if t in known}
+        if not tools and re.match(r"\s*(git|curl|gh|pip|python3? -m|brew|sqlite3|swift|pdftotext|tar|zip)\b", span):
+            continue                                   # another program's options
+        have = set().union(*(known[t] for t in tools)) if tools else everything
+        for o in opts:
+            if o not in have and not (o in everything and len(tools) > 1):
+                line = text.count("\n", 0, at) + 1
+                who = " or ".join(sorted(tools)) if tools else "any tool"
+                print(f"{os.path.relpath(path, L.ROOT)}:{line}: option {o} is not one {who} has: `{span.strip()[:80]}`")
+                bad += 1
+    return bad
+
+
+if not sys.argv[1:]:
+    known = tool_options()
+    for name in INSTRUCTIONS:
+        if os.path.isfile(L.P(name)):
+            total += check_options(L.P(name), known)
 print(f"DOC PROBLEMS: {total} (files {len(files)})")
 sys.exit(1 if total else 0)

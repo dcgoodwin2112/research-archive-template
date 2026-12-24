@@ -58,7 +58,8 @@ tools/tables.py (its rules: read-only, no clock or random numbers, a result of a
 name=@other-source-id/FILE adds a file of another source, for a measurement repeated into separate datasets. Explore the
 files first with tools/q data <source-id>. The point's quote field then holds the result as text, written by the
 tool, and its compute field holds the inputs, the query and the result.
-- Every number in the statement, single digits included, must be in the result, the query or --date, compared as
+- Every number in the statement, single digits included, must be in the result, the query or --date (METHOD.md,
+  "Computed points", lists what else counts: a quoted column name, a year in the data file's name, the day a copy was fetched), compared as
   values: 44.7% matches 44.7, and 45 does not match 44.7. Round in the query, not in your head, and select each
   count the statement gives as a column.
 - The result must have at least one row and no NULL, and every column a name (AS share).
