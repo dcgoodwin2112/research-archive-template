@@ -31,7 +31,8 @@ stay as printed ("authen-" / "tication"); quote matching ignores that hyphen and
 word positions (-bbox-layout), a page with a table is followed by a section "# Page N tables, row by row"
 (pdf_tables.py): the same cells, one table row a line. The page's own text is not changed. With neither tool, PDFs get no text and are listed by `tools/q stats`.
 Text, Markdown, reStructuredText, CSV, TSV, log, patch and configuration files (TOML, YAML, INI): as is. Word documents
-(.docx, tools/docx.py): paragraphs, headings and table rows. Workbooks (.xlsx, tools/xlsx.py): a heading per sheet, a line per row. JSON: re-indented, one value per line. Files are parsed as data only; nothing in them is run.
+(.docx, tools/docx.py): paragraphs, headings and table rows. The old binary .doc: text from the system converter where
+there is one (macOS textutil); elsewhere it has no text. Workbooks (.xlsx, tools/xlsx.py): a heading per sheet, a line per row. JSON: re-indented, one value per line. Files are parsed as data only; nothing in them is run.
 Raise VERSION when extraction changes: cached text from an older version is ignored.
 """
 import html as html_lib
@@ -733,14 +734,37 @@ def served_as_json(path):
     return bool(types) and re.fullmatch(rb"application/([\w.-]+\+)?json", types[-1].strip().lower()) is not None
 
 
+def doc_tool():
+    """The converter for the old binary Word format, where the machine has one (macOS textutil); else None."""
+    return shutil.which("textutil")
+
+
 def kind(path):
-    """How a copy's text is read: by its extension; a .bin by what its headers or its own bytes say it is."""
-    k = TEXT_EXT.get(os.path.splitext(path)[1].lower())
+    """How a copy's text is read: by its extension; a .bin by what its headers or its own bytes say it is. An old-format
+    .doc has text only on a machine with a converter (doc_tool)."""
+    ext = os.path.splitext(path)[1].lower()
+    if ext == ".doc":
+        return "doc" if doc_tool() else None
+    k = TEXT_EXT.get(ext)
     if k or not path.lower().endswith(".bin"):
         return k
     if served_as_json(path):
         return "text"
-    return {".pdf": "pdf", ".docx": "docx", ".xlsx": "xlsx"}.get(L.sniff(path if os.path.isabs(path) else L.P(path)))
+    found = L.sniff(path if os.path.isabs(path) else L.P(path))
+    if found == ".doc":
+        return "doc" if doc_tool() else None
+    return {".pdf": "pdf", ".docx": "docx", ".xlsx": "xlsx"}.get(found)
+
+
+def doc_text(path):
+    """An old-format Word file as text, through the system converter: it reads the file and writes text; the file is
+    not opened in an application and nothing in it is run. '' when the converter fails."""
+    try:
+        done = subprocess.run([doc_tool(), "-convert", "txt", "-format", "doc", "-stdout", path], stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL, timeout=120)
+    except (OSError, subprocess.TimeoutExpired, TypeError):
+        return ""
+    return done.stdout.decode("utf-8", "replace") if done.returncode == 0 else ""
 
 
 def xlsx_text(path, most=2_000_000):
@@ -940,6 +964,11 @@ def extract_all(items):
                 _write(c, tidy(docx.text(path)))
             except docx.Unreadable:
                 pass                                         # no cache file: the copy has no readable text
+            continue
+        if k == "doc":
+            text = tidy(doc_text(path))
+            if text:
+                _write(c, text)
             continue
         if k == "xlsx":
             try:

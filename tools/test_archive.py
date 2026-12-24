@@ -3850,6 +3850,22 @@ def test_a_computed_point_on_undocumented_data_gets_a_note(e):
     assert code == 0 and "no README, codebook or data dictionary" in out, out
 
 
+def test_an_old_word_file_is_read_where_the_machine_has_a_converter(e):
+    if not X.doc_tool():                                   # no converter here: the file has no text, and says so
+        assert X.kind("x.doc") is None
+        return
+    e.write("in.txt", "Addendum to the request\n\nResponses are due on the ninth of February.\n")
+    made = subprocess.run([X.doc_tool(), "-convert", "doc", e.path("in.txt"), "-output", e.path("old.doc")], capture_output=True)
+    assert made.returncode == 0 and os.path.isfile(e.path("old.doc")), made.stderr
+    with open(e.path("old.doc"), "rb") as f:
+        RAW["dl-doc"] = (f.read(), "application/octet-stream")
+    code, out = e.add("raw/dl-doc", "olddoc")
+    got = first_json(out)
+    assert code == 0 and got["text_chars"] > 30 and os.path.isfile(e.path("sources/alpha--olddoc/page.doc")), out
+    code, out = e.run("q", "text", "olddoc")
+    assert code == 0 and "Responses are due on the ninth of February." in out, out
+
+
 def make_docx(body, part="word/document.xml", head=""):
     """The bytes of a small .docx whose main part holds `body` (WordprocessingML inside <w:body>)."""
     import io, zipfile

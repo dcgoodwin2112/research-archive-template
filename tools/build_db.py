@@ -343,7 +343,7 @@ def main():
         "sources": len(recs), "sources_archived": one("SELECT coalesce(sum(archived), 0) FROM sources"),
         "saved_files": len(files), "saved_files_not_downloaded": sum(1 for _, full, _ in hashed if not full),
         "saved_files_no_text": len(no_text), "saved_files_little_text": len(little), "saved_files_text_left_out": len(left), "saved_files_text_cut": cut,
-        "extract_version": X.VERSION, "pdf_extractor": X.pdf_tool() or ("none: PDF text is not searchable" if pdfs else "none"),
+        "extract_version": X.VERSION, "doc_extractor": "textutil" if X.doc_tool() else "none: old-format .doc files have no text on this machine", "pdf_extractor": X.pdf_tool() or ("none: PDF text is not searchable" if pdfs else "none"),
         "docs": one("SELECT count(*) FROM docs"), "facts": len(facts), "points": len(points),
         "points_checked": sum(x["status"] == "checked" for x in points),
         "points_stale": one("SELECT count(*) FROM points WHERE stale = 1"),
