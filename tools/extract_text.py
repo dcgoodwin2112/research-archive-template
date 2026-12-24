@@ -39,13 +39,14 @@ import os, re, shutil, subprocess, sys, tempfile, time
 from html.parser import HTMLParser
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import docx
 import lib as L
 import pdf_tables
 
 VERSION = 26
 CACHE = L.P("data", "cache", "text")
 TEXT_EXT = {".html": "html", ".htm": "html", ".xml": "html", ".pdf": "pdf", ".txt": "text", ".md": "text", ".rst": "text",
-            ".json": "text", ".csv": "text", ".patch": "text", ".diff": "text",
+            ".json": "text", ".csv": "text", ".patch": "text", ".diff": "text", ".docx": "docx",
             ".toml": "text", ".yaml": "text", ".yml": "text", ".ini": "text", ".tsv": "text", ".log": "text"}
 MAX_CHARS = 4_000_000   # per file; longer text is cut and counted in meta
 _HARD = {"script", "style", "noscript", "template", "svg", "iframe"}          # never text
@@ -731,7 +732,13 @@ def served_as_json(path):
 
 
 def kind(path):
-    return TEXT_EXT.get(os.path.splitext(path)[1].lower()) or ("text" if served_as_json(path) else None)
+    """How a copy's text is read: by its extension; a .bin by what its headers or its own bytes say it is."""
+    k = TEXT_EXT.get(os.path.splitext(path)[1].lower())
+    if k or not path.lower().endswith(".bin"):
+        return k
+    if served_as_json(path):
+        return "text"
+    return {".pdf": "pdf", ".docx": "docx"}.get(L.sniff(path if os.path.isabs(path) else L.P(path)))
 
 
 def pdf_tool():
@@ -898,6 +905,12 @@ def extract_all(items):
         k = kind(path)
         if k == "pdf":
             pdfs.append((path, c))
+            continue
+        if k == "docx":
+            try:
+                _write(c, tidy(docx.text(path)))
+            except docx.Unreadable:
+                pass                                         # no cache file: the copy has no readable text
             continue
         with open(path, "rb") as f:
             raw = f.read()

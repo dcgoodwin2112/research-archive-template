@@ -63,7 +63,7 @@ python3 -I tools/add_source.py <url> --theme "<theme name>" --type <type> --batc
 
 Quote the address (`'https://example.org/page?id=7'`): an unquoted `?` or `&` is read by the shell. An address already held is refused before any request.
 
-1. The tool saves one copy, appends a record marked `unreviewed` and updates the manifest. A 404, a 410 or a request that fails outright writes no record: check the address (`--keep` records it anyway). The output gives `text_chars`, the amount of readable text; a warning there means the page is built by scripts or is not a text format, so ask the person for a browser-saved copy or read the file another way.
+1. The tool saves one copy, appends a record marked `unreviewed` and updates the manifest. A 404, a 410 or a request that fails outright writes no record: check the address (`--keep` records it anyway). The output gives `text_chars`, the amount of readable text; a warning there means the page is built by scripts or is not a text format, so ask the person for a browser-saved copy or read the file another way. A `.docx` is read as paragraphs, headings and table rows (not headers, footnotes or comments; the old `.doc` is not read). A download whose address and Content-Type name no format is stored by what its bytes are (`.pdf`, `.docx`, `.xlsx`).
 2. Read the copy with `tools/q text <id>`.
 3. Record what you read:
 

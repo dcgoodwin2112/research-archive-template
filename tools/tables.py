@@ -53,7 +53,11 @@ class Refused(Exception):
 
 
 def kind(path):
-    return EXT.get(os.path.splitext(path)[1].lower())
+    """The table format of a file, by its extension; a .bin whose own bytes are a workbook is one."""
+    k = EXT.get(os.path.splitext(path)[1].lower())
+    if k or not path.lower().endswith(".bin"):
+        return k
+    return "xlsx" if L.sniff(path if os.path.isabs(path) else L.P(path)) == ".xlsx" else None
 
 
 _JSON = []

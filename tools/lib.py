@@ -174,6 +174,31 @@ def block_page(path):
     return len(text) < 3000 and bool(BLOCK.search(text))
 
 
+def sniff(path):
+    """The extension a file's own bytes call for, when they say: .pdf, .docx, .xlsx, .pptx or .doc; else None.
+    For a copy whose address and Content-Type name no format (a download link). Nothing in the file is run."""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(8)
+            if head.startswith(b"%PDF-"):
+                return ".pdf"
+            if head.startswith(b"PK\x03\x04"):
+                import zipfile
+                try:
+                    with zipfile.ZipFile(path) as z:
+                        names = set(z.namelist()[:5000])
+                except (zipfile.BadZipFile, OSError):
+                    return None
+                return next((e for part, e in (("word/document.xml", ".docx"), ("xl/workbook.xml", ".xlsx"),
+                                               ("ppt/presentation.xml", ".pptx")) if part in names), None)
+            if head == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1":      # the old Office container: a .doc names its main stream
+                f.seek(0)
+                return ".doc" if "WordDocument".encode("utf-16-le") in f.read(8 * 1024 * 1024) else None
+    except OSError:
+        pass
+    return None
+
+
 def fetch(url, dest_dir, stem="page"):
     """One GET with curl's own User-Agent, up to 5 redirects. Returns (path or None, reason if not saved).
 
@@ -213,6 +238,8 @@ def fetch(url, dest_dir, stem="page"):
     if not ext:
         e = os.path.splitext(urlparse(url).path)[1].lower()
         ext = e if re.fullmatch(r"\.[a-z0-9]{1,5}", e) else ".bin"
+    if ext == ".bin":                        # a download link: neither the address nor the server names the format
+        ext = sniff(body) or ".bin"
     final = os.path.join(dest_dir, stem + ext)
     os.replace(body, final)
     with open(hdr, "rb") as f:               # cookies identify a session, not the page: never keep them

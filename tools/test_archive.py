@@ -3782,6 +3782,72 @@ def test_superseded_fact_is_marked_and_pages_citing_only_it_are_listed(e):
     assert e.run("facts.py", "check")[0] == 0
 
 
+def make_docx(body, part="word/document.xml", head=""):
+    """The bytes of a small .docx whose main part holds `body` (WordprocessingML inside <w:body>)."""
+    import io, zipfile
+    ns = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("[Content_Types].xml", "<Types/>")
+        z.writestr(part, f'<?xml version="1.0"?>{head}<w:document {ns}><w:body>{body}</w:body></w:document>')
+    return buf.getvalue()
+
+
+DOCX_BODY = ('<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Questions for industry</w:t></w:r></w:p>'
+             '<w:p><w:r><w:t xml:space="preserve">How should productivity gains be </w:t></w:r><w:ins><w:r><w:t>reflected in price</w:t></w:r></w:ins>'
+             '<w:del><w:r><w:delText>ignored entirely</w:delText></w:r></w:del><w:r><w:t>?</w:t></w:r></w:p>'
+             '<w:p><w:r><w:t># not a heading</w:t></w:r></w:p>'
+             '<w:tbl><w:tr><w:tc><w:p><w:r><w:t>CLIN</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Type</w:t></w:r></w:p></w:tc></w:tr>'
+             '<w:tr><w:tc><w:p><w:r><w:t>0001</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Firm-fixed-price</w:t></w:r></w:p></w:tc></w:tr></w:tbl>')
+
+
+def test_docx_text_is_paragraphs_headings_and_table_rows(e):
+    import docx
+    path = e.path("a.docx")
+    with open(path, "wb") as f:
+        f.write(make_docx(DOCX_BODY))
+    t = docx.text(path)
+    assert "# Questions for industry" in t and "How should productivity gains be reflected in price?" in t, t
+    assert "ignored entirely" not in t and "\\# not a heading" in t and "0001 | Firm-fixed-price" in t, t
+    assert [h for h, _ in X.md_sections(t)] == ["Questions for industry"], t
+    for name, data in (("dtd.docx", make_docx(DOCX_BODY, head='<!DOCTYPE d [<!ENTITY a "aaaa">]>')),
+                       ("nopart.docx", make_docx(DOCX_BODY, part="word/other.xml")), ("notzip.docx", b"PK\x03\x04 not a zip")):
+        with open(e.path(name), "wb") as f:
+            f.write(data)
+        try:
+            docx.text(e.path(name))
+            assert False, name
+        except docx.Unreadable:
+            pass
+
+
+def test_a_download_link_is_stored_and_read_by_what_its_bytes_are(e):
+    """An address and Content-Type that name no format: the copy takes its extension from its own bytes."""
+    import lib, tables
+    RAW["dl-docx"] = (make_docx(DOCX_BODY), "binary/octet-stream")
+    make_xlsx(e.path("tmp.xlsx"), {"Answers": [["Question", "Answer"], ["Is AI allowed?", "Yes, with review"]]})
+    with open(e.path("tmp.xlsx"), "rb") as f:
+        RAW["dl-xlsx"] = (f.read(), "application/octet-stream")
+    code, out = e.add("raw/dl-docx", "att")
+    got = first_json(out)
+    assert code == 0 and got["text_chars"] > 50 and os.path.isfile(e.path("sources/alpha--att/page.docx")), out
+    code, out = e.run("q", "text", "att")
+    assert code == 0 and "reflected in price" in out and "0001 | Firm-fixed-price" in out and "Questions for industry" in out, out
+    assert e.run("points.py", "add", "att", "--point", "The agency asks how gains should be reflected in price.",
+                 "--quote", "How should productivity gains be reflected in price?", "--by", "reader")[0] == 0
+    code, out = e.add("raw/dl-xlsx", "qa")
+    assert code == 0 and os.path.isfile(e.path("sources/alpha--qa/page.xlsx")), out
+    code, out = e.run("q", "data", "qa")
+    assert code == 0 and "Is AI allowed?" in out, out
+    for name, data, ext in (("x.bin", make_docx(DOCX_BODY), ".docx"), ("y.bin", RAW["dl-xlsx"][0], ".xlsx"),
+                            ("z.bin", b"%PDF-1.7\n%...", ".pdf"), ("w.bin", b"\x00\x01binary", None), ("v.bin", b"PK\x03\x04junk", None)):
+        with open(e.path(name), "wb") as f:           # a copy already kept as .bin is read by its bytes too
+            f.write(data)
+        assert lib.sniff(e.path(name)) == ext, (name, lib.sniff(e.path(name)))
+    assert X.kind(e.path("x.bin")) == "docx" and X.kind(e.path("z.bin")) == "pdf" and X.kind(e.path("w.bin")) is None
+    assert tables.kind(e.path("y.bin")) == "xlsx" and tables.kind(e.path("x.bin")) is None
+
+
 def main():
     only = sys.argv[1] if len(sys.argv) > 1 else ""
     tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_") and only in n]
