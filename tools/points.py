@@ -913,6 +913,13 @@ def cmd_compute(a):
     if unsaid:
         notes.append(f"the result holds values the statement does not give ({', '.join(unsaid[:6])}). A checker must reproduce every "
                      "recorded value: select only what the statement states, or state it")
+    folders = {os.path.dirname(L.P(i["path"])) for i in inputs}
+    documented = any(re.search(r"readme|codebook|dictionar|columns|schema|metadata|method", f, re.I)
+                     for d in folders if os.path.isdir(d) for f in os.listdir(d))
+    if not documented:                      # what a column means must come from the dataset's own documentation, not its name
+        notes.append("this source has no README, codebook or data dictionary beside its data file. A checker returns a statement that "
+                     "explains what a column means without support: name the column you used in the statement and claim no more than "
+                     "it holds, or save the dataset's own documentation as a source")
     for note in notes:
         print("note: " + note, file=sys.stderr)
 
@@ -1148,6 +1155,7 @@ def cmd_review(a):
         shown = dict(shown, replaces=f"the check by {earlier[0]}" + (f" ({earlier[1]})" if earlier[1] else "")
                      + "; its row stays in its verification log")
     print(json.dumps(shown, ensure_ascii=False, indent=1))
+    print(f"recorded: {p['id']} {a.status} by {a.by}" + (f" ({p['check']})" if p.get("check") else ""), file=sys.stderr)
 
 
 def main():

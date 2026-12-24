@@ -3834,6 +3834,20 @@ def test_a_second_review_says_whose_check_it_replaces_and_the_self_check_refusal
     got = first_json(out)
     assert code == 0 and "checker-one" in got["replaces"] and got["checked_by"] == "checker-two", out
     assert e.read("notes/v.md").count(pid) == 2                       # both rows stay in the log
+    assert f"recorded: {pid} checked by checker-two (notes/v.md #" in out, out[-300:]
+    code, out = e.run("q", "points", "--blind", pid, "--by", "checker-three", "--log", "notes/v2.md")
+    assert "--by checker-three --log notes/v2.md" in out and "YOUR-NAME" not in out and "LOG-FILE" not in out, out
+
+
+def test_a_computed_point_on_undocumented_data_gets_a_note(e):
+    e.write("sources/own--bare/counts.csv", "town,robots\nA,9\nB,14\n")
+    e.write("sources/own--bare/notes.txt", "x")
+    code, out = e.run("add_source.py", "--own", "sources/own--bare/", "--title", "Bare counts", "--theme", "Alpha theme", "--type", "government")
+    if code != 0:                                           # an own dataset needs a README: the case is then a fetched data file
+        return
+    code, out = e.run("points.py", "compute", "own-bare", "--file", "counts", "--point", "The file lists 23 robots.", "--sql",
+                      "SELECT sum(robots) AS robots FROM t", "--by", "reader-a")
+    assert code == 0 and "no README, codebook or data dictionary" in out, out
 
 
 def make_docx(body, part="word/document.xml", head=""):

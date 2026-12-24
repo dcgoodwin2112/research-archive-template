@@ -1316,6 +1316,8 @@ def main():
     s = sub.add_parser("points"); s.add_argument("words", nargs="?"); s.add_argument("--source")
     s.add_argument("--status", choices=("extracted", "checked", "rejected")); s.add_argument("--stale", action="store_true")
     s.add_argument("--blind", metavar="ID", help="a point as its checker should see it, with the commands for the check")
+    s.add_argument("--by", help="with --blind: the checker's name, written into the commands")
+    s.add_argument("--log", help="with --blind: the verification file, written into the commands")
     s = sub.add_parser("brief"); s.add_argument("words", nargs="?"); s.add_argument("--theme")
     s.add_argument("--budget", type=int, default=1500, help="approximate tokens")
     s.add_argument("--checked", action="store_true", help="leave out unchecked points")
@@ -1350,7 +1352,18 @@ def main():
     if a.cmd == "data":
         return data(a)                      # reads the saved files themselves; the database is not needed
     if a.cmd == "points" and a.blind:
-        return blind(a.blind)
+        if not (a.by or a.log):
+            return blind(a.blind)
+        import contextlib, io               # the briefing with the checker's own name and log file in its commands, ready to paste
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            blind(a.blind)
+        briefing_text = buf.getvalue()
+        if a.by:
+            briefing_text = briefing_text.replace("YOUR-NAME", a.by)
+        if a.log:
+            briefing_text = re.sub(r"LOG-FILE is the verification file you were given for this round; without one, use [^ ]+\.( |\n)?", "", briefing_text).replace("LOG-FILE", a.log)
+        return print(briefing_text, end="")
     db = connect(a.db)
     if a.cmd == "search":
         res = search(db, a)
