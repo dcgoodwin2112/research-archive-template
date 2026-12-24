@@ -5,7 +5,7 @@ Usage: python3 -I tools/recapture.py <id> [<id> ...]
        python3 -I tools/recapture.py --batch <name> [--dry-run]     every source added with that --batch
        python3 -I tools/recapture.py <id> --file PART [--url URL]   one file of a source that holds several: PART is
            a part of that file's path; --url is the address it came from when that is not the record's own
-       python3 -I tools/recapture.py <id> --from-file PATH --fetched YYYY-MM-DD    no request: another copy of the same
+       python3 -I tools/recapture.py <id> --from-file PATH --fetched YYYY-MM-DD [--agent-browser]    no request: another copy of the same
            file that a person saved (an earlier one from a web archive, say), kept beside the others with the day it
            was captured. It is marked as placed by hand, and tools/q diff then compares it with the other copies.
 

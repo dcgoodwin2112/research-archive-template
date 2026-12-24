@@ -9,7 +9,7 @@ Usage: python3 -I tools/topics.py draft <slug> --title "..." [--theme NAME] [--q
 
 How to cite: put ids in square brackets at the end of the sentence or paragraph they support: [f003], [p012],
 or several: [f003, p012]. Allowed ids: facts (f...), key points (p...), and, where the text is about a gap or a
-disagreement, open questions (q...) and conflicts (c...). Sources are not cited directly: record a key point
+disagreement, open questions (q...) and conflicts (c...), and requirements or commitments (r...). Sources are not cited directly: record a key point
 from the source and cite that.
 
 check fails (TOPIC PROBLEMS) when:

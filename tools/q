@@ -33,6 +33,7 @@
                                  value types and sample rows; --sql runs one SELECT over them (one file is table t).
                                  Rules and limits: tools/tables.py. Record a figure with tools/points.py compute
   tools/q edits <id> [--from PART] [--to PART] [--words 15] [--max 20000]
+  tools/q diff <id> [--key COL] [--from PART] [--to PART] [--at PATH]    rows added, removed and changed between two copies of a data file
                                  what changed in the text between two saved copies of a page (default: the two newest):
                                  paragraphs reworded, with the words that left [-so-] and came {+so+}, removed and added,
                                  and the words replaced most often. For a data file use tools/q diff

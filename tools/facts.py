@@ -30,7 +30,7 @@ Fact fields: id, section, fact, as_of, source_ids (record ids), caveat, check, a
 - a fast-changing fact has a recheck_by date;
 - optional point_ids (data/points.jsonl): each must exist, be checked, belong to one of the fact's sources,
   and not be part of an open conflict (data/conflicts.jsonl).
-Warnings, for a fact with point_ids: a number of two or more digits, or a quotation of four words or more, that is
+Warnings, for a fact with point_ids: a number of two or more digits, or a quotation of four words and 15 characters or more, that is
 in the fact and in none of its points (statement, quotation, event date). A figure is also accepted from the fact's
 as_of or caveat and from the date or title of its sources, so a figure worked out from the points, or a count read
 from the archive's own tables, is stated again in the caveat with how it was reached. A fact should say no more

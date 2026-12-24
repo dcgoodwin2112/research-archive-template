@@ -30,7 +30,8 @@ footnotes is left as it is), and the typesetter's margin lines in US Government 
 stay as printed ("authen-" / "tication"); quote matching ignores that hyphen and break. When `pdftotext` can give
 word positions (-bbox-layout), a page with a table is followed by a section "# Page N tables, row by row"
 (pdf_tables.py): the same cells, one table row a line. The page's own text is not changed. With neither tool, PDFs get no text and are listed by `tools/q stats`.
-Text, Markdown, reStructuredText, CSV, patch and configuration files (TOML, YAML, INI): as is. JSON: re-indented, one value per line. Files are parsed as data only; nothing in them is run.
+Text, Markdown, reStructuredText, CSV, TSV, log, patch and configuration files (TOML, YAML, INI): as is. Word documents
+(.docx, tools/docx.py): paragraphs, headings and table rows. Workbooks (.xlsx, tools/xlsx.py): a heading per sheet, a line per row. JSON: re-indented, one value per line. Files are parsed as data only; nothing in them is run.
 Raise VERSION when extraction changes: cached text from an older version is ignored.
 """
 import html as html_lib

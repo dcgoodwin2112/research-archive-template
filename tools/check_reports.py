@@ -9,7 +9,7 @@ What is checked, paragraph by paragraph:
 - Numbers: every figure with two or more digits, any percentage and any decimal (so 42, 2010, 5.7 and 3% are
   checked; a lone digit such as 4 is not). Commas and a trailing % or ordinal ending are ignored when comparing;
   a date written 2026-11-30 is compared whole; the parts of 111-274 are compared separately.
-- Quotations: text in double quotation marks that is at least four words long. Shorter quoted words are treated
+- Quotations: text in double quotation marks that is at least four words and 15 characters long. Shorter quoted words are treated
   as titles or terms. Marks are paired in order within a paragraph, across line breaks; a paragraph with an odd
   number of straight marks (an inch sign, say) is misread, so write such a sign another way. Inner marks may differ
   from the fact's ('x' for "x"), and a mark before the first word (a bullet, a status sign) is ignored.
