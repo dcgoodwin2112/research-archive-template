@@ -1055,7 +1055,8 @@ def cmd_review(a):
     if not p:
         sys.exit(f"no point {a.id!r}")
     if a.status in ("checked", "returned") and a.by == p.get("extracted_by"):
-        sys.exit(f"{a.by!r} extracted this point; it must be checked by a different reader")
+        sys.exit(f"{a.by!r} extracted this point; it must be checked by a different reader: another person or a fresh agent "
+                 "given only the point ids, never the extractor under another name")
     if a.status == "returned":             # the same return to the same log; a second reader, or another log, is a new row
         done = bool(a.log) and (p.get("returned") or "").startswith(a.log.strip() + " #") and a.result is not None \
             and a.result.strip() in _log_text(a.log, p["returned"])
@@ -1132,6 +1133,7 @@ def cmd_review(a):
         yours = T.render(cols, theirs)
     elif a.sql:
         sys.exit("--sql goes with --status checked or returned, on a computed point")
+    earlier = (p.get("checked_by"), p.get("check")) if p.get("status") == "checked" and p.get("checked_by") != a.by else None
     p.update(status=a.status, checked_by=a.by)
     p.pop("returned", None)
     if a.check:
@@ -1142,6 +1144,9 @@ def cmd_review(a):
     shown = dict(p, compute={k: v for k, v in c.items() if k != "sql"}) if c else p    # a checker with more points to do does not see the author's query
     if c and a.status == "checked":
         shown = dict(shown, your_result=yours)
+    if earlier:                          # a second reader's review: the record names one checker, the log keeps both rows
+        shown = dict(shown, replaces=f"the check by {earlier[0]}" + (f" ({earlier[1]})" if earlier[1] else "")
+                     + "; its row stays in its verification log")
     print(json.dumps(shown, ensure_ascii=False, indent=1))
 
 

@@ -483,12 +483,13 @@ def blind(pid):
     if not p.get("compute"):                # a quoted point: the checker reads the words in their place
         words = " ".join(grep_words(p))
         return print("\n".join([
-            f"Point {pid} ({p['status']}), source {p['source_id']}, extracted by {p.get('extracted_by', 'unnamed')}.",
+            f"Point {pid} ({p['status']}" + (f" by {p['checked_by']}: your review would take that check's place on the record" if p.get('status') == 'checked' and p.get('checked_by') else "") + f"), source {p['source_id']}, extracted by {p.get('extracted_by', 'unnamed')}.",
             f"Statement: {p['point']}" + (f" (date of what it describes: {p['date']})" if p.get("date") else ""),
             f"Quotation it rests on: \"{p['quote']}\"" + (f" ({p['where']})" if p.get("where") else ""),
             "",
-            "To check it: read the quotation where it stands in the saved copy, with the text around it, and judge whether the",
-            "statement says what the source says there: no more, no less, nothing the surrounding text takes back.",
+            "To check it: do not open data/points.jsonl or the verification logs. Read the quotation where it stands in the saved",
+            "copy, with the text around it, and judge whether the statement says what the source says there: no more, no less,",
+            "nothing the text takes back. An exception or limit may stand in another section: read the whole source when it is short.",
             f"  tools/q text {p['source_id']} --grep \"{words}\" --context 2",
             f"  python3 -I tools/points.py review {pid} --status checked --by YOUR-NAME --log LOG-FILE",
             "If the copy supports something, but not the statement as worded, return it; if it does not support it at all, reject it:",
@@ -512,7 +513,7 @@ def blind(pid):
         rows_at = {i["header_row"] for i in c["inputs"] if i.get("header_row")}
         files += f" --header-row {rows_at.pop()}" if len(rows_at) == 1 else ""
     print("\n".join([
-        f"Point {pid} ({p['status']}), source {p['source_id']}, worked out by {p.get('extracted_by', 'unnamed')}.",
+        f"Point {pid} ({p['status']}" + (f" by {p['checked_by']}: your review would take that check's place on the record" if p.get('status') == 'checked' and p.get('checked_by') else "") + f"), source {p['source_id']}, worked out by {p.get('extracted_by', 'unnamed')}.",
         f"Statement: {p['point']}" + (f" (date of what it describes: {p['date']})" if p.get("date") else ""),
         "Data files: " + "; ".join(f"table {i['table']} = {i['path']}" + T.place(i) + (f" (a file of source {i['source']})" if i.get("source") else "")
                                    + (f" (fetched {fetched[i['path']]})" if fetched.get(i["path"]) else "") for i in c["inputs"]),

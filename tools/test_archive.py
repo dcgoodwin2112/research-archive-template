@@ -3820,6 +3820,22 @@ def test_a_fetch_kept_to_its_host_does_not_follow_a_redirect_elsewhere(e):
     assert code == 0 and os.path.isfile(e.path("sources/alpha--free/page.html")), out      # without the option nothing changes
 
 
+def test_a_second_review_says_whose_check_it_replaces_and_the_self_check_refusal_states_the_rule(e):
+    e.add_verified()
+    code, out = point(e)
+    pid = first_json(out)["id"]
+    code, out = e.run("points.py", "review", pid, "--status", "checked", "--by", "reader-a", "--log", "notes/v.md")
+    assert code != 0 and "never the extractor under another name" in out, out
+    code, out = e.run("points.py", "review", pid, "--status", "checked", "--by", "checker-one", "--log", "notes/v.md")
+    assert code == 0 and "replaces" not in first_json(out), out
+    code, out = e.run("q", "points", "--blind", pid)
+    assert "checked by checker-one" in out and "take that check's place" in out and "do not open data/points.jsonl" in out, out
+    code, out = e.run("points.py", "review", pid, "--status", "checked", "--by", "checker-two", "--log", "notes/v.md")
+    got = first_json(out)
+    assert code == 0 and "checker-one" in got["replaces"] and got["checked_by"] == "checker-two", out
+    assert e.read("notes/v.md").count(pid) == 2                       # both rows stay in the log
+
+
 def make_docx(body, part="word/document.xml", head=""):
     """The bytes of a small .docx whose main part holds `body` (WordprocessingML inside <w:body>)."""
     import io, zipfile
