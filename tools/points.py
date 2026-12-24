@@ -614,7 +614,9 @@ def cmd_add(a):
                         if not X.kind(f) and not f.endswith(".hdr"))
         sys.exit("quote not found in the saved copy. Copy the words exactly; find them with: "
                  f"tools/q text {a.source_id} --grep \"a few words\""
-                 + (f". These saved files are in formats the tools cannot read, so words in them cannot be quoted: {', '.join(unread[:6])}" if unread else ""))
+                 + (f". These saved files are in formats the tools cannot read, so words in them cannot be quoted: {', '.join(unread[:6])}" if unread else "")
+                 + (". In a Word file, text struck in tracked changes, headers, footnotes, comments and text boxes are not read and cannot be quoted"
+                    if any(X.kind(f) in ("docx", "doc") for f in raws) else ""))
     if any(p["source_id"] == a.source_id and norm(p["quote"]) == norm(a.quote) and norm(p["point"]) == norm(a.point)
            and p.get("status") != "rejected" for p in points):
         sys.exit("this point is already recorded")
@@ -1007,7 +1009,8 @@ def cmd_reword(a):
         rec = next((r for r in L.read_jsonl(L.RECORDS) if r["id"] == p["source_id"]), None)
         extra = unsupported_numbers(a.point, p["compute"], p.get("date", ""), fetched_dates(p["compute"], rec))
         if extra:
-            sys.exit(f"{', '.join(extra)} in the statement is not in the result ({p['quote']}), the query or the point's date")
+            sys.exit(f"{', '.join(extra)} in the statement is not in the result ({p['quote']}), the query or the point's date. "
+                     f"A new figure needs a new result: points.py requery {p['id']} --sql \"...\" --point \"...\"")
         p["compute"].pop("check_sql", None), p["compute"].pop("check_inputs", None)     # the new wording needs its own second query
     p.update(point=a.point.strip(), status="extracted")
     for k in ("checked_by", "check", "returned"):

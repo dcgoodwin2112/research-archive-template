@@ -3874,8 +3874,13 @@ def test_instructions_may_name_only_options_the_tools_have(e):
     e.write("AGENTS.md", "# Instructions\n\nRead a source with `tools/q text <id> --grep-all \"words\"`.\n\n"
             "```bash\npython3 -I tools/points.py add <id> --quotation \"y\"\ngit log --oneline\n```\n\nAlso `--no-such-flag`.\n")
     code, out = e.run("check_docs.py")
-    assert code != 0 and "option --grep-all is not one q has" in out and "option --quotation is not one points.py has" in out, out
+    assert code != 0 and "option --grep-all is not one q text has" in out and "option --quotation is not one points.py add has" in out, out
     assert "--no-such-flag is not one any tool has" in out and "--oneline" not in out and "DOC PROBLEMS: 3" in out, out
+    e.write("AGENTS.md", "# Instructions\n\n`tools/q text <id> --words 5` and `python3 -I tools/points.py review <id> --grep x`.\n\n"
+            "`python3 -I tools/tracker.py revise r001 --add-party A` and `python3 -I tools/coding.py settle n i --column c --code d --by me --reason why`.\n")
+    code, out = e.run("check_docs.py")                    # an option of another subcommand, and one that is only in a message
+    assert "option --words is not one q text has" in out and "option --grep is not one points.py review has" in out, out
+    assert "--add-party" not in out and "--column" not in out and "DOC PROBLEMS: 2" in out, out
 
 
 def make_docx(body, part="word/document.xml", head=""):

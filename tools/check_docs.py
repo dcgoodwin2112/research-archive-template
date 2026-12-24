@@ -1,11 +1,16 @@
 #!/usr/bin/env python3
-"""Check Markdown files: relative links resolve; consecutive table rows have the header's column count.
+"""Check Markdown files: relative links resolve; consecutive table rows have the header's column count; and, in
+AGENTS.md, METHOD.md and README.md, an option written beside a tool (and its subcommand) is one that tool has.
 
 Usage: python3 -I tools/check_docs.py [FILE...] ; prints one line per problem and "DOC PROBLEMS: n".
 With no FILE: the root *.md files, index/, reports/, notes/, topics/ and templates/.
 A link into a source directory that is not downloaded resolves when data/captures.jsonl lists it.
 """
 import glob, os, re, sys
+
+if any(x in ("-h", "--help") for x in sys.argv[1:]):
+    print(__doc__)
+    sys.exit(0)
 from urllib.parse import unquote
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -75,20 +80,39 @@ NOT_OURS = {"--help", "--version"}          # every tool has them; git, curl and
 
 
 def tool_options():
-    """{tool file name: the options its source names}: an option is any "--name" string literal in the file."""
+    """{tool file name: {subcommand or "": options}}. A tool built with argparse subparsers has a set per subcommand
+    (the options of its add_argument calls between one add_parser and the next), with the options declared before the
+    first subcommand under ""; a tool that reads its arguments another way has every "--name" its source mentions under
+    "". Options that appear only in a message are not counted for an argparse tool."""
     out = {}
     for f in os.listdir(L.TOOLS):
         full = os.path.join(L.TOOLS, f)
-        if os.path.isfile(full) and (f.endswith((".py", ".sh")) or f == "q") and not f.startswith("test_"):
-            with open(full, encoding="utf-8", errors="replace") as h:
-                out[f] = set(OPT.findall(h.read()))
+        if not (os.path.isfile(full) and (f.endswith((".py", ".sh")) or f == "q")) or f.startswith("test_"):
+            continue
+        with open(full, encoding="utf-8", errors="replace") as h:
+            src = h.read()
+        names = lambda text: {"--" + w.replace("_", "-") for w in re.findall(r"[\"']([a-z][a-z_-]{1,})[\"']", text)}
+        declared = lambda text: ({o for call in re.findall(r"add_argument\(([^\n]*)", text) for o in OPT.findall(call)}
+                                 | (names(text) if re.search(r"[\"']--[\"']\s*\+", text) else set()))    # "--" + name, in a loop over names
+        declared_all = declared
+        declared = lambda text: declared_all(text) | {o for line in re.findall(r"(?m)^\s*for \w+ in \(([^\n]*)\):", text) for o in OPT.findall(line)}   # for o in ("--a", "--b"): add_argument(o)
+        parts = re.split(r"add_parser\(\s*[\"']([a-z0-9_-]+)[\"']", src)
+        if len(parts) > 1:
+            sets = {"": declared(parts[0])}
+            for name, body in zip(parts[1::2], parts[2::2]):
+                sets[name] = sets.get(name, set()) | declared(body)
+        else:                       # one parser, or arguments read by hand: any option the source names, and any built
+            sets = {"": set(OPT.findall(src)) | names(src)}     # also those built from a list of field names
+        out[f] = sets
     return out
 
 
 def check_options(path, known):
-    """An option written beside a tool's name in a code span or command line must be one that tool has: instructions
-    drift from the tools one renamed flag at a time. Returns the number of problems."""
-    bad, everything = 0, set().union(*known.values())
+    """An option written beside a tool's name in a code span or command line must be one that tool has, and, where the
+    span names a subcommand, one that subcommand has: instructions drift from the tools one renamed flag at a time.
+    Returns the number of problems."""
+    bad = 0
+    everything = set().union(*(o for sets in known.values() for o in sets.values()))
     with open(path, encoding="utf-8") as f:
         text = f.read()
     spans = [(m.start(), m.group(1)) for m in re.finditer(r"`([^`\n]+)`", re.sub(r"```.*?```", lambda m: " " * len(m.group(0)), text, flags=re.S))]
@@ -97,15 +121,25 @@ def check_options(path, known):
         opts = [o for o in OPT.findall(span) if o not in NOT_OURS]
         if not opts:
             continue
-        tools = {t for a, b in TOOL.findall(span) for t in (a, b) if t in known}
-        if not tools and re.match(r"\s*(git|curl|gh|pip|python3? -m|brew|sqlite3|swift|pdftotext|tar|zip)\b", span):
+        named = [(m.group(1) or m.group(2), m.end()) for m in TOOL.finditer(span) if (m.group(1) or m.group(2)) in known]
+        if not named and re.match(r"\s*(git|curl|gh|pip|python3? -m|brew|sqlite3|swift|pdftotext|tar|zip|textutil)\b", span):
             continue                                   # another program's options
-        have = set().union(*(known[t] for t in tools)) if tools else everything
+        have, who = set(), []
+        for tool, end in named:
+            sets = known[tool]
+            sub = re.match(r"\s+([a-z0-9_-]+)", span[end:])
+            if sub and sub.group(1) in sets:           # the subcommand's own options, and those every subcommand takes
+                have |= sets[sub.group(1)] | sets[""]
+                who.append(f"{tool} {sub.group(1)}")
+            else:
+                have |= set().union(*sets.values())
+                who.append(tool)
+        if not named:
+            have = everything
         for o in opts:
-            if o not in have and not (o in everything and len(tools) > 1):
+            if o not in have and not (o in everything and len(named) > 1):
                 line = text.count("\n", 0, at) + 1
-                who = " or ".join(sorted(tools)) if tools else "any tool"
-                print(f"{os.path.relpath(path, L.ROOT)}:{line}: option {o} is not one {who} has: `{span.strip()[:80]}`")
+                print(f"{os.path.relpath(path, L.ROOT)}:{line}: option {o} is not one {' or '.join(sorted(set(who))) or 'any tool'} has: `{span.strip()[:80]}`")
                 bad += 1
     return bad
 
