@@ -199,21 +199,45 @@ def sniff(path):
     return None
 
 
-def fetch(url, dest_dir, stem="page"):
+def fetch(url, dest_dir, stem="page", hosts=None):
     """One GET with curl's own User-Agent, up to 5 redirects. Returns (path or None, reason if not saved).
+
+    hosts (a list, may be empty) keeps the job on the address's own host: a redirect is followed only to that host
+    or to one named in the list; any other ends the job with nothing kept. Without it, curl follows redirects anywhere.
 
     Nothing else is tried: a non-200 answer, a failed request, an empty body, an HTML page under 2 KB or a short page asking for a CAPTCHA (a likely block page) is
     reported as the reason and no file is kept. Response headers are saved beside the body as <stem>.hdr.
     """
     os.makedirs(dest_dir, exist_ok=True)
     body, hdr = os.path.join(dest_dir, stem + ".body"), os.path.join(dest_dir, stem + ".hdr")
-    p = subprocess.run(["curl", "-sS", "-L", "--max-redirs", "5", "--max-time", "60", "--proto", "=http,https",
-                        "-o", body, "-D", hdr, "-w", "%{http_code}\t%{content_type}", "--", url],
-                       capture_output=True, text=True)
-    status, _, ctype = p.stdout.partition("\t")
+    reason, target = None, url
+    if hosts is None:
+        p = subprocess.run(["curl", "-sS", "-L", "--max-redirs", "5", "--max-time", "60", "--proto", "=http,https",
+                            "-o", body, "-D", hdr, "-w", "%{http_code}\t%{content_type}", "--", url],
+                           capture_output=True, text=True)
+        status, _, ctype = p.stdout.partition("\t")
+    else:                                    # each hop is looked at before it is followed
+        allowed = {(urlparse(url).hostname or "").lower()} | {h.lower() for h in hosts}
+        for hop in range(6):
+            p = subprocess.run(["curl", "-sS", "--max-time", "60", "--proto", "=http,https", "-o", body, "-D", hdr,
+                                "-w", "%{http_code}\t%{content_type}\t%{redirect_url}", "--", target],
+                               capture_output=True, text=True)
+            status, ctype, nxt = (p.stdout.split("\t") + ["", ""])[:3]
+            if p.returncode != 0 or not status.startswith("3") or not nxt:
+                break
+            to = (urlparse(nxt).hostname or "").lower()
+            if to not in allowed:
+                reason = (f"HTTP {status} on {TODAY} to curl's own User-Agent: a redirect to another host ({to}), not followed; "
+                          f"--allow-host {to} permits it")
+                break
+            if hop == 5:
+                reason = f"more than 5 redirects on {TODAY}"
+                break
+            target = nxt
     ctype = ctype.split(";")[0].strip().lower()
-    reason = None
-    if p.returncode != 0:
+    if reason:
+        pass
+    elif p.returncode != 0:
         reason = f"request failed on {TODAY} ({p.stderr.strip()[:120]})"
     elif status.startswith("3"):                         # -L follows any redirect that names its address
         reason = f"HTTP {status} on {TODAY} to curl's own User-Agent: a redirect with no address to follow (no Location header)"

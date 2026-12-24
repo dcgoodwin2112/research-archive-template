@@ -99,6 +99,9 @@ def main():
     ap.add_argument("--from-file", metavar="PATH", help="use a copy saved by hand instead of making a request")
     ap.add_argument("--agent-browser", action="store_true", help="with --from-file: the copy was saved from a browser an agent drove")
     ap.add_argument("--same-url", help="record a second source at an address already held, stating what differs")
+    ap.add_argument("--same-host", action="store_true", help="follow a redirect only when it stays on the address's own host")
+    ap.add_argument("--allow-host", action="append", default=[], metavar="HOST",
+                    help="with a redirect kept to the address's own host, also allow this one; repeat for more (implies --same-host)")
     ap.add_argument("--keep", action="store_true", help="record a 404 or 410 as link only instead of stopping")
     a = ap.parse_args()
     if a.own:
@@ -159,7 +162,7 @@ def main():
         if a.from_file:
             ua, path, reason = None, L.copy_in(a.from_file, dest), None
         else:
-            path, reason = L.fetch(a.url, dest)
+            path, reason = L.fetch(a.url, dest, hosts=a.allow_host if (a.same_host or a.allow_host) else None)
         if reason and reason.startswith(("HTTP 404", "HTTP 410", "request failed")) and not a.keep:
             sys.exit(f"{reason}; no record written. Check the address. If the address is right and the site is refusing or timing out, record it "
                      "as link only without another request: --no-fetch \"the reason\" (or --keep, which asks once more).")

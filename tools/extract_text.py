@@ -42,11 +42,12 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import docx
 import lib as L
 import pdf_tables
+import xlsx
 
 VERSION = 26
 CACHE = L.P("data", "cache", "text")
 TEXT_EXT = {".html": "html", ".htm": "html", ".xml": "html", ".pdf": "pdf", ".txt": "text", ".md": "text", ".rst": "text",
-            ".json": "text", ".csv": "text", ".patch": "text", ".diff": "text", ".docx": "docx",
+            ".json": "text", ".csv": "text", ".patch": "text", ".diff": "text", ".docx": "docx", ".xlsx": "xlsx",
             ".toml": "text", ".yaml": "text", ".yml": "text", ".ini": "text", ".tsv": "text", ".log": "text"}
 MAX_CHARS = 4_000_000   # per file; longer text is cut and counted in meta
 _HARD = {"script", "style", "noscript", "template", "svg", "iframe"}          # never text
@@ -738,7 +739,34 @@ def kind(path):
         return k
     if served_as_json(path):
         return "text"
-    return {".pdf": "pdf", ".docx": "docx"}.get(L.sniff(path if os.path.isabs(path) else L.P(path)))
+    return {".pdf": "pdf", ".docx": "docx", ".xlsx": "xlsx"}.get(L.sniff(path if os.path.isabs(path) else L.P(path)))
+
+
+def xlsx_text(path, most=2_000_000):
+    """A workbook as text, so that a cell's words can be searched and quoted: a heading per sheet, a line per row,
+    cells joined by " | ". What the file stores, as tools/xlsx.py reads it (a date is its serial number). Figures
+    are worked out with tools/q data, not read from here. Cut after `most` characters, and says so."""
+    out, n = [], 0
+    for name in xlsx.sheets(path):
+        out.append(f"# Sheet: {' '.join(str(name).split())}")
+        try:
+            header, rows, _, _ = xlsx.read(path, name, 1)
+        except xlsx.Unreadable as x:                     # an empty first row, a sheet too wide: the other sheets still count
+            out.append(f"[sheet not read as text: {x}]")
+            continue
+        block = []
+        for row in [header] + rows:
+            line = " | ".join("" if v is None else " ".join(str(v).split()) for v in row).strip(" |")
+            if line:
+                block.append("\\" + line if line.startswith("#") else line)
+                n += len(line)
+            if n > most:
+                block.append("[the workbook's text is cut here; read the rest with tools/q data]")
+                break
+        out.append("\n".join(block))
+        if n > most:
+            break
+    return "\n\n".join(out)
 
 
 def pdf_tool():
@@ -911,6 +939,12 @@ def extract_all(items):
                 _write(c, tidy(docx.text(path)))
             except docx.Unreadable:
                 pass                                         # no cache file: the copy has no readable text
+            continue
+        if k == "xlsx":
+            try:
+                _write(c, tidy(xlsx_text(path)))
+            except xlsx.Unreadable:
+                pass
             continue
         with open(path, "rb") as f:
             raw = f.read()

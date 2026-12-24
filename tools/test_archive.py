@@ -34,7 +34,7 @@ class Quiet(http.server.SimpleHTTPRequestHandler):
         super().end_headers()
 
     def do_GET(self):                       # special paths for failure cases; anything else is a file
-        m = re.match(r"/(status|hop|loop|raw)/([^/?]+)(?:/(.*))?", self.path)
+        m = re.match(r"/(status|hop|loop|raw|away)/([^/?]+)(?:/(.*))?", self.path)
         if not m:
             return super().do_GET()
         kind, arg, rest = m.groups()
@@ -43,6 +43,8 @@ class Quiet(http.server.SimpleHTTPRequestHandler):
         if kind == "hop":                   # /hop/3/page.html redirects three times, then serves page.html
             n = int(arg)
             return self.answer(302, None, b"", f"/hop/{n - 1}/{rest}" if n > 1 else f"/{rest}")
+        if kind == "away":                  # /away/<port>/page.html redirects to the same server under another host name
+            return self.answer(302, None, b"", f"http://localhost:{arg}/{rest}")
         if kind == "loop":
             return self.answer(302, None, b"", self.path)
         body, ctype = RAW[arg]              # /raw/<name>: bytes and content type from RAW
@@ -3680,6 +3682,10 @@ def test_coding_dataset_is_double_coded_compared_settled_and_checked(e):
     e.write("sources/own--coding-terms/README.md", e.read("sources/own--coding-terms/README.md").replace(" (edit this)", ""))
     code, out = c("register", "terms", "--theme", "Alpha theme", "--type", "government", "--summary", "Four texts coded twice.")
     assert code == 0 and any(r["id"] == "own-coding-terms" and r["summary"] == "Four texts coded twice." for r in e.records()) and "points.py compute own-coding-terms" in out, out
+    code, out = e.run("q", "text", "own-coding-terms")     # the dataset's text view leaves each coder's own file out, and says so
+    assert code == 0 and "codes-a.csv" not in out.split("\n", 1)[1] and "codes-<coder>" in out and "coded.csv" in out, out[:600]
+    code, out = e.run("q", "text", "own-coding-terms", "--file", "codes-a")
+    assert code == 0 and "codes-a.csv" in out and "is left out" not in out, out[:400]
     code, out = e.run("points.py", "compute", "own-coding-terms", "--file", "agreement.csv", "--by", "reader-a",
                       "--point", "Two coders gave the same access code to 3 of 4 texts (kappa 0.5).",
                       "--sql", "SELECT agree, items, kappa FROM t WHERE \"column\" = 'access'")
@@ -3782,6 +3788,38 @@ def test_superseded_fact_is_marked_and_pages_citing_only_it_are_listed(e):
     assert e.run("facts.py", "check")[0] == 0
 
 
+def test_a_data_view_says_when_it_shows_only_the_first_rows(e):
+    data_setup(e)
+    e.write("sources/own--scan/long.csv", "n\n" + "".join(f"{i}\n" for i in range(1, 451)))
+    e.run("captures.py", "update")
+    code, out = e.run("q", "data", "own-scan", "--file", "long", "--sql", "SELECT n FROM t ORDER BY n")
+    got = first_json(out)
+    assert code == 0 and len(got["rows"]) == 200 and "ONLY THE FIRST 200 ROWS" in got["cut"] and "OFFSET 200" in got["cut"], out[:300]
+    assert list(got)[1] == "cut", list(got)                      # before the rows, where it is read
+    got = first_json(e.run("q", "data", "own-scan", "--file", "long", "--sql", "SELECT n FROM t ORDER BY n LIMIT 200 OFFSET 400")[1])
+    assert len(got["rows"]) == 50 and "cut" not in got and got["rows"][0] == [401], got["rows"][:2]
+    got = first_json(e.run("q", "data", "own-scan", "--file", "long", "--sql", "SELECT n FROM t ORDER BY n LIMIT 200")[1])
+    assert len(got["rows"]) == 200 and "cut" not in got
+
+
+def test_a_fetch_kept_to_its_host_does_not_follow_a_redirect_elsewhere(e):
+    port = e.base.rstrip("/").rsplit(":", 1)[1]
+    code, out = e.add(f"away/{port}/page.html", "far", "--same-host")           # 127.0.0.1 redirects to localhost: another host
+    why = first_json(out)["record"]["link_only_reason"]                         # recorded like any refusal: link only, nothing kept
+    assert code == 0 and "redirect to another host (localhost), not followed" in why and "--allow-host localhost" in why, out
+    assert not os.path.exists(e.path("sources/alpha--far")), out
+    code, out = e.run("add_source.py", e.base + f"away/{port}/page.html?again=1", "--theme", "Alpha theme", "--type", "government",
+                      "--id", "far2", "--allow-host", "localhost")
+    assert code == 0 and os.path.isfile(e.path("sources/alpha--far2/page.html")), out
+    assert "away/" in next(r for r in e.records() if r["id"] == "far2")["url"]     # the address asked for, not where it led
+    code, out = e.add("hop/3/page.html", "near", "--same-host")                 # redirects on its own host are followed
+    assert code == 0 and os.path.isfile(e.path("sources/alpha--near/page.html")), out
+    code, out = e.add("loop/x", "round", "--same-host")
+    assert "more than 5 redirects" in out and not os.path.exists(e.path("sources/alpha--round")), out
+    code, out = e.run("add_source.py", e.base + f"away/{port}/page.html?free=1", "--theme", "Alpha theme", "--type", "government", "--id", "free")
+    assert code == 0 and os.path.isfile(e.path("sources/alpha--free/page.html")), out      # without the option nothing changes
+
+
 def make_docx(body, part="word/document.xml", head=""):
     """The bytes of a small .docx whose main part holds `body` (WordprocessingML inside <w:body>)."""
     import io, zipfile
@@ -3839,6 +3877,10 @@ def test_a_download_link_is_stored_and_read_by_what_its_bytes_are(e):
     assert code == 0 and os.path.isfile(e.path("sources/alpha--qa/page.xlsx")), out
     code, out = e.run("q", "data", "qa")
     assert code == 0 and "Is AI allowed?" in out, out
+    code, out = e.run("q", "text", "qa")                 # a workbook is text too: a cell's words can be searched and quoted
+    assert code == 0 and "Sheet: Answers" in out and "Is AI allowed? | Yes, with review" in out, out
+    assert e.run("points.py", "add", "qa", "--point", "The agency answers that AI is allowed with review.",
+                 "--quote", "Yes, with review", "--by", "reader")[0] == 0
     for name, data, ext in (("x.bin", make_docx(DOCX_BODY), ".docx"), ("y.bin", RAW["dl-xlsx"][0], ".xlsx"),
                             ("z.bin", b"%PDF-1.7\n%...", ".pdf"), ("w.bin", b"\x00\x01binary", None), ("v.bin", b"PK\x03\x04junk", None)):
         with open(e.path(name), "wb") as f:           # a copy already kept as .bin is read by its bytes too
