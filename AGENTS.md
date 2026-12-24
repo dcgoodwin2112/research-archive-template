@@ -229,6 +229,16 @@ python3 -I tools/topics.py draft <slug> --title "..." --theme "<theme name>"
 
 Reports live in `reports/` (skeleton: `templates/report.md`; round notes: `templates/round-note.md`). Cite fact ids after the sentences they support, as in topic pages; a cited paragraph is checked against the cited facts, an uncited one against all facts. When a report needs a figure the facts sheet lacks, stop and add the fact first.
 
+## Audit the prose
+
+`tools/check_reports.py` tests that a number or quotation is in the cited facts. It cannot tell whether the sentence around it says more than the fact does. Before a report or topic page goes to a reader, or on text written since the last one, have it read against its facts:
+
+- **First reader:** a fresh agent or a person who did not write the text, given `templates/prose-audit-brief.md`, the file and nothing else. About 100 cited paragraphs is one reader's work. The reader lists findings and changes nothing.
+- **Second reader:** someone else confirms each finding against the cited fact, and only then corrects the sentence, with the smallest change that makes it say what its facts hold. A correction adds no claim the cited items lack; where a corrected sentence needs another fact, that fact's id joins the paragraph's citation. A finding the second reader cannot confirm changes nothing.
+- A sentence is corrected to match its facts, never a fact to match a sentence. A reader's remark that a fact itself looks wrong is a lead: act on it as on an auditor's finding ("Audit the facts sheet").
+- The text's author is neither reader. Run the report and topic checks afterwards; say in the report, or in a note beside it, when it was read and how many sentences changed.
+- What readers most often find: a heading or lead sentence that claims more than its paragraph; what the archive holds written as what exists; a question, proposal or draft written as a requirement; one party's statement written as fact; "none was found" where no search is recorded; a count given without the caveat that says what was left out of it.
+
 ## Before committing
 
 ```bash

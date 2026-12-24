@@ -1,6 +1,6 @@
 # Report title
 
-Copy to `reports/<name>.md`. Written for: who reads this and what they will do with it. Every number, date and quotation comes from the facts sheet; cite the fact id after the sentence it supports.
+Copy to `reports/<name>.md`. Written for: who reads this and what they will do with it. Every number, date and quotation comes from the facts sheet; cite the fact id after the sentence it supports. A sentence may say no more than its facts with their caveats: a heading is a claim too, a count of what the archive holds is not a count of what exists, and a draft or a question is not a rule. Have it read against its facts before it goes out (AGENTS.md, "Audit the prose").
 
 ## Summary
 
