@@ -3848,7 +3848,26 @@ def test_docx_text_is_paragraphs_headings_and_table_rows(e):
     assert "# Questions for industry" in t and "How should productivity gains be reflected in price?" in t, t
     assert "ignored entirely" not in t and "\\# not a heading" in t and "0001 | Firm-fixed-price" in t, t
     assert [h for h, _ in X.md_sections(t)] == ["Questions for industry"], t
-    for name, data in (("dtd.docx", make_docx(DOCX_BODY, head='<!DOCTYPE d [<!ENTITY a "aaaa">]>')),
+    more = ('<w:tbl><w:tr><w:trPr><w:del w:id="1"/></w:trPr><w:tc><w:p><w:r><w:t>struck row</w:t></w:r></w:p></w:tc></w:tr>'
+            '<w:tr><w:tc><w:p><w:r><w:t>outer</w:t></w:r></w:p><w:tbl><w:tr><w:tc><w:p><w:r><w:t>inner</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:tc>'
+            '<w:tc><w:p><w:r><w:t>second</w:t></w:r></w:p></w:tc></w:tr></w:tbl>'
+            '<w:p><w:moveFrom><w:r><w:t>moved away</w:t></w:r></w:moveFrom><w:moveTo><w:r><w:t>moved here</w:t></w:r></w:moveTo></w:p>')
+    with open(e.path("b.docx"), "wb") as f:
+        f.write(make_docx(more))
+    t = docx.text(e.path("b.docx"))
+    assert "struck row" not in t and "moved away" not in t and "moved here" in t, t
+    assert "outer inner | second" in t and t.count("inner") == 1, t           # a nested table is read once, in its cell
+    import io, zipfile
+    utf16 = ('<?xml version="1.0" encoding="UTF-16"?><!DOCTYPE d [<!ENTITY a "aaaa">]><w:document '
+             'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body/></w:document>').encode("utf-16")
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("word/document.xml", utf16)
+    good = make_docx(DOCX_BODY)
+    at = good.index(b"word/document.xml") + 40                 # damage the stored member: its CRC no longer matches
+    broken = good[:at] + bytes([good[at] ^ 0xFF]) + good[at + 1:]
+    for name, data in (("utf16dtd.docx", buf.getvalue()), ("crc.docx", broken),
+                       ("dtd.docx", make_docx(DOCX_BODY, head='<!DOCTYPE d [<!ENTITY a "aaaa">]>')),
                        ("nopart.docx", make_docx(DOCX_BODY, part="word/other.xml")), ("notzip.docx", b"PK\x03\x04 not a zip")):
         with open(e.path(name), "wb") as f:
             f.write(data)

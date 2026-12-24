@@ -35,7 +35,10 @@ def _part(z, name, limit):
         raise Unreadable(f"the workbook has no part {name}")
     if info.file_size > limit:
         raise Unreadable(f"the workbook part {name} is larger than {limit // (1024 * 1024)} MB unpacked")
-    raw = z.read(name)
+    try:
+        raw = z.read(name)
+    except (zipfile.BadZipFile, RuntimeError, NotImplementedError, OSError, EOFError, ValueError) as x:
+        raise Unreadable(f"the workbook part {name} cannot be read from the file ({type(x).__name__}: {x})")     # damaged, encrypted or oddly compressed
     if raw[:2] in (b"\xff\xfe", b"\xfe\xff") or b"\x00" in raw[:200]:
         raise Unreadable(f"the workbook part {name} is not UTF-8 text; not read")
     if b"<!DOCTYPE" in raw or b"<!ENTITY" in raw:
